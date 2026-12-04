@@ -76,6 +76,9 @@ for "none".
 | name | args | answer |
 |---|---|---|
 | `chain.status` | | `height`, `synced` (bool), `peers` (own node: count; light mode: null), `source` ("your node" or the pool's address), `block_seconds` (30), `tip_time` (the tip block's time, or null) |
+| `chain.blocks` | `count` (1 to 20, default 10), `before` (a height: list the blocks under it; default the tip) | `blocks`: newest first, each `{id, height, time, miner (address; null for the first block, which the rules make), tx_count}`; `next_before` (the height to pass as `before` for the next page, or null at the start of the chain). Reads the node (its own, or the pool's in light mode); needs no wallet |
+| `chain.block` | `height` or `id` (64 hex digits) | the block `{id, height, time, miner, tx_count, prev, confirmations, size_bytes, txs}`; each of `txs` is `{id, kind ("send" or "admin"), from, to, amount_goose, fee_goose, height, block}` (`from` and `to` are null for "admin"). Error "No such block on the chain." |
+| `chain.tx` | `id` (64 hex digits) | `{id, status}` with `status` "mined" (then also the send's fields as in `chain.block`, `time` and `confirmations`), "waiting" (the node has it, no block yet) or "unknown" |
 
 ### Settings (mining intensity, the proxy, mining at start, and the wallet's own node)
 

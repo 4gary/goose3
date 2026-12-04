@@ -87,6 +87,9 @@
   /* ---- the made-up world ---- */
   const others = [fakeAddr(11), fakeAddr(29), fakeAddr(47)];
   const fresh = O.wallet === 'none';
+  const hexOf = h => (h >>> 0).toString(16).padStart(8, '0').repeat(8);
+  const mockBlock = h => ({ id: hexOf(h), height: h, time: st.tip - (st.height - h) * 30, miner: h === 0 ? null : 'goose1' + 'q'.repeat(38), tx_count: h === 0 ? 0 : h % 3 });
+  const mockTx = (h, i) => ({ id: hexOf(h).slice(0, 62) + '0' + i, kind: 'send', from: 'goose1' + 'p'.repeat(38), to: 'goose1' + 'z'.repeat(38), amount_goose: '1.5', fee_goose: '0.01', height: h, block: hexOf(h) });
   const st = {
     wallet: O.wallet, protected: fresh ? false : O.protected, passphrase: false, password: 'goose', words: null, address: fresh ? null : fakeAddr(3),
     height: 48212, balance: fresh ? 0n : toBase('2173.2494'), held: fresh ? 0n : toBase('131.82'), drip: fresh ? 0n : toBase('204.37'), nonce: fresh ? 0 : 14,
@@ -245,6 +248,18 @@
     'mining.status': () => mining(),
     'mining.set': a => { if (typeof a.on !== 'boolean') throw err('mining.set needs on: true or false.'); st.mining.on = a.on; if (a.threads != null) st.mining.threads = Math.max(1, Math.min(st.mining.max_threads, a.threads | 0)); return mining(); },
     'chain.status': () => ({ height: st.height, synced: !syncing(), peers: mini() ? null : syncing() ? 3 : 8, source: mini() ? POOL_URL : 'your node', block_seconds: 30, tip_time: st.tip }),
+    // the Explorer's reads: made-up blocks, the same shapes as the real wallet (UI-CONTRACT.md "The chain")
+    'chain.blocks': a => { const n = a.count == null ? 10 : a.count; if (a.before != null && !(Number.isInteger(a.before) && a.before >= 1)) throw err('before is a height above 0: the blocks under it are listed.'); const top = a.before != null ? a.before - 1 : st.height;
+      if (!Number.isInteger(n) || n < 1 || n > 20) throw err('count is a whole number from 1 to 20.');
+      const blocks = []; for (let h = top; h >= 0 && h > top - n; h--) blocks.push(mockBlock(h));
+      return { blocks, next_before: blocks.length && blocks[blocks.length - 1].height > 0 ? blocks[blocks.length - 1].height : null }; },
+    'chain.block': a => { const h = a.height != null ? a.height : parseInt(String(a.id || '').toLowerCase().slice(0, 8), 16);
+      if (!Number.isInteger(h) || h < 0 || h > st.height) throw err('No such block on the chain.');
+      const b = mockBlock(h); return Object.assign(b, { prev: hexOf(h - 1), confirmations: st.height - h + 1, size_bytes: 600 + 330 * b.tx_count,
+        txs: Array.from({ length: b.tx_count }, (_, i) => mockTx(h, i)) }); },
+    'chain.tx': a => { if (!/^[0-9a-f]{64}$/i.test(String(a.id || ''))) throw err('An id is 64 letters and digits (0 to 9, a to f).');
+      const h = parseInt(a.id.slice(0, 8), 16); if (!Number.isInteger(h) || h > st.height || h < 1) return { id: a.id.toLowerCase(), status: 'unknown' };
+      return Object.assign(mockTx(h, 0), { status: 'mined', time: mockBlock(h).time, confirmations: st.height - h + 1 }); },
     'settings.get': () => settings(),
     'settings.set': a => { if (a.threads != null) st.mining.threads = Math.max(1, Math.min(st.mining.max_threads, a.threads | 0));
       if (a.proxy != null) { const p = String(a.proxy).trim(); if (p && !/^(socks5|http):\/\/[^\s:/]+:\d{1,5}$/.test(p)) throw err('A proxy looks like socks5://host:port or http://host:port.'); st.settings.proxy = p; }
