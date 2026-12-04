@@ -119,7 +119,10 @@ plans in the session folder until g creates it.
 
 ## Weekly tidy (or when g says "tidy")
 
-Run `python health.py <owner/repo>` and `tidy.sh <owner/repo>` (both read-only), then propose the fixes as one list:
+Run `python health.py <owner/repo>` and `tidy.sh <owner/repo>` (both read-only), then propose the fixes as one list.
+Branches in `keep_branches` (`thresholds.json`) are never leftovers: **never delete `release-log`**, it is the
+signed release log the wallets read to check updates. Before deleting any branch, check its PR merged and its
+changes are on `main`.
 - open PRs older than 3 days (merge, close with a reason, or mark blocked),
 - branches with no open PR (delete after g's OK),
 - issues with no labels,
