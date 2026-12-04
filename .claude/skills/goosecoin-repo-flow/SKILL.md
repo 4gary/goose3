@@ -18,7 +18,7 @@ works in cloud sessions where `gh pr list` is blocked. Exit 3 / UNKNOWN means it
 - **When:** at the start of every GOOSECOIN session, before opening a PR, before merging, after a merge
   burst, and whenever g asks "status" or "how's it going".
 - It checks three things: **Too much going on** (open PRs, PRs crowding one area, old PRs, merge pace, stale
-  branches, items waiting on g, plans running at once in `goose3-ops`), **Flow not followed** (size, base not main,
+  branches, items waiting on g, plans running at once in `goosecoin-ops`), **Flow not followed** (size, base not main,
   branch names, reused branches, no linked issue, unreviewed or minutes-old merges, reverts, "do not merge" merged),
   **Doesn't add up** (version file vs release tag vs CHANGELOG, several PRs bumping or claiming one version, "docs
   only" PRs changing code, merged PRs whose issue is still open, red CI on main).
@@ -49,12 +49,12 @@ branch protection, dependency bumps, build scripts). This skill only says *how* 
 | Repo | Visibility | What lives there |
 |---|---|---|
 | `4gary/goose3` | public | Code for goosecoin-3 (practice before mainnet). |
-| `4gary/goose3-ops` | **private** | Plans (`plans/<slug>/`), `status.json`, handoffs, rehearsal notes, test results, audit notes. Anything that must not be public or that only matters to how we work. |
+| `4gary/goosecoin-ops` | **private** | Plans (`plans/<slug>/`), `status.json`, handoffs, rehearsal notes, test results, audit notes. Anything that must not be public or that only matters to how we work. |
 | mainnet repo (later) | public | Made from goose3 with `repo-setup.sh` so settings match exactly. |
 | `4gary/goosecoin` | public | Old testnet. Frozen: no new branches; fixes only if g asks. |
 
-Plans and status files never go in the public code repo. Commit them to `goose3-ops` so any machine
-(work laptop, cloud session, home PC) can resume them. If `goose3-ops` doesn't exist yet, say so once and keep
+Plans and status files never go in the public code repo. Commit them to `goosecoin-ops` so any machine
+(work laptop, cloud session, home PC) can resume them. If `goosecoin-ops` doesn't exist yet, say so once and keep
 plans in the session folder until g creates it.
 
 ## Start of a task
@@ -101,7 +101,7 @@ plans in the session folder until g creates it.
 ## End of a task
 
 1. Confirm: PR merged or closed, branch gone, issue closed (or left open with a comment saying what's left).
-2. Update the plan's `status.json` in `goose3-ops` if a plan is running.
+2. Update the plan's `status.json` in `goosecoin-ops` if a plan is running.
 3. A PR closed without merging: comment why, and whether the work moved to another PR (link it) or is dropped.
 
 ## Which machine does what
@@ -144,4 +144,4 @@ The PR and issue templates in `templates/` go into the repo's `.github/` in a no
 - Card -> issue. Lane -> one branch at a time per lane. PR group -> one PR (or a milestone if it needs several).
 - Release mode "integration branch" is **not** used here: lanes merge small PRs into `main`; the release is one
   release PR at the end that bumps the version and the changelog.
-- Plan files go to `goose3-ops/plans/<slug>/`, never into the code repo.
+- Plan files go to `goosecoin-ops/plans/<slug>/`, never into the code repo.
