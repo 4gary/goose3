@@ -204,7 +204,7 @@ ul.warn li::before{content:"";position:absolute;left:0;top:.5em;width:8px;height
 .hold.holding .fill{width:100%;transition:width .9s linear}
 .hold .hl{position:relative;display:inline-flex;align-items:center;gap:8px;pointer-events:none}
 
-/* ---- toasts: a dark slip at the bottom of the stage (at the top on a phone, away from the buttons) ---- */
+/* ---- toasts: a dark slip at the bottom of the stage (on a phone, just above the tab bar, so it never covers the page header) ---- */
 #toasts{position:fixed;z-index:60;left:50%;bottom:26px;transform:translateX(-50%);display:flex;flex-direction:column;gap:10px;align-items:center;pointer-events:none;width:max-content;max-width:min(560px,calc(100vw - 32px))}
 body.in-app #toasts{left:calc(50% + 46px);max-width:min(560px,calc(100vw - 130px))}
 .toast{background:var(--ink);color:var(--paper);border-radius:14px;padding:11px 20px;box-shadow:4px 4px 0 var(--line);animation:toastin .25s var(--bounce) both;max-width:100%}
@@ -395,7 +395,7 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
   .tabbar .nav.on{box-shadow:none}
   .sheet{width:calc(100% - 20px);max-height:calc(100% - 20px);padding:22px 20px;border-radius:22px;box-shadow:5px 5px 0 var(--ink)}
   .sheet h2{font-size:26px}
-  #toasts,body.in-app #toasts{left:16px;right:16px;top:10px;bottom:auto;transform:none;width:auto;max-width:none;align-items:stretch}
+  #toasts,body.in-app #toasts{left:16px;right:16px;top:auto;bottom:calc(76px + env(safe-area-inset-bottom,0px));transform:none;width:auto;max-width:none;align-items:stretch}
   .gate{display:block;height:auto;padding:22px 16px 36px}
   .gate-wrap{grid-template-columns:minmax(0,1fr);gap:14px;max-width:540px;margin:0 auto}
   .gate-art svg{width:150px;margin-left:4px}
@@ -998,6 +998,61 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .st-adv>summary{padding:18px}
   .st-adv-body{padding:4px 18px 18px}
   .st-chk{font-size:15px}
+}
+
+/* ---- the Explorer tab: a bar (Back, and its pages), then cards. The overview's hero is the one key block: the
+   height, the goose reading the chain, four numbers. Block lists are real tables. ---- */
+.ex>*{min-width:0}
+#ex-list{overflow-x:auto}
+.ex-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ex-seg{display:inline-flex;gap:4px;padding:4px;border-radius:15px;background:var(--paper2)}
+.ex-seg a{padding:7px 16px;border-radius:11px;font:600 14px/1.2 var(--sans);color:var(--ink);text-decoration:none}
+.ex-seg a:hover{background:var(--line)}
+.ex-seg a.on{background:var(--ink);color:var(--paper)}
+.ex-hero{display:flex;flex-direction:column;gap:16px;padding-top:20px;padding-bottom:22px}
+.ex-hero-top{display:flex;justify-content:space-between;align-items:center;gap:24px}
+.ex-hero-txt{min-width:0}
+.ex-big{margin:4px 0 8px;font:800 50px/1 var(--display);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.ex-hero .st-sub{font-size:15px;max-width:58ch}
+.ex-ill{display:block;width:276px;height:110px;flex:none;overflow:visible}
+.ex-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.ex-stat{min-width:0;padding:12px 16px;border-radius:16px;background:var(--paper)}
+.ex-stat b{display:block;margin:5px 0 2px;font:700 23px/1.1 var(--display);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.ex-stat b small{margin-left:3px;font-size:.6em;color:var(--mute)}
+.ex-stat span{display:block;font-size:13px;line-height:1.35;color:var(--mute)}
+.ex-t{width:100%;margin-top:8px;border-collapse:collapse;font-size:14.5px;font-variant-numeric:tabular-nums}
+.ex-t th,.ex-t td{padding:9px 14px 9px 0;text-align:left;white-space:nowrap;border-top:2px solid var(--line)}
+.ex-t thead th{padding-top:6px;padding-bottom:6px;border-top:0;font:400 11.5px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+.ex-t tbody th{font:700 16px/1.2 var(--display)}
+.ex-t .r{text-align:right}
+.ex-t th:last-child,.ex-t td:last-child{padding-right:0;text-align:right}
+.ex-t .mono{font:400 13px/1.3 var(--mono)}
+.ex-t .ex-id,.ex-age{color:var(--mute)}
+.ex-faint{color:var(--faint)}
+.ex-wait{margin:0;padding:18px 0 6px;color:var(--mute)}
+.ex-note{display:flex;align-items:center;justify-content:space-between;gap:10px 18px;flex-wrap:wrap;margin-top:10px;padding:14px 18px;border-radius:16px;background:var(--paper)}
+.ex-note p{margin:0;min-width:0;flex:1 1 260px}
+.ex-pg2{justify-content:flex-end;margin-top:14px}
+.ex-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.ex-head h2{margin:0;font:700 21px/1.15 var(--display);letter-spacing:-.025em}
+.ex-head h2:focus,.ex-big:focus{outline:none}
+@media (max-width:1000px){
+  .ex-ill{width:240px;height:96px}
+  .ex-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:760px){
+  .ex-ill{display:none}
+  .ex-big{font-size:42px}
+  .ex-t{font-size:14px}
+  .ex-t th,.ex-t td{padding-right:10px}
+  .ex-t .ex-id{display:none}
+  .ex-t td:nth-last-child(2),.ex-t th:nth-last-child(2){padding-right:0}
+  .ex-t td:nth-child(3){width:100%;max-width:0;overflow:hidden;text-overflow:ellipsis}   /* the finder takes the room that is left and is cut there */
+  .ex-t .mono{font-size:12px}
+  .ex-stat{padding:11px 14px}
+  .ex-stat b{font-size:21px}
+  .ex-seg{flex:1}
+  .ex-seg a{flex:1;text-align:center}
 }
 
 /* ---- Windows contrast themes (forced colours). The system takes every background away there, so whatever is told

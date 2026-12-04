@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0 (2026-12-04)
+
+Plain update, no chain change.
+
+- The wallet links your Kessler@Home account by itself: after you sign in to Kessler@Home in the wallet (or once, for a
+  wallet already signed in), it reads your Kessler user ID, puts its `[goose:...]` code in your Kessler user name and
+  starts the link. No typing. The code stays in the name: it tells your other wallets the account is taken. A name with
+  another wallet's code is never changed, and a linked wallet is never switched. Typing the user ID still works.
+- The account key goes only to kesslerathome.org and is never stored, logged or shown (unchanged).
+- Settings has a "GPU work" dial (30 to 100 percent) for how much of the time Kessler's science program runs on the GPU.
+  Windows, for the science client the wallet runs itself. It only slows science that is running: it never turns science
+  on or ends a pause, and quitting puts it back to full before BOINC stops.
+
 ## 1.0.0 (2026-12-04)
 
 First version of Goose3 in its own repository.

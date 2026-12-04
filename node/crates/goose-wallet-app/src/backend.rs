@@ -172,6 +172,9 @@ struct Link {
 /// Linking by itself is tried again this often while it has not worked (Kessler@Home down, say).
 const AUTO_LINK_SECONDS: u64 = 30 * 60;
 
+/// How many blocks after finding one the wallet still takes an unexplained rise in balance for its reward.
+const MINED_WAIT_BLOCKS: u64 = 100;
+
 struct Inner {
     keys: Option<Arc<Keys>>,
     settings: Settings,
@@ -183,6 +186,9 @@ struct Inner {
     signin_until: u64,
     pool_name: Option<String>,
     resent_at: u64,
+    solo_seen: u64,   // blocks this node's own mining had found at the last tick
+    mined_owed: u64,  // blocks found alone whose reward has not shown as a "Mined" line yet
+    mined_owed_at: u64, // the chain height when the last one was found
 }
 
 /// Sends on their way at once: a node keeps at most 16 waiting per sender (07 §4).
@@ -309,6 +315,25 @@ fn tip_time(st: &serde_json::Map<String, Value>) -> Option<u64> {
     }
 }
 
+/// A count the node gives as a decimal string or a number (0 when it gives none).
+fn num_text(v: Option<&Value>) -> u64 {
+    match v {
+        Some(Value::String(c)) => c.parse().unwrap_or(0),
+        Some(v) => v.as_u64().unwrap_or(0),
+        None => 0,
+    }
+}
+
+/// A block or send id as the screens give it: 64 hex digits (lower case after this).
+fn hex_id(v: &Value) -> Result<String, String> {
+    let s = v.as_str().ok_or("an id is 64 letters and digits")?.trim().to_ascii_lowercase();
+    if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(s)
+    } else {
+        Err("an id is 64 letters and digits (0 to 9, a to f)".into())
+    }
+}
+
 fn arg_str<'a>(a: &'a Value, k: &str) -> Result<&'a str, String> {
     a.get(k).and_then(Value::as_str).ok_or(format!("{k} is missing"))
 }
@@ -388,6 +413,9 @@ impl Backend {
                 signin_until: 0,
                 pool_name: None,
                 resent_at: now(),
+                solo_seen: 0,
+                mined_owed: 0,
+                mined_owed_at: 0,
             }),
             events: Mutex::new(Vec::new()),
             p,
@@ -435,6 +463,9 @@ impl Backend {
             "mining.status" => self.mining_status(),
             "mining.set" => self.mining_set(args),
             "chain.status" => self.chain_status(),
+            "chain.blocks" => self.chain_blocks(args),
+            "chain.block" => self.chain_block(args),
+            "chain.tx" => self.chain_tx(args),
             "settings.get" => self.settings_get(),
             "settings.set" => self.settings_set(args),
             "science.status" => self.science_status(),
@@ -1023,6 +1054,10 @@ impl Backend {
                 v["shares"] = m.get("accepted").cloned().unwrap_or(json!(0));
                 v["blocks"] = m.get("blocks").cloned().unwrap_or(json!(0));
             }
+            // alone on its own node there is no pool member: the node counts the blocks it found itself
+            if let Some(n) = d.get("solo").and_then(|s| s.get("blocks")) {
+                v["blocks"] = n.clone();
+            }
             v["state"] = Value::from(if !on {
                 "stopped"
             } else if !f.synced() {
@@ -1075,6 +1110,121 @@ impl Backend {
             json!({"height": height, "synced": synced, "peers": peers, "source": source,
                   "block_seconds": self.p.block_time, "tip_time": tip_time(&st)}),
         )
+    }
+
+    // ------------------------------------------------------------------ the explorer (read only)
+    /// One block from the node, by a query (`height=N` or `id=hex`): `(id, bytes, confirmations)`, or None when
+    /// the node has no such block on its chain.
+    /// The node's word is checked: the id must be the hash of the block's own header, and the block must be at
+    /// the height asked for (`height`) or have the id asked for (`want_id`).
+    fn read_block(
+        &self,
+        client: &NodeClient,
+        query: &str,
+        height: Option<u64>,
+        want_id: Option<&str>,
+    ) -> Result<Option<(String, Vec<u8>, u64)>, String> {
+        match client.call("GET", &format!("/api/block?{query}"), None) {
+            Ok(o) => {
+                let id = o.get("id").and_then(Value::as_str).ok_or("the node's answer has no block id")?;
+                let hex = o.get("block").and_then(Value::as_str).ok_or("the node's answer has no block")?;
+                let bytes = goose_rules::codec::from_hex(hex).map_err(|_| "the node's block is not hex".to_string())?;
+                if bytes.len() < goose_rules::codec::HEADER_LEN {
+                    return Err("the node's block is too short".into());
+                }
+                let hdr = goose_rules::codec::Header::decode(&bytes[..goose_rules::codec::HEADER_LEN])
+                    .map_err(|_| "the node's block header does not read".to_string())?;
+                let own_id = goose_rules::codec::to_hex(&goose_rules::codec::block_id(
+                    &self.p,
+                    &bytes[..goose_rules::codec::HEADER_LEN],
+                ));
+                if own_id != id.to_ascii_lowercase()
+                    || height.is_some_and(|h| h != hdr.height)
+                    || want_id.is_some_and(|w| w != own_id)
+                {
+                    return Err("the node gave a block that is not the one asked for".into());
+                }
+                Ok(Some((own_id, bytes, num_text(o.get("confirmations")))))
+            }
+            Err(e) if e.contains("not_found") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `chain.blocks`: the newest blocks first, `count` of them (1 to 20, default 10), below `before` when given.
+    fn chain_blocks(&self, a: &Value) -> R {
+        let count = match a.get("count") {
+            None | Some(Value::Null) => 10,
+            Some(v) => v.as_u64().filter(|c| (1..=crate::explorer::MAX_BLOCKS).contains(c)).ok_or_else(|| {
+                format!("count is a whole number from 1 to {}", crate::explorer::MAX_BLOCKS)
+            })?,
+        };
+        let client = self.client()?;
+        let top = match a.get("before") {
+            None | Some(Value::Null) => height_of(&client.status()?).ok_or("the node did not give its height")?,
+            Some(v) => v
+                .as_u64()
+                .and_then(|b| b.checked_sub(1))
+                .ok_or("before is a height above 0: the blocks under it are listed")?,
+        };
+        let mut blocks = vec![];
+        for h in (top.saturating_sub(count - 1)..=top).rev() {
+            if h == self.p.genesis_height {
+                blocks.push(crate::explorer::genesis(&self.p, false));
+                break;
+            }
+            match self.read_block(&client, &format!("height={h}"), Some(h), None)? {
+                Some((id, bytes, _)) => blocks.push(crate::explorer::summary(&self.p, &id, &bytes)?),
+                None => break,
+            }
+        }
+        let next = blocks.last().and_then(|b| b["height"].as_u64()).filter(|h| *h > 0);
+        Ok(json!({"blocks": blocks, "next_before": next}))
+    }
+
+    /// `chain.block`: one block with its sends, by `height` or by `id`.
+    fn chain_block(&self, a: &Value) -> R {
+        let (q, height, want) = match (a.get("height"), a.get("id")) {
+            (Some(h), None) | (Some(h), Some(Value::Null)) if !h.is_null() => {
+                let h = h.as_u64().ok_or("height is a whole number")?;
+                (format!("height={h}"), Some(h), None)
+            }
+            (None, Some(i)) | (Some(Value::Null), Some(i)) => {
+                let i = hex_id(i)?;
+                (format!("id={i}"), None, Some(i))
+            }
+            _ => return Err("give the height or the id of the block".into()),
+        };
+        if height == Some(self.p.genesis_height)
+            || want.as_deref() == Some(goose_rules::codec::to_hex(&self.p.chain_id()).as_str())
+        {
+            return Ok(crate::explorer::genesis(&self.p, true));
+        }
+        let client = self.client()?;
+        let (id, bytes, conf) = self.read_block(&client, &q, height, want.as_deref())?.ok_or("No such block on the chain.")?;
+        crate::explorer::detail(&self.p, &id, &bytes, conf)
+    }
+
+    /// `chain.tx`: one send by its `id`: `status` "mined" (with its block), "waiting" or "unknown".
+    fn chain_tx(&self, a: &Value) -> R {
+        let id = hex_id(a.get("id").ok_or("id is missing")?)?;
+        let client = self.client()?;
+        let o = client.call("GET", &format!("/api/tx?id={id}"), None)?;
+        match o.get("status").and_then(Value::as_str) {
+            Some("mined") => {
+                let bid = o.get("block").and_then(Value::as_str).ok_or("the node's answer has no block")?;
+                let conf = num_text(o.get("confirmations"));
+                let bid = hex_id(&json!(bid))?;
+                let (bid, bytes, _) = self
+                    .read_block(&client, &format!("id={bid}"), None, Some(&bid))?
+                    .ok_or("the block of this send is no longer on the chain")?;
+                let mut v = crate::explorer::find_tx(&self.p, &bid, &bytes, &id, conf)?;
+                v["status"] = json!("mined");
+                Ok(v)
+            }
+            Some("waiting") => Ok(json!({"id": id, "status": "waiting"})),
+            _ => Ok(json!({"id": id, "status": "unknown"})),
+        }
     }
 
     // ------------------------------------------------------------------ settings
@@ -1229,6 +1379,8 @@ impl Backend {
             .as_ref()
             .map(|p| p.user_name.clone())
             .filter(|n| !n.is_empty() && signed);
+        // the team the client itself reports, for a run that has tried no join (a restart with the account signed in)
+        let client_team = sc.kessler.as_ref().map(|p| p.team_name.clone());
         drop(sc);
         // a job that failed after the account was handed over (BOINC slow to answer) is not a failed account
         let account = match a.phase {
@@ -1237,9 +1389,10 @@ impl Backend {
             "failed" => "failed",
             _ => "none",
         };
-        let team = match (account, a.team_joined) {
-            ("signed in", Some(false)) => "not joined",
-            ("signed in", Some(true)) => "joined",
+        let team = match (account, a.team_joined, client_team) {
+            ("signed in", Some(false), _) => "not joined",
+            ("signed in", Some(true), _) => "joined",
+            ("signed in", None, Some(t)) => team_from_client(&t),
             _ => "unknown",
         };
         let mut note = a.note.clone();
@@ -1762,12 +1915,18 @@ impl Backend {
             let looked = i.drips.as_ref().map(|d| d.height);
             i.last.filter(|l| l.0 != acc.balance || l.1 != acc.nonce).and(looked)
         };
-        let receipts = match (undecided, since, height) {
-            (false, Some(a), Some(b)) => income::receipts(&c, &self.p, &keys.addr, a, b).unwrap_or_default(),
-            _ => vec![],
+        let looked_receipts = match (undecided, since, height) {
+            (false, Some(a), Some(b)) => income::receipts(&c, &self.p, &keys.addr, a, b),
+            _ => None,
         };
+        // only a look that read every block can say that what is left over is a block reward and not a send
+        let receipts_known = looked_receipts.is_some();
+        let receipts = looked_receipts.unwrap_or_default();
         let landed = std::mem::take(&mut moves.landed);
         let moved = moves.changed;
+        let solo_found = self
+            .full()
+            .and_then(|f| f.status().get("solo").and_then(|s| s.get("blocks")).and_then(Value::as_u64));
         let changed;
         {
             let mut i = lock(&self.inner);
@@ -1778,6 +1937,23 @@ impl Backend {
                 i = lock(&self.inner);
             }
             let nonce_was = i.last.map(|l| l.1);
+            // blocks this wallet's own node found since the last tick (the count starts again when mining does)
+            match solo_found {
+                Some(n) => {
+                    let fresh = if n >= i.solo_seen { n - i.solo_seen } else { n };
+                    if fresh > 0 {
+                        i.mined_owed += fresh;
+                        i.mined_owed_at = height.unwrap_or(0);
+                    }
+                    i.solo_seen = n;
+                }
+                None => i.solo_seen = 0, // mining stopped: the node's count starts again with it
+            }
+            // a block reward shows within a few blocks; a block that was replaced never pays, and must not
+            // turn a later send into "mined"
+            if i.mined_owed > 0 && height.is_some_and(|h| h > i.mined_owed_at + MINED_WAIT_BLOCKS) {
+                i.mined_owed = 0;
+            }
             if !undecided {
                 // a send that was taken as paid when the account's number passed it, and whose number is free
                 // again (its block was replaced): the balance it paid for came back, and that is not a receipt
@@ -1834,7 +2010,14 @@ impl Backend {
                     if pool.saturating_add(vault) > came {
                         (pool, vault) = (0, 0); // the answers do not add up: one line, as it is
                     }
-                    for (kind, amount) in [("pool", pool), ("vault", vault), ("received", came - pool - vault)] {
+                    // the rest, after blocks this wallet's own node found: the block rewards, listed as mined
+                    let rest = if receipts_known && i.mined_owed > 0 && came - pool - vault > 0 {
+                        i.mined_owed = 0;
+                        "mined"
+                    } else {
+                        "received"
+                    };
+                    for (kind, amount) in [("pool", pool), ("vault", vault), (rest, came - pool - vault)] {
                         if amount == 0 {
                             continue;
                         }
@@ -2114,5 +2297,31 @@ mod words_tests {
             assert!(!w.contains("E_"), "{w}");
         }
         assert_eq!(refusal_words("E_NEW_THING"), "the node refused it (E_NEW_THING)");
+    }
+}
+
+/// `science.status`'s `team_state` read from the team name the BOINC client reports for Kessler@Home. A run
+/// that has tried no join reads it here, so the Science screen does not wait on a join that never comes (#38).
+fn team_from_client(team_name: &str) -> &'static str {
+    let t = team_name.trim();
+    if t.is_empty() {
+        "unknown" // the client has not heard from the project yet: it says nothing either way
+    } else if t.eq_ignore_ascii_case(crate::kessler::TEAM_NAME) {
+        "joined"
+    } else {
+        "not joined"
+    }
+}
+
+#[cfg(test)]
+mod team_state_tests {
+    use super::team_from_client;
+
+    #[test]
+    fn the_team_the_client_reports_decides_when_no_join_was_tried() {
+        assert_eq!(team_from_client("GOOSECOIN"), "joined");
+        assert_eq!(team_from_client(" goosecoin "), "joined");
+        assert_eq!(team_from_client("Another team"), "not joined");
+        assert_eq!(team_from_client(""), "unknown");
     }
 }

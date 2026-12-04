@@ -214,6 +214,21 @@ fn mini_and_full_wallets_mine_and_send() {
         c["ok"] == Value::Bool(true) && c["height"].as_u64().unwrap_or(0) >= 1 && c["source"] == "your node"
     });
 
+    // the Explorer's reads work in both editions and agree with each other
+    for w in [&mini, &full] {
+        let l = ok(w.call("chain.blocks", &json!({"count": 3})));
+        let first = &l["blocks"][0];
+        let h = first["height"].as_u64().unwrap();
+        let b = ok(w.call("chain.block", &json!({"height": h})));
+        assert_eq!(b["id"], first["id"], "{b}");
+        assert_eq!(ok(w.call("chain.block", &json!({"id": first["id"]})))["height"], b["height"]);
+        let g = ok(w.call("chain.block", &json!({"height": 0})));
+        assert_eq!((g["tx_count"].as_u64(), g["miner"].is_null()), (Some(0), true), "{g}");
+        assert!(w.call("chain.block", &json!({"height": 99_999_999}))["error"].as_str().unwrap().contains("No such block"));
+        assert_eq!(ok(w.call("chain.tx", &json!({"id": "0".repeat(64)})))["status"], "unknown");
+        assert!(w.call("chain.tx", &json!({"id": "nope"}))["ok"] == Value::Bool(false));
+    }
+
     // a send from the Mini wallet to the Full wallet; the typo check first
     let mut bad = to.clone();
     let last = bad.pop().unwrap();
@@ -310,5 +325,45 @@ fn mini_and_full_wallets_mine_and_send() {
     full.close();
     pool.request_stop("the test ends");
     pool.stop();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Mining alone on the wallet's own node (no goose pool): "Blocks you found" counts the blocks it finds, and
+/// what they pay is listed as "mined", not "received" (#35).
+#[test]
+#[ignore]
+fn own_node_mining_counts_blocks_and_lists_them_as_mined() {
+    let tmp = std::env::temp_dir().join(format!("goose-app-own-mined-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let genesis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i128
+        - 120;
+    // a node to sync from; it mines nothing itself
+    let peer = pool_node(&tmp.join("peer"), genesis);
+    let peer_url = format!("http://127.0.0.1:{}", peer.port());
+    let full = wallet(Edition::Full, &tmp.join("full"), genesis, None, vec![peer_url]);
+    ok(full.call("wallet.create", &json!({"password": null, "passphrase": "long walk off a short pier"})));
+    until("the node follows the chain", 120, &[&full], || {
+        let c = full.call("chain.status", &json!({}));
+        c["ok"] == Value::Bool(true) && c["source"] == "your node"
+    });
+    ok(full.call("mining.set", &json!({"on": true, "threads": 2})));
+    until("a block found alone is counted and listed as mined", 360, &[&full], || {
+        let a = full.call("wallet.activity", &json!({}));
+        a["items"].as_array().is_some_and(|v| v.iter().any(|x| x["kind"] == "mined"))
+    });
+    let m = ok(full.call("mining.status", &json!({})));
+    assert_eq!(m["mode"], "alone");
+    assert!(m["blocks"].as_u64().unwrap() > 0, "{m}");
+    let a = full.call("wallet.activity", &json!({}));
+    assert!(
+        !a["items"].as_array().unwrap().iter().any(|x| x["kind"] == "received"),
+        "block rewards are not received coins: {a}"
+    );
+    full.close();
+    peer.request_stop("the test ends");
+    peer.stop();
     let _ = std::fs::remove_dir_all(&tmp);
 }
