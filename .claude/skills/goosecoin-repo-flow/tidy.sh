@@ -6,7 +6,7 @@ PY=$(command -v python3 || command -v python)
 REPO="${1:?usage: tidy.sh owner/repo [days]}"; DAYS="${2:-3}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # Branches that are never leftovers (release-log is the signed release log wallets read).
-KEEP=$("$PY" -c "import json,sys;print(chr(10).join(json.load(open(sys.argv[1])).get('keep_branches',['main'])))" "$HERE/thresholds.json")
+KEEP=$("$PY" -c "import json,sys;print(chr(10).join(set(json.load(open(sys.argv[1])).get('keep_branches',[]))|{'main'}))" "$HERE/thresholds.json" | tr -d '\r')
 CUTOFF=$("$PY" -c "import datetime as d,sys;print((d.datetime.now(d.timezone.utc)-d.timedelta(days=int(sys.argv[1]))).strftime('%Y-%m-%dT%H:%M:%SZ'))" "$DAYS")
 
 echo "== Open PRs older than $DAYS days"

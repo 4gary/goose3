@@ -107,7 +107,7 @@ def main():
     grade(len(last24), TH["merges_last_24h"], G,
           f"{len(last24)} merges in the last 24 hours. Too fast to review; slow down.")
     open_heads = {p["headRefName"] for p in open_prs}
-    keep = set(TH.get("keep_branches", ["main"]))
+    keep = set(TH.get("keep_branches", [])) | {"main"}
     stale = [b for b in branches if b not in keep and b not in open_heads]
     grade(len(stale), TH["stale_branches"], G,
           f"{len(stale)} branches with no open PR: {', '.join(stale[:5])}{' ...' if len(stale) > 5 else ''}")
