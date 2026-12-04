@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "goose-ffi"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "cc",
  "cmake",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "goose-fuzz"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "goose-node",
  "goose-rules",
@@ -965,7 +965,7 @@ dependencies = [
 
 [[package]]
 name = "goose-node"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "goose-ffi",
  "goose-rules",
@@ -981,7 +981,7 @@ dependencies = [
 
 [[package]]
 name = "goose-rules"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "goose-ffi",
  "sha3",
@@ -989,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "goose-update"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "goose-ffi",
  "ring",
@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "goose-vectors"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "goose-node",
  "goose-rules",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "goose-wallet"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "argon2",
  "bip39",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "goose-wallet-app"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "goose-ffi",
  "goose-node",
