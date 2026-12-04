@@ -7,6 +7,7 @@ pub mod account;
 pub mod backend;
 pub mod bundle;
 pub mod ending;
+pub mod explorer;
 pub mod full;
 pub mod income;
 pub mod kessler;

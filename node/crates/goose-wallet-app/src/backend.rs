@@ -315,6 +315,16 @@ fn tip_time(st: &serde_json::Map<String, Value>) -> Option<u64> {
     }
 }
 
+/// A block or send id as the screens give it: 64 hex digits (lower case after this).
+fn hex_id(v: &Value) -> Result<String, String> {
+    let s = v.as_str().ok_or("an id is 64 letters and digits")?.trim().to_ascii_lowercase();
+    if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(s)
+    } else {
+        Err("an id is 64 letters and digits (0 to 9, a to f)".into())
+    }
+}
+
 fn arg_str<'a>(a: &'a Value, k: &str) -> Result<&'a str, String> {
     a.get(k).and_then(Value::as_str).ok_or(format!("{k} is missing"))
 }
@@ -444,6 +454,9 @@ impl Backend {
             "mining.status" => self.mining_status(),
             "mining.set" => self.mining_set(args),
             "chain.status" => self.chain_status(),
+            "chain.blocks" => self.chain_blocks(args),
+            "chain.block" => self.chain_block(args),
+            "chain.tx" => self.chain_tx(args),
             "settings.get" => self.settings_get(),
             "settings.set" => self.settings_set(args),
             "science.status" => self.science_status(),
@@ -1088,6 +1101,89 @@ impl Backend {
             json!({"height": height, "synced": synced, "peers": peers, "source": source,
                   "block_seconds": self.p.block_time, "tip_time": tip_time(&st)}),
         )
+    }
+
+    // ------------------------------------------------------------------ the explorer (read only)
+    /// One block from the node, by a query (`height=N` or `id=hex`): `(id, bytes, confirmations)`, or None when
+    /// the node has no such block on its chain.
+    fn read_block(&self, client: &NodeClient, query: &str) -> Result<Option<(String, Vec<u8>, u64)>, String> {
+        match client.call("GET", &format!("/api/block?{query}"), None) {
+            Ok(o) => {
+                let id = o.get("id").and_then(Value::as_str).ok_or("the node's answer has no block id")?;
+                let hex = o.get("block").and_then(Value::as_str).ok_or("the node's answer has no block")?;
+                let bytes = goose_rules::codec::from_hex(hex).map_err(|_| "the node's block is not hex".to_string())?;
+                let conf = match o.get("confirmations") {
+                    Some(Value::String(c)) => c.parse().unwrap_or(0),
+                    Some(v) => v.as_u64().unwrap_or(0),
+                    None => 0,
+                };
+                Ok(Some((id.to_string(), bytes, conf)))
+            }
+            Err(e) if e.contains("not_found") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `chain.blocks`: the newest blocks first, `count` of them (1 to 20, default 10), below `before` when given.
+    fn chain_blocks(&self, a: &Value) -> R {
+        let count = match a.get("count") {
+            None | Some(Value::Null) => 10,
+            Some(v) => v.as_u64().filter(|c| (1..=crate::explorer::MAX_BLOCKS).contains(c)).ok_or_else(|| {
+                format!("count is a whole number from 1 to {}", crate::explorer::MAX_BLOCKS)
+            })?,
+        };
+        let client = self.client()?;
+        let top = match a.get("before") {
+            None | Some(Value::Null) => height_of(&client.status()?).ok_or("the node did not give its height")?,
+            Some(v) => v
+                .as_u64()
+                .and_then(|b| b.checked_sub(1))
+                .ok_or("before is a height above 0: the blocks under it are listed")?,
+        };
+        let mut blocks = vec![];
+        for h in (top.saturating_sub(count - 1)..=top).rev() {
+            match self.read_block(&client, &format!("height={h}"))? {
+                Some((id, bytes, _)) => blocks.push(crate::explorer::summary(&self.p, &id, &bytes)?),
+                None => break,
+            }
+        }
+        let next = blocks.last().and_then(|b| b["height"].as_u64()).filter(|h| *h > 0);
+        Ok(json!({"blocks": blocks, "next_before": next}))
+    }
+
+    /// `chain.block`: one block with its sends, by `height` or by `id`.
+    fn chain_block(&self, a: &Value) -> R {
+        let q = match (a.get("height"), a.get("id")) {
+            (Some(h), None) | (Some(h), Some(Value::Null)) if !h.is_null() => {
+                format!("height={}", h.as_u64().ok_or("height is a whole number")?)
+            }
+            (None, Some(i)) | (Some(Value::Null), Some(i)) => format!("id={}", hex_id(i)?),
+            _ => return Err("give the height or the id of the block".into()),
+        };
+        let client = self.client()?;
+        let (id, bytes, conf) = self.read_block(&client, &q)?.ok_or("No such block on the chain.")?;
+        crate::explorer::detail(&self.p, &id, &bytes, conf)
+    }
+
+    /// `chain.tx`: one send by its `id`: `status` "mined" (with its block), "waiting" or "unknown".
+    fn chain_tx(&self, a: &Value) -> R {
+        let id = hex_id(a.get("id").ok_or("id is missing")?)?;
+        let client = self.client()?;
+        let o = client.call("GET", &format!("/api/tx?id={id}"), None)?;
+        match o.get("status").and_then(Value::as_str) {
+            Some("mined") => {
+                let bid = o.get("block").and_then(Value::as_str).ok_or("the node's answer has no block")?;
+                let conf = o.get("confirmations").and_then(Value::as_str).and_then(|c| c.parse().ok()).unwrap_or(0);
+                let (bid, bytes, _) = self
+                    .read_block(&client, &format!("id={}", hex_id(&json!(bid))?))?
+                    .ok_or("the block of this send is no longer on the chain")?;
+                let mut v = crate::explorer::find_tx(&self.p, &bid, &bytes, &id, conf)?;
+                v["status"] = json!("mined");
+                Ok(v)
+            }
+            Some("waiting") => Ok(json!({"id": id, "status": "waiting"})),
+            _ => Ok(json!({"id": id, "status": "unknown"})),
+        }
     }
 
     // ------------------------------------------------------------------ settings
