@@ -1070,7 +1070,7 @@
       + exKv('The block before', b.prev && b.height > 0 ? `<a class="mono" href="#explorer/block/${b.height - 1}">${b.prev}</a>` : '<span class="ex-faint">none: this is the first block</span>', ' long'));
     sc.hidden = !b.txs.length; put('ex-b-sh', sends === b.txs.length ? (sends === 1 ? '1 send in this block' : num(sends) + ' sends in this block') : 'In this block');
     setHTML($('#ex-b-sends'), `<table class="ex-t"><thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col" class="r">Amount</th><th scope="col">Fee</th></tr></thead><tbody>${b.txs.map(t => t.send
-      ? `<tr${t.id ? ` class="click" data-act="ex-open" data-to="explorer/tx/${t.id}"` : ''} title="${t.id}"><td>${exEnd(t.from)}</td><td>${exEnd(t.to)}</td><td class="r"><b>${esc(fmt(t.amount, 2, 8))}</b></td><td>${esc(fmt(t.fee, 2, 8))}</td></tr>`
+      ? `<tr${t.id ? ` class="click" data-act="ex-open" data-to="explorer/tx/${t.id}"` : ''} title="${t.id}"><td>${exEnd(t.from)}</td><td>${exEnd(t.to)}</td><td class="r">${t.id ? `<a href="#explorer/tx/${t.id}" aria-label="Open this send of ${esc(fmt(t.amount, 2, 8))} GOOSE"><b>${esc(fmt(t.amount, 2, 8))}</b></a>` : `<b>${esc(fmt(t.amount, 2, 8))}</b>`}</td><td>${esc(fmt(t.fee, 2, 8))}</td></tr>`
       : `<tr title="${t.id}"><td colspan="4" class="ex-faint">An entry of the chain’s own (the keys of the science fetchers). It moves no GOOSE.</td></tr>`).join('')}</tbody></table>`);
   }
   async function exPullBlock() {
@@ -1095,16 +1095,16 @@
       return setHTML(rec, idRow); }
     const conf = Math.max(t.conf, tip != null ? tip - t.height + 1 : 0), mine = t.from === S.info.address ? 'From your wallet' : t.to === S.info.address ? 'To your wallet' : '';
     const block = `<a href="#explorer/block/${t.height}">${num(t.height)}</a>`, [ai, af] = esc(fmt(t.amount, 2, 8)).split('.');
-    top((t.send ? 'Send' : 'Chain entry') + (mine ? ` <span class="chip m">${mine}</span>` : ''), t.send ? `${ai}${af ? `<span class="f">.${af}</span>` : ''}<small>GOOSE</small>` : 'An entry of the chain’s own',
+    top((t.send ? 'Send' : 'Chain entry') + (mine ? ` <span class="chip m">${mine}</span>` : ''), t.send ? `${ai}${af ? `<span class="f">.${af}</span>` : ''} <small>GOOSE</small>` : 'An entry of the chain’s own',
       `<span class="chip m">in a block</span> In block ${block}, <span data-ago="${t.time}">${esc(ago(t.time))}</span>, with ${conf <= 1 ? 'no block on top of it yet' : num(conf - 1) + (conf === 2 ? ' block' : ' blocks') + ' on top of it'}.`);
     setHTML(rec, (t.send ? exKv('From', exFull(t.from), ' long') + exKv('To', exFull(t.to), ' long') + exKv('Amount', esc(fmt(t.amount, 2, 8)) + ' GOOSE') + exKv('Network fee', esc(fmt(t.fee, 2, 8)) + ' GOOSE')
-        + exKv('Total from the sender', esc(fmt(fromBase(toBase(t.amount) + toBase(t.fee)), 2, 8)) + ' GOOSE')
+        + ([t.amount, t.fee].every(v => /^\d+(\.\d{1,8})?$/.test(String(v).trim())) ? exKv('Total from the sender', esc(fmt(fromBase(toBase(t.amount) + toBase(t.fee)), 2, 8)) + ' GOOSE') : '')   // only from numbers that add up exactly
       : exKv('What it is', 'The keys of the science fetchers, set by the chain’s rules. It moves no GOOSE.'))
-      + exKv('Block', block) + exKv('Confirmations', num(conf)) + exKv('Time', esc(new Date(t.time * 1000).toLocaleString())) + idRow);
+      + exKv('Block', block) + exKv('Confirmations', num(conf)) + exKv('Time', t.time ? esc(new Date(t.time * 1000).toLocaleString()) : '–') + idRow);
   }
   async function exPullTx() {
     const id = EX.r.q, seq = ++EX.seq; if (id == null) return exTxPaint();
-    EX.busy = true;
+    EX.busy = true; EX.xTip = tipHeight();   // the tip this answer is for: a send not in a block yet is asked for again when it moves
     try { const t = await call('chain.tx', { id }); if (seq !== EX.seq) return; if (!t || typeof t !== 'object') throw 0; EX.x = exTx(t); EX.err = ''; }
     catch (e) { if (seq !== EX.seq) return; if (!EX.x) EX.err = exWhy(e); }   // a send already on show stays as it is
     EX.busy = false; exTxPaint();
@@ -1117,7 +1117,7 @@
     // 64 hex digits: a send or a block. The send is asked for first; anything else is tried as a block, whose page says so if there is none.
     const seq = ++EX.fseq, go = to => { if (seq !== EX.fseq || !f.isConnected) return; f.value = ''; m.textContent = ''; location.hash = to; };
     m.className = 'hint'; m.textContent = 'Looking…';
-    call('chain.tx', { id: q }).then(t => go((exTx(t).status === 'unknown' ? 'explorer/block/' : 'explorer/tx/') + q), () => go('explorer/block/' + q)); };
+    call('chain.tx', { id: q }).then(t => go((exTx(t).status === 'unknown' ? 'explorer/block/' : 'explorer/tx/') + q)).catch(() => go('explorer/block/' + q)); };
   IN['ex-q'] = () => { const m = $('#ex-q-msg'); EX.fseq++; m.textContent = ''; m.className = 'hint bad'; };
 
   function exPaint() {
