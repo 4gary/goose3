@@ -1,0 +1,211 @@
+//! What the app keeps besides the key file: `settings.json` (the two settings and the pool) and
+//! `activity.json` (the sends this wallet made and what it saw come in). Small JSON files a person
+//! can read; nothing secret is in them.
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::tracker::Status;
+
+pub const ACTIVITY_MAX: usize = 200;
+/// The signed bytes kept for sends in a block (so that a reorganisation can offer them again) take at most
+/// this much of activity.json: the oldest are let go first, so the file stays well under what is read back.
+const RAW_KEPT_MAX: usize = 400_000;
+
+pub struct Settings {
+    pub threads: usize,
+    pub proxy: String,
+    pub start_mining: bool,
+    /// The wallet runs its own node (Full) instead of using the goose pool's (light mode).
+    pub own_node: bool,
+    pub pool_url: String,
+    /// GPU science: the person's own switch, which nothing in the wallet overrides.
+    pub gpu_on: bool,
+    pub paused_until: u64,
+    pub pause_on_battery: bool,
+    pub temp_limit_c: u64,
+    /// BOINC's GPU is stopped by the wallet (so the wallet may give it back).
+    pub science_held: bool,
+    /// The Kessler@Home user ID the person asked to link to this wallet (0: none).
+    pub sci_user: u32,
+    /// The fetchers' web addresses that link requests go to (08 §10); none on the test network yet.
+    pub fetchers: Vec<String>,
+    /// 64 hex: the person's other wallet that this wallet's Kessler account may move to without a
+    /// cancel (08 §10.4: "an owner who means to do this gives the old wallet the new address first").
+    pub allow_move_to: String,
+}
+
+/// Whole or not at all, synced: a power cut never leaves an empty settings file (see goose_update::save).
+fn write(path: &Path, v: &Value) -> Result<(), String> {
+    goose_update::save(path, (serde_json::to_string_pretty(v).unwrap() + "\n").as_bytes())
+}
+
+/// What a save cut short left in the data folder: temporary files more than an hour old, and the names
+/// earlier versions used.
+fn clean_leftovers(dir: &Path) {
+    for f in ["settings.json", "activity.json", "update.json"] {
+        goose_update::clean_beside(&dir.join(f), "tmp");
+    }
+    for f in ["settings.tmp", "activity.tmp", "update.tmp"] {
+        let _ = std::fs::remove_file(dir.join(f));
+    }
+}
+
+fn read(path: &Path) -> Option<Value> {
+    let t = std::fs::read(path).ok()?;
+    if t.len() > 1 << 20 {
+        return None;
+    }
+    serde_json::from_slice(&t).ok()
+}
+
+impl Settings {
+    pub fn load(dir: &Path) -> Settings {
+        clean_leftovers(dir);
+        let v = read(&dir.join("settings.json")).unwrap_or(Value::Null);
+        Settings {
+            threads: v.get("threads").and_then(Value::as_u64).unwrap_or(1) as usize,
+            proxy: v.get("proxy").and_then(Value::as_str).unwrap_or("").to_string(),
+            start_mining: v.get("start_mining").and_then(Value::as_bool).unwrap_or(true),
+            own_node: v.get("own_node").and_then(Value::as_bool).unwrap_or(false),
+            pool_url: v.get("pool_url").and_then(Value::as_str).unwrap_or("").to_string(),
+            gpu_on: v.get("gpu_on").and_then(Value::as_bool).unwrap_or(false),
+            paused_until: v.get("paused_until").and_then(Value::as_u64).unwrap_or(0),
+            pause_on_battery: v.get("pause_on_battery").and_then(Value::as_bool).unwrap_or(true),
+            temp_limit_c: v
+                .get("temp_limit_c")
+                .and_then(Value::as_u64)
+                .unwrap_or(80)
+                .clamp(60, 95),
+            science_held: v.get("science_held").and_then(Value::as_bool).unwrap_or(false),
+            sci_user: v
+                .get("sci_user")
+                .and_then(Value::as_u64)
+                .and_then(|u| u32::try_from(u).ok())
+                .unwrap_or(0),
+            fetchers: v
+                .get("fetchers")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).take(8).map(String::from).collect())
+                .unwrap_or_default(),
+            allow_move_to: v
+                .get("allow_move_to")
+                .and_then(Value::as_str)
+                .filter(|a| a.len() == 64 && a.bytes().all(|c| c.is_ascii_hexdigit()))
+                .unwrap_or("")
+                .to_ascii_lowercase(),
+        }
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<(), String> {
+        write(
+            &dir.join("settings.json"),
+            &json!({"threads": self.threads, "proxy": self.proxy, "start_mining": self.start_mining, "own_node": self.own_node,
+                    "pool_url": self.pool_url, "gpu_on": self.gpu_on, "paused_until": self.paused_until,
+                    "pause_on_battery": self.pause_on_battery, "temp_limit_c": self.temp_limit_c,
+                    "science_held": self.science_held, "sci_user": self.sci_user, "fetchers": self.fetchers,
+                    "allow_move_to": self.allow_move_to}),
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub kind: String, // "sent" or "received"
+    pub amount: u64,
+    pub fee: u64,
+    pub other: Option<String>,
+    pub id: Option<String>,
+    pub nonce: Option<u64>,
+    pub height: Option<u64>,
+    pub time: u64,
+    pub status: Status, // "on its way", "in block N", "refused (CODE)"
+    /// The signed send while it is on its way, and until its block is deep (hex, public once sent): sent
+    /// again if a node lost it or a reorganisation dropped it.
+    pub raw: Option<String>,
+    /// Not kept in the file: the account's number passed this send in a tick that found nothing, so what it
+    /// cost is already in the balance the wallet measures changes from.
+    pub absorbed: bool,
+}
+
+pub struct Activity {
+    pub items: Vec<Item>, // oldest first
+}
+
+impl Activity {
+    pub fn load(dir: &Path) -> Activity {
+        let v = read(&dir.join("activity.json")).unwrap_or(Value::Null);
+        let items = v
+            .get("items")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| {
+                        let s = |k: &str| x.get(k).and_then(Value::as_str).map(str::to_string);
+                        let n = |k: &str| x.get(k).and_then(Value::as_str).and_then(|t| t.parse::<u64>().ok());
+                        Some(Item {
+                            kind: s("kind")?,
+                            amount: n("amount")?,
+                            fee: n("fee").unwrap_or(0),
+                            other: s("other"),
+                            id: s("id"),
+                            nonce: n("nonce"),
+                            height: n("height"),
+                            time: n("time").unwrap_or(0),
+                            status: Status::parse(&s("status").unwrap_or_default()),
+                            raw: s("raw").filter(|r| r.len() <= 16_384 && r.bytes().all(|b| b.is_ascii_hexdigit())),
+                            absorbed: false,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Activity { items }
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<(), String> {
+        let items: Vec<Value> = self
+            .items
+            .iter()
+            .map(|i| {
+                json!({"kind": i.kind, "amount": i.amount.to_string(), "fee": i.fee.to_string(), "other": i.other,
+                       "id": i.id, "nonce": i.nonce.map(|x| x.to_string()), "height": i.height.map(|x| x.to_string()),
+                       "time": i.time.to_string(), "status": i.status.text(), "raw": i.raw})
+            })
+            .collect();
+        write(&dir.join("activity.json"), &json!({"items": items}))
+    }
+
+    /// Adds an item; past ACTIVITY_MAX the oldest settled items go. A send on its way is never
+    /// dropped: it holds a nonce and the signed send that is offered again.
+    pub fn push(&mut self, i: Item) {
+        self.items.push(i);
+        let mut kept: usize = self
+            .items
+            .iter()
+            .filter(|x| matches!(x.status, Status::InBlock(_)))
+            .filter_map(|x| x.raw.as_ref().map(String::len))
+            .sum();
+        for x in self.items.iter_mut().filter(|x| matches!(x.status, Status::InBlock(_))) {
+            match &x.raw {
+                Some(r) if kept > RAW_KEPT_MAX => {
+                    kept -= r.len();
+                    x.raw = None;
+                }
+                _ => {}
+            }
+        }
+        let mut over = self.items.len().saturating_sub(ACTIVITY_MAX);
+        if over > 0 {
+            self.items.retain(|x| {
+                if over > 0 && !x.status.is_pending() {
+                    over -= 1;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+    }
+}

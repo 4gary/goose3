@@ -1,0 +1,116 @@
+//! The node's wallet calls (INTERFACE §3), with the checks a wallet makes before it trusts an answer:
+//! the node is on the wallet's chain (its CHAIN_ID), and numbers are decimal strings.
+
+use goose_node::net::client::fetch;
+use goose_node::net::limits::NetLimits;
+use goose_node::net::wire::peer_address;
+use goose_rules::hash::{Addr, Hash};
+use goose_rules::params::Params;
+use serde_json::{json, Map, Value};
+
+pub struct NodeClient {
+    scheme: String,
+    host: String,
+    port: u16,
+    lim: NetLimits,
+    chain_id: Hash,
+}
+
+pub struct Account {
+    pub balance: u64,
+    pub nonce: u64,
+    pub raw: Map<String, Value>,
+}
+
+fn num(o: &Map<String, Value>, k: &str) -> Result<u64, String> {
+    o.get(k)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 20 && s.bytes().all(|c| c.is_ascii_digit()))
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| format!("the node's answer has no number {k}"))
+}
+
+impl NodeClient {
+    pub fn new(url: &str, p: &Params) -> Result<NodeClient, String> {
+        let (scheme, host, port) =
+            peer_address(url).ok_or(format!("{url:?} is not an address like https://host:port"))?;
+        Ok(NodeClient {
+            scheme,
+            host,
+            port,
+            lim: NetLimits::default(),
+            chain_id: p.chain_id(),
+        })
+    }
+
+    /// Any call on the node (or its pool, /pool/): the answer object when the status is 200.
+    pub fn call(&self, method: &str, target: &str, body: Option<&Value>) -> Result<Map<String, Value>, String> {
+        let (st, obj, _) = fetch(
+            &self.scheme,
+            &self.host,
+            self.port,
+            method,
+            target,
+            body,
+            1 << 20,
+            false,
+            &self.lim,
+        )
+        .map_err(|e| format!("the node did not answer: {e}"))?;
+        if st != 200 {
+            let w = obj.get("error").and_then(Value::as_str).unwrap_or("?");
+            let d = obj.get("detail").and_then(Value::as_str).unwrap_or("");
+            return Err(format!("the node refused: {w} {d}"));
+        }
+        Ok(obj)
+    }
+
+    /// /api/status, after checking that the node is on this wallet's chain.
+    pub fn status(&self) -> Result<Map<String, Value>, String> {
+        let s = self.call("GET", "/api/status", None)?;
+        if s.get("chain_id").and_then(Value::as_str) != Some(&goose_rules::codec::to_hex(&self.chain_id)) {
+            return Err("this node is on another chain: its CHAIN_ID is not this wallet's".into());
+        }
+        Ok(s)
+    }
+
+    pub fn account(&self, a: &Addr) -> Result<Account, String> {
+        let raw = self.call(
+            "GET",
+            &format!("/api/account?addr={}", goose_rules::codec::to_hex(a)),
+            None,
+        )?;
+        Ok(Account {
+            balance: num(&raw, "balance")?,
+            nonce: num(&raw, "nonce")?,
+            raw,
+        })
+    }
+
+    /// The block at this height on the node's chain: None when the node has none there.
+    pub fn block_at(&self, height: u64) -> Result<Option<Vec<u8>>, String> {
+        match self.call("GET", &format!("/api/block?height={height}"), None) {
+            Ok(o) => {
+                let h = o.get("block").and_then(Value::as_str).ok_or("the node's answer has no block")?;
+                Ok(Some(goose_rules::codec::from_hex(h).map_err(|_| "the node's block is not hex".to_string())?))
+            }
+            Err(e) if e.contains("not_found") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn quote(&self, from: &Addr, amount: u64, fee: u64) -> Result<Map<String, Value>, String> {
+        self.call(
+            "GET",
+            &format!(
+                "/api/quote?from={}&amount={amount}&fee={fee}",
+                goose_rules::codec::to_hex(from)
+            ),
+            None,
+        )
+    }
+
+    pub fn post_tx(&self, tx: &[u8]) -> Result<Map<String, Value>, String> {
+        self.call("POST", "/api/tx", Some(&json!({"tx": goose_rules::codec::to_hex(tx)})))
+    }
+}

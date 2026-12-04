@@ -1,0 +1,1850 @@
+//! The wallet behind the screens: every command of UI-CONTRACT.md, and the events. No window here,
+//! so the whole of it runs in tests. The screens reach nothing but [`Backend::call`].
+//!
+//! - The Full wallet runs its own node in this process ([`crate::full`]) and asks it everything.
+//! - The Mini wallet has no node: it asks the goose pool's node, says "reported by the pool" next to
+//!   every balance (g's pick, 12-02), and mines for the pool with [`crate::light`].
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+use goose_node::net::mining::read_hello;
+use goose_rules::params::Params;
+use goose_wallet::keyfile;
+use goose_wallet::keys::Keys;
+use goose_wallet::node::NodeClient;
+use goose_wallet::{addr, send, signin, words};
+
+use crate::store::{Activity, Item, Settings};
+use crate::tracker::{self, Status};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edition {
+    Mini,
+    Full,
+}
+
+impl Edition {
+    pub fn name(self) -> &'static str {
+        match self {
+            Edition::Mini => "mini",
+            Edition::Full => "full",
+        }
+    }
+}
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The only links `app.open_link` opens: nothing else leaves the app.
+pub const LINKS: [&str; 3] = [
+    "https://kesslerathome.org/team_display.php?teamid=79",
+    "https://github.com/4gary/goosecoin",
+    "https://www.plzgib.info/goosecoin/explorer/",
+];
+/// A pool sign-in lasts this long and is signed again an hour before it ends.
+pub const SIGNIN_HOURS: u64 = 6;
+
+/// The public Rust test network's first block time and goose pool. The pool and fetcher addresses
+/// are placeholders until the public services are set up (`.invalid` never resolves). A wallet started on
+/// `goosecoin-3-test` with no test settings of its own joins it: no flags needed.
+pub const TEST_NET_GENESIS: i128 = 1_796_216_400;
+pub const TEST_NET_POOL: &str = "https://pool.goose3.invalid";
+/// The test network's three fetchers (public test oracle keys), where Kessler link requests go.
+pub const TEST_NET_FETCHERS: [&str; 3] = [
+    "https://fetcher-a.goose3.invalid",
+    "https://fetcher-b.goose3.invalid",
+    "https://fetcher-c.goose3.invalid",
+];
+
+pub struct Config {
+    /// The way to start: None takes the saved `own_node` setting (one app, switched in Settings).
+    pub edition: Option<Edition>,
+    pub data: PathBuf,
+    pub net: String,
+    pub test_params: Vec<String>,
+    pub genesis_time: Option<i128>,
+    /// Full: the peers its node starts from.
+    pub peers: Vec<String>,
+    /// The goose pool's node (Mini: required; Full: mining for the pool instead of alone).
+    pub pool_url: Option<String>,
+    /// Full: peers on private addresses are allowed (tests on one machine).
+    pub allow_private_peers: bool,
+}
+
+pub struct Backend {
+    pub cfg: Config,
+    pub p: Arc<Params>,
+    file: PathBuf,
+    inner: Mutex<Inner>,
+    events: Mutex<Vec<(String, Value)>>,
+    engine: Mutex<Engine>,
+    science: Arc<Mutex<crate::science::Watch>>,
+    /// Set as the wallet quits, before it waits for `science`: a look in progress gives up its BOINC call.
+    science_abort: Arc<AtomicBool>,
+    /// Kessler@Home sign-in, sign-out and team join on the bundled client (crate::account).
+    account: Arc<crate::account::Account>,
+    /// Set when the wallet is closing: from then on nothing gives BOINC's GPU back (a tick that is
+    /// already under way ends without a look).
+    closed: AtomicBool,
+    /// The person just turned science on or resumed it (`science.set`), and no look has taken that in yet: a look
+    /// on the science thread in between must not read the wallet's earlier stop as still standing.
+    science_resume: AtomicBool,
+    /// The science thread could not be started: the tick looks at science instead.
+    science_in_tick: AtomicBool,
+    /// The wallet's own updates: the public release log and the day's wait (crate::update).
+    update: Arc<crate::update::Updater>,
+    link: Arc<Mutex<Link>>,
+    /// One send at a time, so two never take the same nonce.
+    sending: Mutex<()>,
+    /// When the sends on their way are looked for next (crate::tracker).
+    looks: Mutex<tracker::Schedule>,
+}
+
+/// What runs below the wallet: its own node (Full) or the light member that uses the pool's node
+/// (Mini). One app; `settings.set {own_node}` switches between them while it runs.
+struct Engine {
+    edition: Edition,
+    full: Option<Arc<crate::full::FullNode>>,
+    light: Option<Arc<crate::light::Light>>,
+}
+
+fn start_engine(cfg: &Config, p: &Arc<Params>, ed: Edition, pool: &str) -> Result<Engine, String> {
+    Ok(match ed {
+        Edition::Full => Engine {
+            edition: ed,
+            full: Some(Arc::new(crate::full::FullNode::start(cfg, p.clone(), pool)?)),
+            light: None,
+        },
+        Edition::Mini => Engine {
+            edition: ed,
+            full: None,
+            light: Some(Arc::new(crate::light::Light::start(p.clone()))),
+        },
+    })
+}
+
+fn stop_engine(e: &Engine) {
+    if let Some(l) = &e.light {
+        l.stop();
+    }
+    if let Some(f) = &e.full {
+        f.stop();
+    }
+}
+
+/// The Kessler link (08 §10.4): the request this wallet hands to the fetchers until the chain shows
+/// the link, and the keep records it sends while someone else's move of the account waits.
+#[derive(Default)]
+struct Link {
+    /// (user ID, made, the signed request's bytes)
+    request: Option<(u32, u64, Vec<u8>)>,
+    sent_at: u64,
+    kept_at: u64,
+    /// What the fetchers said last, in plain words.
+    heard: String,
+    /// The science user that pays this wallet, as the chain shows it (`science` of /api/account).
+    seen: Option<Value>,
+    warned: bool,
+}
+
+struct Inner {
+    keys: Option<Arc<Keys>>,
+    settings: Settings,
+    activity: Activity,
+    mining_on: bool,
+    last: Option<(u64, u64)>, // balance and nonce at the last tick
+    height: Option<u64>,
+    signin_until: u64,
+    pool_name: Option<String>,
+    resent_at: u64,
+}
+
+/// Sends on their way at once: a node keeps at most 16 waiting per sender (07 §4).
+pub const ON_ITS_WAY_MAX: usize = 16;
+/// A fee over this many times the smallest fee needs `fee_high_ok` (a typo guard).
+pub const FEE_HIGH_TIMES: u64 = 100;
+/// A send on its way is offered again this often, in case a node lost it.
+pub const RESEND_SECONDS: u64 = 60;
+/// An account nonce above this is no real account's: the answer is refused.
+pub const NONCE_BELIEVABLE: u64 = 1 << 48;
+
+type R = Result<Value, String>;
+
+/// A lock that a panicked thread left behind is still usable: the wallet keeps answering (each
+/// guarded value is whole after every step that writes it).
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn max_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .saturating_sub(1)
+        .max(1)
+}
+
+/// A number the node gives as a decimal string (or a number).
+fn height_of(st: &serde_json::Map<String, Value>) -> Option<u64> {
+    let h = match st.get("height")? {
+        Value::String(s) => s.parse().ok(),
+        v => v.as_u64(),
+    };
+    // a height no chain reaches is an answer not to trust
+    h.filter(|h| tracker::believable(*h))
+}
+
+/// A word from a node or pool (a refusal code), kept to a short plain word: it is shown on a screen.
+/// "burn" or "pool" for the two reserved addresses the chain takes sends to; None for any other address.
+fn reserved_name(a: &goose_rules::hash::Addr) -> Option<&'static str> {
+    if *a == goose_rules::hash::BURN {
+        Some("burn")
+    } else if *a == goose_rules::hash::POOL {
+        Some("pool")
+    } else {
+        None
+    }
+}
+
+fn reserved_warning(name: &str) -> &'static str {
+    match name {
+        "burn" => "This is the burn address: GOOSE sent there is gone for good.",
+        _ => "This is the goose pool's own account: GOOSE sent there is paid out to the pool's members, not to a person you name.",
+    }
+}
+
+fn node_word(v: Option<&Value>) -> String {
+    v.and_then(Value::as_str)
+        .unwrap_or("?")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(32)
+        .collect()
+}
+
+/// The tip block's time (seconds), from /api/status.
+fn tip_time(st: &serde_json::Map<String, Value>) -> Option<u64> {
+    match st.get("time")? {
+        Value::String(s) => s.parse().ok(),
+        v => v.as_u64(),
+    }
+}
+
+fn arg_str<'a>(a: &'a Value, k: &str) -> Result<&'a str, String> {
+    a.get(k).and_then(Value::as_str).ok_or(format!("{k} is missing"))
+}
+
+/// A password or passphrase argument: text (not empty), or null for none.
+fn secret_arg(a: &Value, k: &str, what: &str) -> Result<Option<Zeroizing<String>>, String> {
+    match a.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.is_empty() => {
+            Err(format!("an empty {what} is no {what}: type one, or choose none"))
+        }
+        Some(Value::String(s)) => Ok(Some(Zeroizing::new(s.clone()))),
+        _ => Err(format!("the {what} is text")),
+    }
+}
+
+impl Backend {
+    pub fn open(cfg: Config) -> Result<Arc<Backend>, String> {
+        let p = Arc::new(goose_wallet::params_for(&cfg.net, &cfg.test_params, cfg.genesis_time)?);
+        std::fs::create_dir_all(&cfg.data).map_err(|e| format!("cannot make the data folder: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&cfg.data, std::fs::Permissions::from_mode(0o700));
+        }
+        let mut settings = Settings::load(&cfg.data);
+        if let Some(u) = &cfg.pool_url {
+            settings.pool_url = u.clone();
+        }
+        if let Some(ed) = cfg.edition {
+            settings.own_node = ed == Edition::Full;
+        }
+        // the public test network: its fetchers, unless the person set others
+        if settings.fetchers.is_empty()
+            && cfg.net == "goosecoin-3-test"
+            && cfg.test_params.is_empty()
+            && cfg.genesis_time == Some(TEST_NET_GENESIS)
+        {
+            settings.fetchers = TEST_NET_FETCHERS.iter().map(|s| s.to_string()).collect();
+        }
+        let edition = if settings.own_node { Edition::Full } else { Edition::Mini };
+        if edition == Edition::Mini && settings.pool_url.is_empty() {
+            return Err("without its own node the wallet needs a goose pool: start it with --pool URL".into());
+        }
+        settings.threads = settings.threads.clamp(1, max_threads());
+        settings.save(&cfg.data)?;
+        crate::proxy::set(&settings.proxy)?;
+        let engine = start_engine(&cfg, &p, edition, &settings.pool_url)?;
+        let update = crate::update::Updater::new(
+            cfg.data.clone(),
+            crate::update::Sources::official(),
+            std::env::current_exe().ok(),
+            VERSION,
+            crate::update::enabled(),
+        );
+        let watch = crate::science::Watch::with_bundle(crate::bundle::Bundle::find());
+        Ok(Arc::new(Backend {
+            file: cfg.data.join("wallet.key"),
+            inner: Mutex::new(Inner {
+                keys: None,
+                settings,
+                activity: Activity::load(&cfg.data),
+                mining_on: false,
+                last: None,
+                height: None,
+                signin_until: 0,
+                pool_name: None,
+                resent_at: now(),
+            }),
+            events: Mutex::new(Vec::new()),
+            p,
+            cfg,
+            engine: Mutex::new(engine),
+            science_abort: watch.abort_handle(),
+            science: Arc::new(Mutex::new(watch)),
+            account: crate::account::Account::new(),
+            closed: AtomicBool::new(false),
+            science_resume: AtomicBool::new(false),
+            science_in_tick: AtomicBool::new(false),
+            update,
+            link: Arc::new(Mutex::new(Link::default())),
+            sending: Mutex::new(()),
+            looks: Mutex::new(tracker::Schedule::default()),
+        }))
+    }
+
+    /// One command from the screens (UI-CONTRACT.md). Always an object with `ok`.
+    pub fn call(&self, name: &str, args: &Value) -> Value {
+        // a bug reached by a remote answer is a refused command, never a dead wallet
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.dispatch(name, args)))
+            .unwrap_or_else(|_| Err("the wallet hit a bug on this command; nothing was sent".into()));
+        self.answer(r)
+    }
+
+    fn dispatch(&self, name: &str, args: &Value) -> R {
+        match name {
+            "app.info" => self.info(),
+            "app.open_link" => self.open_link(args),
+            "wallet.create" => self.create(args, None),
+            "wallet.restore" => self.restore(args),
+            "wallet.unlock" => self.unlock(args),
+            "wallet.lock" => self.lock(),
+            "wallet.words" => self.words(args),
+            "wallet.balance" => self.balance(),
+            "wallet.check_address" => self.check_address(args),
+            "wallet.quote" => self.quote(args).map(|(v, ..)| v),
+            "wallet.send" => self.send(args),
+            "wallet.activity" => self.activity(),
+            "message.sign" => self.message_sign(args),
+            "message.verify" => self.message_verify(args),
+            "mining.status" => self.mining_status(),
+            "mining.set" => self.mining_set(args),
+            "chain.status" => self.chain_status(),
+            "settings.get" => self.settings_get(),
+            "settings.set" => self.settings_set(args),
+            "science.status" => self.science_status(),
+            "science.set" => self.science_set(args),
+            "update.check" => Ok(self.update.check_now()),
+            "update.now" => self.update.install_now(),
+            "science.link" => self.science_link(args),
+            "science.allow_move" => self.science_allow_move(args),
+            "science.sign_in" => self.science_sign_in(args),
+            "science.sign_out" => self.science_sign_out(),
+            "science.join_team" => self.science_join_team(),
+            "app.quit" => {
+                self.close();
+                Ok(json!({}))
+            }
+            _ => Err(format!("{name:?} is not a command of this wallet")),
+        }
+    }
+
+    fn answer(&self, r: R) -> Value {
+        match r {
+            Ok(Value::Object(mut o)) => {
+                o.insert("ok".into(), Value::Bool(true));
+                Value::Object(o)
+            }
+            Ok(v) => json!({"ok": true, "value": v}),
+            Err(e) => {
+                // a fixed word for the two states a screen acts on
+                let code = match e.as_str() {
+                    "the wallet is locked" => Value::from("locked"),
+                    "there is no wallet yet" => Value::from("no_wallet"),
+                    _ => Value::Null,
+                };
+                json!({"ok": false, "error": e, "code": code})
+            }
+        }
+    }
+
+    pub fn take_events(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut *lock(&self.events))
+    }
+
+    fn event(&self, name: &str, v: Value) {
+        let mut e = lock(&self.events);
+        if e.len() < 256 {
+            e.push((name.to_string(), v));
+        }
+    }
+
+    pub fn edition(&self) -> Edition {
+        lock(&self.engine).edition
+    }
+
+    fn full(&self) -> Option<Arc<crate::full::FullNode>> {
+        lock(&self.engine).full.clone()
+    }
+
+    fn light(&self) -> Option<Arc<crate::light::Light>> {
+        lock(&self.engine).light.clone()
+    }
+
+    /// Light mode and the wallet's own node, switched while the app runs: the new one starts first
+    /// (so a failure leaves the old one running), then mining moves over and the old one stops.
+    fn switch(&self, own_node: bool) -> Result<(), String> {
+        let ed = if own_node { Edition::Full } else { Edition::Mini };
+        if ed == self.edition() {
+            return Ok(());
+        }
+        let pool = lock(&self.inner).settings.pool_url.clone();
+        if ed == Edition::Mini && pool.is_empty() {
+            return Err("light mode needs a goose pool: start the wallet with --pool URL".into());
+        }
+        let new = start_engine(&self.cfg, &self.p, ed, &pool)?;
+        let old = std::mem::replace(&mut *lock(&self.engine), new);
+        stop_engine(&old);
+        let on = {
+            let mut i = lock(&self.inner);
+            i.settings.own_node = own_node;
+            i.settings.save(&self.cfg.data)?;
+            i.last = None; // the other source's balance is not a change to report
+            i.height = None;
+            i.mining_on
+        };
+        if on && self.keys().is_ok() {
+            // a failed sign-in leaves mining off, with the reason in mining.status
+            let _ = self.apply_mining(true, None);
+        }
+        Ok(())
+    }
+
+    fn url(&self) -> String {
+        match self.full() {
+            Some(f) => f.url.clone(),
+            None => lock(&self.inner).settings.pool_url.clone(),
+        }
+    }
+
+    fn client(&self) -> Result<NodeClient, String> {
+        let url = self.url();
+        if self.full().is_none() {
+            self.pool_url_ok(&url)?;
+        }
+        NodeClient::new(&url, &self.p)
+    }
+
+    /// The pool gets the wallet's sign-in and, for the Mini, shows its balance: https, or this
+    /// computer (or a private network when private peers are allowed, for tests).
+    fn pool_url_ok(&self, url: &str) -> Result<(), String> {
+        if url.starts_with("https://") || self.cfg.allow_private_peers {
+            return Ok(());
+        }
+        let host = url
+            .strip_prefix("http://")
+            .and_then(|r| r.split('/').next())
+            .map(|h| h.rsplit_once(':').map_or(h, |(a, _)| a).trim_matches(['[', ']']))
+            .unwrap_or("");
+        let local = host.eq_ignore_ascii_case("localhost")
+            || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        if local {
+            Ok(())
+        } else {
+            Err("the pool's address must start with https://".into())
+        }
+    }
+
+    fn keys(&self) -> Result<Arc<Keys>, String> {
+        lock(&self.inner).keys.clone().ok_or_else(|| {
+            if self.file.exists() {
+                "the wallet is locked"
+            } else {
+                "there is no wallet yet"
+            }
+            .to_string()
+        })
+    }
+
+    fn source(&self) -> &'static str {
+        match self.edition() {
+            Edition::Full => "your node",
+            Edition::Mini => "reported by the pool",
+        }
+    }
+
+    // ------------------------------------------------------------------ the app
+    fn info(&self) -> R {
+        let i = lock(&self.inner);
+        let head = std::fs::read_to_string(&self.file)
+            .ok()
+            .and_then(|t| keyfile::read_head(&t).ok());
+        let wallet = match (&i.keys, &head) {
+            (Some(_), _) => "open",
+            (None, Some(_)) => "locked",
+            (None, None) => "none",
+        };
+        Ok(
+            json!({"edition": self.edition().name(), "version": VERSION, "net": self.cfg.net, "wallet": wallet,
+                  "protected": head.as_ref().is_some_and(|h| h.protected),
+                  "passphrase": head.as_ref().is_some_and(|h| h.passphrase),
+                  "address": head.map(|h| h.addr),
+                  "links": {"kessler_team": LINKS[0], "source": LINKS[1], "explorer": LINKS[2]}}),
+        )
+    }
+
+    fn open_link(&self, a: &Value) -> R {
+        let url = arg_str(a, "url")?;
+        if !LINKS.contains(&url) {
+            return Err("the wallet opens only its own links".into());
+        }
+        crate::open_url(url)?;
+        Ok(json!({}))
+    }
+
+    // ------------------------------------------------------------------ the wallet
+    fn create(&self, a: &Value, from_words: Option<&[u8; 32]>) -> R {
+        if self.file.exists() {
+            return Err("this PC has a wallet already".into());
+        }
+        let pw = secret_arg(a, "password", "password")?;
+        let pp = secret_arg(a, "passphrase", "passphrase")?;
+        if let Some(pp) = &pp {
+            words::passphrase_ok(pp)?;
+        }
+        let pps = pp.as_ref().map(|p| p.as_str());
+        let keys = match from_words {
+            Some(w) => Keys::from_words(w, pps)?,
+            None => Keys::generate(pps)?,
+        };
+        let text = keyfile::seal(&keys, &self.cfg.net, pw.as_ref().map(|p| p.as_bytes()))?;
+        keyfile::write_new(&self.file, &text)?;
+        let mut warnings = vec![];
+        if pw.is_none() {
+            warnings.push("No password: anyone who can read the wallet's file on this PC can spend from it.");
+        }
+        if keys.has_passphrase() {
+            warnings.push(PASSPHRASE_WARNING);
+        }
+        let mut v = json!({"address": keys.address(), "warnings": warnings});
+        if from_words.is_none() {
+            v["words"] = Value::from(keys.words().as_str());
+        }
+        self.opened(Arc::new(keys));
+        Ok(v)
+    }
+
+    fn restore(&self, a: &Value) -> R {
+        let w = words::from_words(arg_str(a, "words")?)?;
+        let mut v = self.create(a, Some(&w))?;
+        v.as_object_mut().unwrap().remove("words");
+        Ok(v)
+    }
+
+    fn unlock(&self, a: &Value) -> R {
+        let text = std::fs::read_to_string(&self.file).map_err(|_| "there is no wallet yet".to_string())?;
+        let pw = secret_arg(a, "password", "password")?;
+        let (_, keys) = keyfile::open(&text, pw.as_ref().map(|p| p.as_bytes()))?;
+        let address = keys.address();
+        self.opened(Arc::new(keys));
+        Ok(json!({"address": address}))
+    }
+
+    /// A wallet just opened: mining starts if the setting says so.
+    fn opened(&self, keys: Arc<Keys>) {
+        let start = {
+            let mut i = lock(&self.inner);
+            i.keys = Some(keys);
+            i.last = None;
+            i.signin_until = 0;
+            i.settings.start_mining
+        };
+        if start {
+            let _ = self.apply_mining(true, None);
+        }
+    }
+
+    fn lock(&self) -> R {
+        let _ = self.apply_mining(false, None);
+        lock(&self.inner).keys = None;
+        Ok(json!({}))
+    }
+
+    fn words(&self, a: &Value) -> R {
+        let keys = self.keys()?;
+        let text = std::fs::read_to_string(&self.file).map_err(|e| e.to_string())?;
+        let head = keyfile::read_head(&text)?;
+        if head.protected {
+            // the words are shown only after the password is typed again
+            let pw = secret_arg(a, "password", "password")?.ok_or("type the wallet's password to see the words")?;
+            keyfile::open(&text, Some(pw.as_bytes()))?;
+        }
+        Ok(
+            json!({"words": keys.words().as_str(), "passphrase": keys.has_passphrase(),
+                  "warnings": if keys.has_passphrase() { vec![PASSPHRASE_WARNING] } else { vec![] }}),
+        )
+    }
+
+    fn balance(&self) -> R {
+        let keys = self.keys()?;
+        let c = self.client()?;
+        let st = c.status()?;
+        let acc = c.account(&keys.addr)?;
+        let coin = self.p.coin;
+        let sum = |k: &str, f: &str| -> u64 {
+            acc.raw
+                .get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .take(10_000)
+                        .filter_map(|x| x.get(f)?.as_str()?.parse::<u64>().ok())
+                        .fold(0u64, u64::saturating_add)
+                })
+                .unwrap_or(0)
+        };
+        Ok(
+            json!({"balance_base": acc.balance.to_string(), "balance_goose": send::show_amount(acc.balance, coin),
+                  "held_goose": send::show_amount(sum("held", "gross"), coin),
+                  "dripping_goose": send::show_amount(sum("vesting", "left"), coin),
+                  "nonce": acc.nonce.to_string(), "height": json!(height_of(&st)),
+                  "source": self.source()}),
+        )
+    }
+
+    /// A signed message (node/docs/SIGNED-MESSAGES.md): proof that this wallet holds its address.
+    /// Nothing is sent anywhere; the screen shows the proof to copy.
+    fn message_sign(&self, a: &Value) -> R {
+        let text = arg_str(a, "text")?;
+        let keys = self.keys()?;
+        let proof = goose_wallet::message::sign(&keys, text)?;
+        Ok(json!({"address": keys.address(), "message": text, "proof": proof}))
+    }
+
+    /// Checks someone's signed message. Needs no wallet and nothing from the network.
+    fn message_verify(&self, a: &Value) -> R {
+        let proof = arg_str(a, "proof")?;
+        if proof.len() > 64 * 1024 {
+            return Err("this is too long to be a signed message".into());
+        }
+        let v = goose_wallet::message::verify(proof)?;
+        let mine = lock(&self.inner).keys.as_ref().map(|k| k.addr == v.addr);
+        Ok(json!({"address": v.address, "message": v.message, "mine": mine.unwrap_or(false)}))
+    }
+
+    fn check_address(&self, a: &Value) -> R {
+        let to = arg_str(a, "to")?.trim();
+        // goose1 only: the hex form has no checksum, so a typo in it would send to a wrong address
+        if !to.to_ascii_lowercase().starts_with("goose1") {
+            return Err("a GOOSE address starts with goose1".into());
+        }
+        let x = addr::decode(to).ok_or_else(|| {
+            if to.starts_with("goose1") {
+                "this address has a typo: check it letter by letter".to_string()
+            } else {
+                "a GOOSE address starts with goose1".to_string()
+            }
+        })?;
+        // the chain takes sends to the burn and the pool address (the rules refuse the other reserved
+        // ones): the wallet warns and lets the person decide, it never refuses a valid address
+        let reserved = reserved_name(&x);
+        if goose_rules::hash::is_reserved(&x) && reserved.is_none() {
+            return Err("this is a reserved address that the chain does not take".into());
+        }
+        Ok(json!({"address": addr::encode(&x), "reserved": reserved, "reserved_warning": reserved.map(reserved_warning)}))
+    }
+
+    fn quote(&self, a: &Value) -> Result<(Value, [u8; 32], u64, u64), String> {
+        self.keys()?;
+        let checked = self.check_address(a)?;
+        let reserved = checked["reserved"].clone();
+        let reserved_warning = checked["reserved_warning"].clone();
+        let to = addr::decode(checked["address"].as_str().unwrap()).unwrap();
+        let coin = self.p.coin;
+        let amount = send::parse_amount(arg_str(a, "amount")?, coin)?;
+        let fee = match a.get("fee").and_then(Value::as_str) {
+            None | Some("") => self.p.min_fee,
+            Some(f) => send::parse_amount(f, coin)?,
+        };
+        let keys = self.keys()?;
+        let q = self.client()?.quote(&keys.addr, amount, fee)?;
+        let enough = q.get("enough") == Some(&Value::Bool(true));
+        let why = if enough {
+            Value::Null
+        } else {
+            Value::from(match node_word(q.get("code")).as_str() {
+                "fee_low" => "the fee is below the smallest fee".to_string(),
+                "funds" | "balance" | "insufficient" => "not enough GOOSE for the amount and the fee".to_string(),
+                c => format!("the node says this send would be refused ({c})"),
+            })
+        };
+        let total = amount.checked_add(fee).ok_or("too large")?;
+        let fee_high = fee > self.p.min_fee.saturating_mul(FEE_HIGH_TIMES);
+        Ok((
+            json!({"to": addr::encode(&to), "amount_goose": send::show_amount(amount, coin),
+                   "fee_goose": send::show_amount(fee, coin), "total_goose": send::show_amount(total, coin),
+                   "enough": enough, "why": why, "fee_high": fee_high,
+                   "reserved": reserved, "reserved_warning": reserved_warning}),
+            to,
+            amount,
+            fee,
+        ))
+    }
+
+    fn send(&self, a: &Value) -> R {
+        let _one = lock(&self.sending);
+        let (mut v, to, amount, fee) = self.quote(a)?;
+        if v["enough"] != Value::Bool(true) {
+            return Err(v["why"].as_str().unwrap_or("this send would be refused").to_string());
+        }
+        if v["fee_high"] == Value::Bool(true) && a.get("fee_high_ok") != Some(&Value::Bool(true)) {
+            return Err(format!(
+                "the fee is over {FEE_HIGH_TIMES} times the smallest fee: confirm it to send"
+            ));
+        }
+        if let Some(name) = v["reserved"].as_str() {
+            if a.get("reserved_ok") != Some(&Value::Bool(true)) {
+                return Err(format!("{} Confirm it to send.", reserved_warning(name)));
+            }
+        }
+        let keys = self.keys()?;
+        let c = self.client()?;
+        let acc = c.account(&keys.addr)?;
+        // a send still on its way holds the next nonce: count it
+        let nonce = {
+            let i = lock(&self.inner);
+            let waiting: Vec<u64> = i
+                .activity
+                .items
+                .iter()
+                .filter(|x| x.kind == "sent" && x.status.is_pending())
+                .filter_map(|x| x.nonce)
+                .filter(|&n| n >= acc.nonce)
+                .collect();
+            if waiting.len() >= ON_ITS_WAY_MAX {
+                return Err(format!(
+                    "{ON_ITS_WAY_MAX} sends are on their way: wait for one to land"
+                ));
+            }
+            // a nonce near the top of the range is not one a real account reaches: an answer not to trust
+            if acc.nonce > NONCE_BELIEVABLE {
+                return Err("the node's answer for this wallet is not believable: send nothing through it".into());
+            }
+            waiting
+                .iter()
+                .filter_map(|n| n.checked_add(1))
+                .max()
+                .unwrap_or(0)
+                .max(acc.nonce)
+        };
+        let (txid, raw) = send::build_send(&self.p, &keys, to, amount, fee, nonce)?;
+        let id = goose_rules::codec::to_hex(&txid);
+        // written down BEFORE it goes out: if the answer is lost, the send is still known (and offered
+        // again), so the person is never led to send the same GOOSE twice
+        {
+            let mut i = lock(&self.inner);
+            i.activity.push(Item {
+                kind: "sent".into(),
+                amount,
+                fee,
+                other: Some(addr::encode(&to)),
+                id: Some(id.clone()),
+                nonce: Some(nonce),
+                height: None,
+                time: now(),
+                status: Status::OnItsWay,
+                raw: Some(goose_rules::codec::to_hex(&raw)),
+                absorbed: false,
+            });
+            if let Err(e) = i.activity.save(&self.cfg.data) {
+                // an error means it was not sent: the send must not stay "on its way" in memory, or the
+                // minute's re-offer would post it after the person was told it failed
+                i.activity.items.retain(|x| x.id.as_deref() != Some(id.as_str()));
+                return Err(e);
+            }
+        }
+        let mut warnings = vec![];
+        match c.post_tx(&raw) {
+            Ok(r) if r.get("ok") == Some(&Value::Bool(true)) => {}
+            Ok(r) => {
+                // the node said no: the send is not on its way
+                let code = node_word(r.get("code"));
+                let mut i = lock(&self.inner);
+                i.activity.items.retain(|x| x.id.as_deref() != Some(id.as_str()));
+                let _ = i.activity.save(&self.cfg.data);
+                return Err(format!("the node did not take this send ({code})"));
+            }
+            Err(_) => warnings.push(
+                "The node did not answer. The send is saved and offered again every minute; do not send it again."
+                    .to_string(),
+            ),
+        }
+        v["id"] = Value::from(id);
+        v["status"] = Value::from("on its way");
+        v["warnings"] = json!(warnings);
+        Ok(v)
+    }
+
+    fn activity(&self) -> R {
+        self.keys()?;
+        let coin = self.p.coin;
+        let i = lock(&self.inner);
+        let items: Vec<Value> = i
+            .activity
+            .items
+            .iter()
+            .rev()
+            .map(|x| {
+                json!({"kind": x.kind, "amount_goose": send::show_amount(x.amount, coin),
+                       "fee_goose": send::show_amount(x.fee, coin), "other": x.other, "id": x.id,
+                       "height": x.height, "time": x.time, "status": x.status.text()})
+            })
+            .collect();
+        Ok(json!({"items": items}))
+    }
+
+    // ------------------------------------------------------------------ mining
+    fn mode(&self) -> &'static str {
+        match self.edition() {
+            Edition::Mini => "pool",
+            Edition::Full if lock(&self.inner).settings.pool_url.is_empty() => "alone",
+            Edition::Full => "pool",
+        }
+    }
+
+    /// A sign-in for the pool, signed by the wallet (the node never signs).
+    fn signin(&self, keys: &Keys) -> Result<Value, String> {
+        let name = {
+            let i = lock(&self.inner);
+            i.pool_name.clone()
+        };
+        let name = match name {
+            Some(n) => n,
+            None => {
+                let pool = lock(&self.inner).settings.pool_url.clone();
+                let r = NodeClient::new(&pool, &self.p)?.call("GET", "/pool/info", None)?;
+                let n = r
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| goose_node::mine::pool::pool_name_ok(n))
+                    .ok_or("the pool did not say its name")?
+                    .to_string();
+                // the sign-in names the pool it is for: only the pool at this address (a node there
+                // cannot get a sign-in for another pool); tests on one machine name theirs freely
+                let host = pool
+                    .split_once("://")
+                    .map_or(pool.as_str(), |(_, r)| r)
+                    .split(['/', ':'])
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if n != host && !self.cfg.allow_private_peers {
+                    return Err(format!("the pool at {host} calls itself {n}: no sign-in for it"));
+                }
+                lock(&self.inner).pool_name = Some(n.clone());
+                n
+            }
+        };
+        let until = now() + SIGNIN_HOURS * 3600;
+        let s = signin::sign_in(&self.p, keys, &name, until)?;
+        lock(&self.inner).signin_until = until;
+        Ok(s)
+    }
+
+    fn apply_mining(&self, on: bool, threads: Option<usize>) -> Result<(), String> {
+        let keys = self.keys()?;
+        let (threads, pool_url) = {
+            let mut i = lock(&self.inner);
+            if let Some(t) = threads {
+                i.settings.threads = t.clamp(1, max_threads());
+                let _ = i.settings.save(&self.cfg.data);
+            }
+            (i.settings.threads, i.settings.pool_url.clone())
+        };
+        let signin = if on && self.mode() == "pool" {
+            self.pool_url_ok(&pool_url)?;
+            Some(self.signin(&keys)?)
+        } else {
+            None
+        };
+        lock(&self.inner).mining_on = on;
+        if let Some(f) = self.full() {
+            let pool = match &signin {
+                Some(s) => Some((
+                    pool_url.clone(),
+                    read_hello(s.as_object().unwrap()).map_err(|e| e.detail)?,
+                )),
+                None => None,
+            };
+            f.set_mining(on, threads, keys.addr, pool)?;
+        }
+        if let Some(l) = self.light() {
+            l.set(crate::light::Want {
+                on,
+                threads,
+                url: pool_url,
+                signin,
+            });
+        }
+        Ok(())
+    }
+
+    fn mining_status(&self) -> R {
+        let (threads, on) = {
+            let i = lock(&self.inner);
+            (i.settings.threads, i.mining_on)
+        };
+        let mode = self.mode();
+        let pool = if mode == "pool" {
+            lock(&self.inner).pool_name.clone()
+        } else {
+            None
+        };
+        let mut v = json!({"on": on, "threads": threads, "max_threads": max_threads(), "mode": mode, "pool": pool,
+                           "hashrate": 0, "shares": 0, "blocks": 0, "state": "stopped"});
+        if let Some(f) = self.full() {
+            let d = f.status();
+            let mining = d.get("mining") == Some(&Value::Bool(true));
+            v["hashrate"] = json!(d
+                .get("hashrate")
+                .and_then(Value::as_str)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0));
+            if let Some(m) = d.get("member") {
+                v["shares"] = m.get("accepted").cloned().unwrap_or(json!(0));
+                v["blocks"] = m.get("blocks").cloned().unwrap_or(json!(0));
+            }
+            v["state"] = Value::from(if !on {
+                "stopped"
+            } else if !f.synced() {
+                "waiting for the chain"
+            } else if mining {
+                "mining"
+            } else if mode == "pool" {
+                "pool not answering"
+            } else {
+                "waiting for the chain"
+            });
+        }
+        if let Some(l) = self.light() {
+            let s = l.seen();
+            v["hashrate"] = json!(l.miner.hashrate() as u64);
+            v["shares"] = json!(s.shares);
+            v["blocks"] = json!(s.blocks);
+            v["state"] = Value::from(if on { s.state } else { "stopped" });
+        }
+        Ok(v)
+    }
+
+    fn mining_set(&self, a: &Value) -> R {
+        let on = a.get("on").and_then(Value::as_bool).ok_or("on is true or false")?;
+        let threads = match a.get("threads") {
+            None | Some(Value::Null) => None,
+            Some(t) => Some(
+                t.as_u64()
+                    .filter(|&t| t >= 1)
+                    .ok_or("threads is a whole number, at least 1")? as usize,
+            ),
+        };
+        self.apply_mining(on, threads)?;
+        self.mining_status()
+    }
+
+    // ------------------------------------------------------------------ the chain
+    fn chain_status(&self) -> R {
+        let st = self.client()?.status()?;
+        let height = json!(height_of(&st));
+        let (peers, synced) = match self.full() {
+            Some(f) => (json!(f.peers()), f.synced()),
+            None => (Value::Null, true),
+        };
+        let source = match self.full() {
+            Some(_) => "your node".to_string(),
+            None => self.url(),
+        };
+        Ok(
+            json!({"height": height, "synced": synced, "peers": peers, "source": source,
+                  "block_seconds": self.p.block_time, "tip_time": tip_time(&st)}),
+        )
+    }
+
+    // ------------------------------------------------------------------ settings
+    fn settings_get(&self) -> R {
+        let i = lock(&self.inner);
+        let s = &i.settings;
+        Ok(
+            json!({"threads": s.threads, "max_threads": max_threads(), "proxy": s.proxy, "pool_url": s.pool_url,
+                  "start_mining": s.start_mining, "own_node": s.own_node}),
+        )
+    }
+
+    fn settings_set(&self, a: &Value) -> R {
+        if let Some(p) = a.get("proxy") {
+            let p = p
+                .as_str()
+                .ok_or("the proxy is text: socks5://host:port, http://host:port, or empty")?;
+            crate::proxy::set(p)?;
+            lock(&self.inner).settings.proxy = p.trim().to_string();
+        }
+        if let Some(s) = a.get("start_mining") {
+            lock(&self.inner).settings.start_mining = s.as_bool().ok_or("start_mining is true or false")?;
+        }
+        if let Some(t) = a.get("threads") {
+            let t = t
+                .as_u64()
+                .filter(|&t| t >= 1)
+                .ok_or("threads is a whole number, at least 1")? as usize;
+            let on = lock(&self.inner).mining_on;
+            if on && self.keys().is_ok() {
+                self.apply_mining(true, Some(t))?;
+            } else {
+                lock(&self.inner).settings.threads = t.clamp(1, max_threads());
+            }
+        }
+        lock(&self.inner).settings.save(&self.cfg.data)?;
+        if let Some(o) = a.get("own_node") {
+            self.switch(o.as_bool().ok_or("own_node is true or false")?)?;
+        }
+        self.settings_get()
+    }
+
+    // ------------------------------------------------------------------ science
+    /// GPU science as the person set it, and what BOINC on this PC is doing (crate::science: the
+    /// wallet never starts science that the person stopped or paused, and stops it when it quits).
+    /// Linking a Kessler@Home account: [`Backend::link_words`].
+    fn science_step(&self, force: bool) -> crate::science::Want {
+        self.science_step_with(force, false)
+    }
+
+    /// `resume`: the person just turned science on or resumed it here; only then is BOINC's GPU given back.
+    fn science_step_with(&self, force: bool, resume: bool) -> crate::science::Want {
+        // a turn-on or resume the person just made counts for whichever look comes first
+        let resume = resume | self.science_resume.swap(false, Ordering::SeqCst);
+        let undoing = lock(&self.science).resume_pending();
+        {
+            // A pause that has run out, or a stop the wallet made and the person has not undone (quit, a
+            // restart), is a stop: the switch reads "off" until the person turns science on. Nothing
+            // here ever turns it back on by itself.
+            let mut i = lock(&self.inner);
+            let s = &mut i.settings;
+            let ran_out = s.paused_until != 0 && s.paused_until <= now();
+            let left_stopped = s.science_held && s.paused_until == 0 && !resume && !undoing;
+            if s.gpu_on && (ran_out || left_stopped) {
+                s.gpu_on = false;
+                s.paused_until = 0;
+                let _ = s.save(&self.cfg.data);
+            }
+        }
+        let (on, until, bat, limit, mut held) = {
+            let i = lock(&self.inner);
+            let s = &i.settings;
+            (s.gpu_on, s.paused_until, s.pause_on_battery, s.temp_limit_c, s.science_held)
+        };
+        let was = held;
+        let battery = crate::power::on_battery();
+        let mut watch = lock(&self.science);
+        if self.closed.load(Ordering::SeqCst) {
+            return crate::science::Want::Off;
+        }
+        let w = watch.step(&mut held, force, resume, on, until, now(), bat, battery, limit);
+        drop(watch);
+        if held != was {
+            let mut i = lock(&self.inner);
+            i.settings.science_held = held;
+            let _ = i.settings.save(&self.cfg.data);
+        }
+        w
+    }
+
+    fn science_status(&self) -> R {
+        use crate::science::Want;
+        let w = self.science_step(false);
+        let (paused_until, pause_on_battery, temp_limit_c) = {
+            let i = lock(&self.inner);
+            let s = &i.settings;
+            (s.paused_until, s.pause_on_battery, s.temp_limit_c)
+        };
+        let t = now();
+        let sc = lock(&self.science);
+        let gpu = match w {
+            Want::Off => "off",
+            Want::Run => "on",
+            _ => "paused",
+        };
+        let note = match w {
+            Want::Run if sc.boinc != "connected" => format!(
+                "GPU science runs through BOINC, and the wallet cannot reach it: {}.",
+                sc.boinc.trim_end_matches('.')
+            ),
+            // no task runs on the GPU but some are here: say why (BOINC holds them, or one starts in a moment)
+            // and what the CPU guard has to say comes first
+            Want::Run => sc.cpu_note().or_else(|| sc.waiting_note()).unwrap_or_default(),
+            w => w.words().to_string(),
+        };
+        drop(sc);
+        let (link, user, code, link_note) = self.link_words();
+        let note = if note.is_empty() { link_note.clone() } else { note };
+        let acct = self.account_view();
+        let sc = lock(&self.science);
+        Ok(
+            json!({"gpu": gpu, "paused_until": if paused_until > t { json!(paused_until) } else { Value::Null },
+                  "pause_on_battery": pause_on_battery, "temp_limit_c": temp_limit_c,
+                  "on_battery": crate::power::on_battery(), "temp_c": sc.temp_c, "boinc": sc.boinc,
+                  "running": sc.running, "progress": sc.progress.map(|p| (p * 1000.0).round() / 1000.0), "linked": link == "linked" || link == "move waiting", "user": user,
+                  "link": link, "code": code, "link_note": link_note, "allow_move_to": self.allowed_move(),
+                  "team": 79, "note": note, "client": sc.client, "account": acct.0, "account_name": acct.1,
+                  "team_state": acct.2, "setup_note": acct.3}),
+        )
+    }
+
+    /// (account, account_name, team_state, setup_note) of `science.status`.
+    fn account_view(&self) -> (&'static str, Value, &'static str, String) {
+        let a = self.account.snapshot();
+        let sc = lock(&self.science);
+        if sc.client != "bundled" {
+            return ("none", Value::Null, "unknown", String::new());
+        }
+        // signed in = the client's own account file is there (BOINC writes it on attach and removes it on detach);
+        // the name and the team are what the client last said
+        let signed = sc
+            .bundle
+            .as_ref()
+            .is_some_and(|b| b.data.join(format!("account_{}.xml", crate::kessler::HOST)).exists());
+        let name = sc
+            .kessler
+            .as_ref()
+            .map(|p| p.user_name.clone())
+            .filter(|n| !n.is_empty() && signed);
+        drop(sc);
+        // a job that failed after the account was handed over (BOINC slow to answer) is not a failed account
+        let account = match a.phase {
+            "working" => "working",
+            _ if signed => "signed in",
+            "failed" => "failed",
+            _ => "none",
+        };
+        let team = match (account, a.team_joined) {
+            ("signed in", Some(false)) => "not joined",
+            ("signed in", Some(true)) => "joined",
+            _ => "unknown",
+        };
+        let mut note = a.note.clone();
+        if note.is_empty() && account == "signed in" && team == "not joined" {
+            note = a.team_note.clone();
+        }
+        (account, name.map(Value::from).unwrap_or(Value::Null), team, note)
+    }
+
+    /// `science.sign_in {email, password}`: starts the job; the password goes straight into the job.
+    fn science_sign_in(&self, a: &Value) -> R {
+        let email = a.get("email").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let pw = zeroize::Zeroizing::new(a.get("password").and_then(Value::as_str).unwrap_or("").to_string());
+        if email.is_empty() || pw.is_empty() {
+            return Err("email and password are both needed".into());
+        }
+        self.start_account_job(crate::account::Job::SignIn {
+            email: email.to_string(),
+            password: pw,
+        })
+    }
+
+    /// `science.sign_out`: science off, then the bundled client lets go of the account.
+    fn science_sign_out(&self) -> R {
+        // the job first (it holds the client up until it is over), then the switch
+        self.start_account_job(crate::account::Job::SignOut)?;
+        self.science_set(&json!({"gpu": "off"}))
+    }
+
+    fn science_join_team(&self) -> R {
+        self.start_account_job(crate::account::Job::JoinTeam)
+    }
+
+    fn start_account_job(&self, job: crate::account::Job) -> R {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err("the wallet is closing".into());
+        }
+        if lock(&self.science).bundle.is_none() {
+            return Err(
+                "this wallet has no BOINC of its own on this PC: sign in to Kessler@Home in the BOINC you have".into(),
+            );
+        }
+        self.account.begin(self.science.clone(), job)?;
+        self.science_status()
+    }
+
+    fn science_set(&self, a: &Value) -> R {
+        let mut resume = false;
+        {
+            let mut i = lock(&self.inner);
+            let s = &mut i.settings;
+            if let Some(g) = a.get("gpu") {
+                s.gpu_on = match g.as_str() {
+                    Some("on") => true,
+                    Some("off") => false,
+                    _ => return Err("gpu is \"on\" or \"off\"".into()),
+                };
+                if s.gpu_on {
+                    // the person turned it on here: BOINC's GPU is given back now
+                    s.paused_until = 0;
+                    resume = true;
+                    self.science_resume.store(true, Ordering::SeqCst);
+                }
+            }
+            if let Some(h) = a.get("pause_hours") {
+                let h = h.as_u64().filter(|&h| h <= 24).ok_or("pause_hours is 0 to 24")?;
+                s.paused_until = if h == 0 { 0 } else { now() + h * 3600 };
+                if h == 0 {
+                    resume = true; // "Resume now"
+                    self.science_resume.store(true, Ordering::SeqCst);
+                }
+            }
+            if let Some(b) = a.get("pause_on_battery") {
+                s.pause_on_battery = b.as_bool().ok_or("pause_on_battery is true or false")?;
+            }
+            if let Some(t) = a.get("temp_limit_c") {
+                s.temp_limit_c = t
+                    .as_u64()
+                    .filter(|t| (60..=95).contains(t))
+                    .ok_or("temp_limit_c is 60 to 95")?;
+            }
+            s.save(&self.cfg.data)?;
+        }
+        self.science_step_with(true, resume);
+        self.science_status()
+    }
+
+    /// (link, user, code, note): `link` is "none", "waiting for the code", "linked" or "move waiting".
+    fn link_words(&self) -> (&'static str, Value, Value, String) {
+        let (want, fetchers, allowed) = {
+            let i = lock(&self.inner);
+            (i.settings.sci_user, i.settings.fetchers.len(), i.settings.allow_move_to.clone())
+        };
+        let code = self.keys().ok().map(|k| goose_wallet::link::code(&k));
+        let l = lock(&self.link);
+        let seen = l.seen.as_ref();
+        let seen_user = seen
+            .and_then(|s| s["user_id"].as_str())
+            .and_then(|u| u.parse::<u32>().ok());
+        let move_to = seen.and_then(|s| s["move_to"].as_str()).map(str::to_ascii_lowercase);
+        let moving = seen.is_some_and(|s| !s["move_to"].is_null());
+        let code_v = code.clone().map(Value::from).unwrap_or(Value::Null);
+        let switching = want != 0 && seen_user.is_some_and(|u| u != want);
+        if let Some(u) = seen_user.filter(|_| !switching) {
+            if moving && !allowed.is_empty() && move_to.as_deref() == Some(allowed.as_str()) {
+                return ("linked", json!(u.to_string()), code_v,
+                    format!("Kessler@Home user {u} is moving to your other wallet, as you allowed. \
+                             This wallet does not cancel it."));
+            }
+            if moving {
+                return ("move waiting", json!(u.to_string()), code_v,
+                    "Someone who knows your Kessler@Home password asked to move your science pay to another wallet. \
+                     This wallet cancels it. Change your Kessler password.".into());
+            }
+            return ("linked", json!(u.to_string()), code_v,
+                format!("Kessler@Home user {u} pays this wallet. You can take the code out of your Kessler name now."));
+        }
+        if want == 0 {
+            let how = match &code {
+                Some(c) => format!("put {c} anywhere in your Kessler user name, then enter your Kessler user ID here"),
+                None => "open your wallet to see the code for your Kessler user name".into(),
+            };
+            return ("none", Value::Null, code_v, format!("Link your Kessler@Home account: {how}."));
+        }
+        let mut n = match seen_user.filter(|_| switching) {
+            Some(u) => format!("Kessler@Home user {u} pays this wallet now; you asked to link user {want} instead. "),
+            None => String::new(),
+        };
+        n += &format!(
+            "Put {} anywhere in your Kessler@Home user name. The link can take up to about four and a half hours \
+             to show, and a new Kessler account has to finish its first task first.",
+            code.as_deref().unwrap_or("the code")
+        );
+        n.push_str(
+            " If this Kessler account pays another wallet now and that wallet is still running, it cancels \
+             this move unless you first give it this wallet's address (Science, Allow a move), and after a \
+             cancel the next try waits 7 days.",
+        );
+        if fetchers == 0 {
+            n.push_str(" The fetchers that confirm links are not running on this network yet, so the link waits.");
+        } else if !l.heard.is_empty() {
+            n.push_str(&format!(" Last answer: {}.", l.heard.trim_end_matches('.')));
+        }
+        ("waiting for the code", json!(want.to_string()), code_v, n)
+    }
+
+    /// `science.link {user_id}`: the Kessler@Home user ID to link (null stops asking). The request is
+    /// signed and sent from the tick, every 5 minutes, until the chain shows the link.
+    fn science_link(&self, a: &Value) -> R {
+        self.keys()?;
+        let u = match a.get("user_id") {
+            None | Some(Value::Null) => 0,
+            Some(v) => v
+                .as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+                .and_then(|u| u32::try_from(u).ok())
+                .filter(|&u| u >= 1)
+                .ok_or("a Kessler user ID is a whole number, 1 or more (it is on your Kessler account page)")?,
+        };
+        {
+            let mut i = lock(&self.inner);
+            i.settings.sci_user = u;
+            i.settings.save(&self.cfg.data)?;
+        }
+        {
+            let mut l = lock(&self.link);
+            l.request = None;
+            l.sent_at = 0;
+            l.heard.clear();
+        }
+        self.science_status()
+    }
+
+    /// The other wallet the person allowed a move to, as goose1..., or null.
+    fn allowed_move(&self) -> Value {
+        let h = lock(&self.inner).settings.allow_move_to.clone();
+        goose_rules::codec::from_hex(&h)
+            .ok()
+            .and_then(|b| <[u8; 32]>::try_from(b).ok())
+            .map(|a| Value::from(addr::encode(&a)))
+            .unwrap_or(Value::Null)
+    }
+
+    /// `science.allow_move {to}`: the person's other wallet (goose1...) that this wallet's Kessler
+    /// account may move to without this wallet cancelling it; null clears it.
+    fn science_allow_move(&self, a: &Value) -> R {
+        let hex = match a.get("to") {
+            None | Some(Value::Null) => String::new(),
+            Some(_) => {
+                let to = self.check_address(a)?;
+                let x = addr::decode(to["address"].as_str().unwrap()).unwrap();
+                goose_rules::codec::to_hex(&x)
+            }
+        };
+        {
+            let mut i = lock(&self.inner);
+            i.settings.allow_move_to = hex;
+            i.settings.save(&self.cfg.data)?;
+        }
+        self.science_status()
+    }
+
+    /// 08 §10.4, from the tick: the request goes to every fetcher every 5 minutes until the chain
+    /// shows the link (signed again when it is half its life old); while the chain shows a move of
+    /// this wallet's account that it did not ask for, a new keep record goes out every 5 minutes.
+    fn link_step(&self, keys: &Keys, height: Option<u64>, acc: &goose_wallet::node::Account) {
+        use goose_wallet::link;
+        let seen = acc.raw.get("science").cloned();
+        let (want, fetchers, allowed) = {
+            let i = lock(&self.inner);
+            (i.settings.sci_user, i.settings.fetchers.clone(), i.settings.allow_move_to.clone())
+        };
+        let Some(h) = height else { return };
+        let t = now();
+        let (paid_by, moving) = link_view(seen.as_ref(), &allowed);
+        let mut out: Vec<(&'static str, Vec<u8>)> = vec![];
+        let mut warn = None;
+        {
+            let mut l = lock(&self.link);
+            l.seen = seen;
+            // a move of the account this wallet is paid by, that it did not ask for: a new keep
+            // record every 5 minutes, signed at the tip (08 §10.4)
+            match (paid_by, moving) {
+                (Some(u), true) => {
+                    if !l.warned {
+                        l.warned = true;
+                        warn = Some(u);
+                    }
+                    if !fetchers.is_empty() && t >= l.kept_at + link::SEND_SECONDS {
+                        l.kept_at = t;
+                        if let Ok(r) = link::keep(&self.p, keys, u, h) {
+                            out.push(("keep", r));
+                        }
+                    }
+                }
+                _ => l.warned = false,
+            }
+            // the request, every 5 minutes until the chain shows the asked-for user paying this wallet
+            if want != 0 && paid_by != Some(want) && !fetchers.is_empty() && t >= l.sent_at + link::SEND_SECONDS {
+                l.sent_at = t;
+                let fresh = matches!(&l.request, Some((u, made, _)) if *u == want && made + link::RESIGN_BLOCKS > h && *made <= h);
+                if !fresh {
+                    l.request = link::request(&self.p, keys, want, h).ok().map(|r| (want, h, r));
+                }
+                if let Some((_, _, r)) = &l.request {
+                    out.push(("request", r.clone()));
+                }
+            }
+        }
+        if let Some(u) = warn {
+            self.event("science_move", json!({"user": u.to_string()}));
+        }
+        for (target, record) in out {
+            self.to_fetchers(fetchers.clone(), target, record);
+        }
+    }
+
+    /// Hands one record to every fetcher at once, on a thread of its own: a slow fetcher never holds
+    /// the tick. What they say to a request is kept for the link card.
+    fn to_fetchers(&self, fetchers: Vec<String>, kind: &'static str, record: Vec<u8>) {
+        // fetchers/PROTOCOL.md §6: POST /submit {"type", "hex"} -> {"result", "reason"}
+        let body = json!({"type": kind, "hex": goose_rules::codec::to_hex(&record)});
+        let (p, link) = (self.p.clone(), self.link.clone());
+        let _ = std::thread::Builder::new().name("fetchers".into()).spawn(move || {
+            let heard: Vec<String> = std::thread::scope(|sc| {
+                let hs: Vec<_> = fetchers
+                    .iter()
+                    .take(8)
+                    .map(|f| {
+                        let (p, body) = (&p, &body);
+                        sc.spawn(move || {
+                            match NodeClient::new(f, p).and_then(|c| c.call("POST", "/submit", Some(body))) {
+                                Ok(o) => {
+                                    let r = o.get("result").and_then(Value::as_str).unwrap_or("?");
+                                    match o.get("reason").and_then(Value::as_str).filter(|x| !x.is_empty()) {
+                                        Some(why) => format!("{r} ({why})"),
+                                        None => r.to_string(),
+                                    }
+                                }
+                                Err(e) => e,
+                            }
+                        })
+                    })
+                    .collect();
+                hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+            });
+            if kind == "request" {
+                // a fetcher's words are shown on a screen: plain printable text, short
+                let mut w: Vec<String> = heard
+                    .into_iter()
+                    .map(|x| x.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(120).collect())
+                    .collect();
+                w.dedup();
+                lock(&link).heard = w.join("; ");
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ the science look
+    /// One look at GPU science, as the person set it (a panic is caught: the next look comes all the same).
+    pub fn science_tick(&self) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.science_step(false);
+        }));
+    }
+
+    /// Starts the science look on a thread and timer of its own, apart from the tick: it needs no key, no node
+    /// and no network, so a tick held up by a slow link (Tor, a slow pool, a long look for sends) can never let a
+    /// battery or heat hold run out, or keep a pause that ran out from being seen. The look itself comes every
+    /// `science::EVERY`; the thread wakes every second so that a look is never late by more than that. It ends
+    /// when the wallet closes.
+    pub fn start_science(self: &Arc<Self>) {
+        let b = Arc::downgrade(self);
+        let started = std::thread::Builder::new().name("science".into()).spawn(move || loop {
+            let Some(b) = b.upgrade() else { return };
+            if b.closed.load(Ordering::SeqCst) {
+                return;
+            }
+            b.science_tick();
+            drop(b);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        });
+        if started.is_err() {
+            eprintln!("the science thread could not be started: the tick looks at science instead");
+            self.science_in_tick.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Looks at science more often than `science::EVERY`. For tests.
+    pub fn set_science_every(&self, t: std::time::Duration) {
+        lock(&self.science).every = Some(t);
+    }
+
+    // ------------------------------------------------------------------ the tick
+    /// Every few seconds: the balance, new blocks, sends that landed, the sign-in renewed. Events
+    /// for the screens come from here.
+    pub fn tick(&self) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.tick_once()));
+    }
+
+    fn tick_once(&self) {
+        // GPU science is looked after on a thread of its own (`start_science`): a slow tick never holds it
+        if self.science_in_tick.load(Ordering::SeqCst) {
+            self.science_tick();
+        }
+        // updates work while the wallet is locked: they never touch the keys
+        self.update.tick();
+        if self.update.take_changed() {
+            self.event("update", self.update.status());
+        }
+        let Ok(keys) = self.keys() else { return };
+        // the pool sign-in is signed again an hour before it ends
+        let (on, until) = {
+            let i = lock(&self.inner);
+            (i.mining_on, i.signin_until)
+        };
+        if on && self.mode() == "pool" && until < now() + 3600 {
+            let _ = self.apply_mining(true, None);
+        }
+        let Ok(c) = self.client() else { return };
+        let Ok(st) = c.status() else { return };
+        let Ok(acc) = c.account(&keys.addr) else { return };
+        let height = height_of(&st);
+        // where the sends on their way are, by the node's own lookup by id (crate::tracker): once for each
+        // new block, and again after a look that left something undecided
+        if let Some(h) = height {
+            lock(&self.looks).note(h, st.get("tip").and_then(Value::as_str), acc.nonce);
+            // a send's block that this chain cannot have (a test network that started again) holds nothing back
+            let mut i = lock(&self.inner);
+            let (g, bt) = (self.p.genesis_time, self.p.block_time);
+            if tracker::let_go_unreached(&mut i.activity.items, h, tip_time(&st), g, bt) {
+                let _ = i.activity.save(&self.cfg.data);
+            }
+        }
+        let (asks, inb, consumed) = {
+            let i = lock(&self.inner);
+            let mut sched = lock(&self.looks);
+            let tip = height.unwrap_or(0);
+            let inb = sched.in_block(&i.activity.items, tip);
+            let mut asks = tracker::watched(&i.activity.items, &sched, tip);
+            // the highest block this wallet has seen for itself: a node below it is still syncing
+            let floor = tracker::own_send_floor(&i.activity.items);
+            let rechecks = sched.recheck(&i.activity.items, height, floor);
+            // the sends whose number the account has used: the only ones an older pool is looked through for
+            let consumed: std::collections::HashSet<String> = i
+                .activity
+                .items
+                .iter()
+                .filter(|x| x.kind == "sent" && x.nonce.is_some_and(|n| n < acc.nonce))
+                .filter_map(|x| x.id.clone())
+                .collect();
+            asks.extend(rechecks.iter().cloned());
+            (asks, inb, consumed)
+        };
+        let mut moves = tracker::Moves::default();
+        // a look that left something undecided: nothing it found is used, and the balance it is measured
+        // from stays
+        let mut undecided = false;
+        let mut looked_whole = false;
+        if !asks.is_empty() {
+            match height {
+                None => undecided = true,
+                Some(h) => {
+                    let key = tracker::Key {
+                        height: h,
+                        tip: st.get("tip").and_then(Value::as_str).map(str::to_string),
+                        nonce: acc.nonce,
+                    };
+                    if lock(&self.looks).due(&key) {
+                        let full = self.full();
+                        let eyes = tracker::Eyes {
+                            client: &c,
+                            local: full.as_ref().map(|f| &f.node),
+                            p: &self.p,
+                        };
+                        let looked = {
+                            let sched = lock(&self.looks);
+                            eyes.look(&asks, h, &|id| consumed.contains(id) && sched.scan_ok(id))
+                        };
+                        if looked.complete {
+                            moves = tracker::apply(&mut lock(&self.inner).activity.items, &looked, acc.nonce);
+                            looked_whole = !moves.conflict;
+                            undecided = moves.conflict;
+                            let i = lock(&self.inner);
+                            let mut sched = lock(&self.looks);
+                            sched.scanned(&looked);
+                            sched.looked_in_block(&i.activity.items, h, &inb);
+                            sched.done(key, !moves.deferred && !moves.conflict);
+                        } else {
+                            undecided = true;
+                            lock(&self.looks).done(key, false);
+                        }
+                    } else {
+                        looked_whole = true;
+                    }
+                }
+            }
+        }
+        let landed = std::mem::take(&mut moves.landed);
+        let moved = moves.changed;
+        let changed;
+        {
+            let mut i = lock(&self.inner);
+            if height.is_some() && height != i.height {
+                i.height = height;
+                drop(i);
+                self.event("block", json!({"height": height, "time": tip_time(&st)}));
+                i = lock(&self.inner);
+            }
+            let nonce_was = i.last.map(|l| l.1);
+            if !undecided {
+                // a send that was taken as paid when the account's number passed it, and whose number is free
+                // again (its block was replaced): the balance it paid for came back, and that is not a receipt
+                for x in i.activity.items.iter_mut().filter(|x| x.kind == "sent" && x.absorbed) {
+                    if x.status.is_pending() && x.nonce.is_some_and(|n| n >= acc.nonce) {
+                        moves.out -= x.amount as i128 + x.fee as i128;
+                        x.absorbed = false;
+                    }
+                    // one refused over its number was taken as paid too, but nothing of it is taken back
+                    // here (what came back is the cost of the send that held the number, and that send
+                    // takes it back itself): only the mark goes, so that it counts if it lands after all
+                    if x.status.refused_over_number() && x.nonce.is_some_and(|n| n >= acc.nonce) {
+                        x.absorbed = false;
+                    }
+                }
+            }
+            if let Some((bal, _)) = i.last {
+                // what came in: the change in balance that the sends which landed do not explain. While a
+                // look is undecided nothing is written and the balance it is measured from stays.
+                let came = (acc.balance as i128) - (bal as i128) + moves.out;
+                // the account's number moved and no whole look said why (another copy of this wallet sent):
+                // the change in balance is not explained, so no line is written for it
+                let unexplained = nonce_was.is_some_and(|n| n != acc.nonce) && !looked_whole;
+                if came > 0 && !undecided && !unexplained {
+                    i.activity.push(Item {
+                        kind: "received".into(),
+                        amount: came as u64,
+                        fee: 0,
+                        other: None,
+                        id: None,
+                        nonce: None,
+                        height,
+                        time: now(),
+                        status: Status::InBlock(height.unwrap_or(0)),
+                        raw: None,
+                        absorbed: false,
+                    });
+                }
+                changed = bal != acc.balance;
+            } else {
+                changed = true;
+            }
+            if !undecided {
+                // a send whose number the account has used and that no look found: what it cost is in this
+                // balance now, so finding it later adds nothing
+                // (and so is one refused over its number, which a later look may find in a block)
+                for x in i.activity.items.iter_mut().filter(|x| {
+                    x.kind == "sent" && (x.status.is_pending() || x.status.refused_over_number())
+                }) {
+                    if x.nonce.is_some_and(|n| n < acc.nonce) {
+                        x.absorbed = true;
+                    }
+                }
+                i.last = Some((acc.balance, acc.nonce));
+            }
+            if moved || changed {
+                let _ = i.activity.save(&self.cfg.data);
+            }
+        }
+        for (id, height) in landed {
+            self.event("landed", json!({"id": id, "height": height}));
+        }
+        self.resend(&c, &keys.addr, acc.nonce, height);
+        self.link_step(&keys, height, &acc);
+        if changed {
+            if let Ok(b) = self.balance() {
+                self.event("balance", b);
+            }
+        }
+        if lock(&self.inner).mining_on {
+            if let Ok(m) = self.mining_status() {
+                self.event("mining", m);
+            }
+        }
+    }
+
+    /// Sends still on their way are offered again every minute: a node that restarted or dropped
+    /// one takes it back, and one the chain now refuses is marked refused, so its nonce is free for
+    /// the next send. A send is refused only by the node's own word, and only by a node that is not behind
+    /// this wallet's own sends: for a number the account has used, the node says the number is used, the
+    /// account (read again) shows it used, no lower-numbered send of this wallet is still open, and the
+    /// node's lookup finds the send in no block and not waiting. Not finding a send never refuses it.
+    fn resend(&self, c: &NodeClient, addr: &goose_rules::hash::Addr, nonce: u64, tip: Option<u64>) {
+        // (id, signed bytes, number) of the sends on their way; the numbers of the sends still open (on their
+        // way, or in a block not yet deep); the highest block any send of this wallet is in
+        type Due = Vec<(String, String, Option<u64>)>;
+        let (due, open, top): (Due, Vec<u64>, u64) = {
+            let mut i = lock(&self.inner);
+            if now() < i.resent_at + RESEND_SECONDS {
+                return;
+            }
+            i.resent_at = now();
+            let sent = || i.activity.items.iter().filter(|x| x.kind == "sent");
+            (
+                sent()
+                    .filter(|x| x.status.is_pending())
+                    .filter_map(|x| Some((x.id.clone()?, x.raw.clone()?, x.nonce)))
+                    .collect(),
+                sent()
+                    .filter(|x| x.status.is_pending() || matches!(x.status, Status::InBlock(_)) && x.raw.is_some())
+                    .filter_map(|x| x.nonce)
+                    .collect(),
+                sent().filter_map(|x| x.height).max().unwrap_or(0),
+            )
+        };
+        let full = self.full();
+        let eyes = tracker::Eyes {
+            client: c,
+            local: full.as_ref().map(|f| &f.node),
+            p: &self.p,
+        };
+        // a node that has not reached a block this wallet's sends are in, or whose height is not believable,
+        // is not asked for a refusal
+        let behind = tip.is_none_or(|t| t < top);
+        let mut refused = vec![];
+        for (k, raw, n) in due {
+            let Ok(bytes) = goose_rules::codec::from_hex(&raw) else { continue };
+            // a node that cannot answer now is asked again next time
+            let Ok(r) = c.post_tx(&bytes) else { continue };
+            if r.get("status").and_then(Value::as_str) != Some("rejected") || behind {
+                continue;
+            }
+            let code = node_word(r.get("code"));
+            let Some(n) = n else { continue };
+            if code == "E_TX_NONCE" {
+                // The node says this number is wrong for the account. That can be because the send itself
+                // landed (after this tick read the account, or in a block not yet looked at): the account is
+                // read again, and the node is asked where the send is. A refusal needs the node's own lookup
+                // to find the send nowhere, and either
+                // - the account has used the number, and no lower number of this wallet is still open (another
+                //   send took it), or
+                // - the account is below the number, and no number of this wallet from the account's up to this
+                //   one is still open (a gap that nothing of this wallet fills: a send in between was refused).
+                let Ok(now_nonce) = c.account(addr).map(|a| a.nonce) else { continue };
+                let (code, free) = if now_nonce > n {
+                    ("nonce_used_elsewhere", !open.iter().any(|m| *m < n))
+                } else if now_nonce < n {
+                    ("E_TX_NONCE", !open.iter().any(|m| *m >= now_nonce && *m < n))
+                } else {
+                    continue;
+                };
+                if free && tip.is_some_and(|t| eyes.ask(&k, t).is_ok_and(|a| a == tracker::Answer::Unknown)) {
+                    refused.push((k, code.to_string()));
+                }
+            } else if n >= nonce {
+                // another reason, for a send whose number is still free: the node refuses it
+                refused.push((k, code));
+            }
+        }
+        if refused.is_empty() {
+            return;
+        }
+        let mut i = lock(&self.inner);
+        for (id, code) in &refused {
+            for x in i
+                .activity
+                .items
+                .iter_mut()
+                .filter(|x| x.id.as_deref() == Some(id.as_str()))
+            {
+                if x.status.is_pending() {
+                    x.status = Status::Refused(code.clone());
+                    x.raw = None;
+                }
+            }
+        }
+        let _ = i.activity.save(&self.cfg.data);
+        drop(i);
+        for (id, code) in refused {
+            self.event("refused", json!({"id": id, "code": code}));
+        }
+    }
+
+    /// Offers the sends on their way again at the next tick instead of after the minute. For tests.
+    pub fn offer_sends_again_now(&self) {
+        lock(&self.inner).resent_at = 0;
+    }
+
+    /// Points the science look at another control port than BOINC's own. For tests: a test run must
+    /// never change the GPU mode of a real BOINC on the PC that runs it.
+    pub fn set_science_port(&self, port: u16) {
+        lock(&self.science).port = Some(port);
+    }
+
+    /// Uses another `boinccmd` than the installed one. For tests (a stand-in that records its calls).
+    pub fn set_science_boinccmd(&self, exe: std::path::PathBuf) {
+        lock(&self.science).boinccmd = Some(exe);
+    }
+
+    /// How long the bundled client may stay silent before the wallet ends it (tests: less than a minute).
+    pub fn set_science_start_wait(&self, t: std::time::Duration) {
+        lock(&self.science).start_wait = Some(t);
+    }
+
+    /// Uses a stand-in for the bundled BOINC (tests): the stand-in programs are not checked against the pinned hashes.
+    pub fn set_science_bundle(&self, b: crate::bundle::Bundle) {
+        lock(&self.science).bundle = Some(b);
+    }
+
+    /// Another site than kesslerathome.org for sign-in and the team join (tests).
+    pub fn set_science_web(&self, w: Arc<dyn crate::kessler::Web>) {
+        self.account.set_web(w);
+    }
+
+    /// Stops what runs below the wallet (its own node, the light member) and nothing else: the settings
+    /// and BOINC's GPU are left as they are. `--check` ends here.
+    pub fn stop_engines(&self) {
+        if let Some(l) = self.light() {
+            l.stop();
+        }
+        if let Some(f) = self.full() {
+            f.stop();
+        }
+    }
+
+    /// The wallet quits: science is stopped first and for good, then the settings are saved, then the engines
+    /// stop. Done within a few seconds (the science part within 4, `science::Watch::stop`), as Windows allows at
+    /// log-off and shutdown. Closing twice is harmless.
+    pub fn close(&self) {
+        // first, so that a tick that comes after this line cannot give the GPU back
+        self.closed.store(true, Ordering::SeqCst);
+        // a look at BOINC in progress gives up at once, so the stop below does not wait behind it
+        self.science_abort.store(true, Ordering::SeqCst);
+        self.account.cancel.store(true, Ordering::SeqCst);
+        let mut held = lock(&self.inner).settings.science_held;
+        lock(&self.science).stop(&mut held);
+        let mut i = lock(&self.inner);
+        i.settings.science_held = held;
+        let _ = i.settings.save(&self.cfg.data);
+        drop(i);
+        self.stop_engines();
+    }
+}
+
+/// What the chain's science entry for this wallet says (08 §10.4): the Kessler user paying it, and
+/// whether a move of that account is under way that this wallet did not ask for. A move to the wallet
+/// the person named (`allowed`, an address in lower case) is theirs: no keep records for it.
+pub fn link_view(science: Option<&Value>, allowed: &str) -> (Option<u32>, bool) {
+    let paid_by = science
+        .and_then(|s| s["user_id"].as_str())
+        .and_then(|u| u.parse::<u32>().ok());
+    let move_to = science.and_then(|s| s["move_to"].as_str()).map(str::to_ascii_lowercase);
+    let moving = science.is_some_and(|s| !s["move_to"].is_null())
+        && (allowed.is_empty() || move_to.as_deref() != Some(allowed));
+    (paid_by, moving)
+}
+
+pub const PASSPHRASE_WARNING: &str = "With a passphrase, the 24 words restore this wallet only together with the same \
+passphrase. Nobody can recover a forgotten passphrase: forgetting it means losing access for good.";

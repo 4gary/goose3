@@ -1,0 +1,493 @@
+//! The goose pool under load: a share the pool could not judge can be handed in again, a block is
+//! tried again when the node is busy, and a block the chain took is announced even when the pool
+//! cannot write its own file.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use goose_node::core::Core;
+use goose_node::limits::Limits;
+use goose_node::mine::member::{Action, Reply, Signin, HOLD_SECONDS};
+use goose_node::mine::pool::{signin_context, signin_message, Pool};
+use goose_node::mine::{Miner, PoolLimits, PoolMember};
+use goose_node::net::client::fetch;
+use goose_node::net::jobs::Class;
+use goose_node::net::limits::NetLimits;
+use goose_node::net::mining::Handoff;
+use goose_node::net::node::{Node, Options};
+use goose_node::testnet::test_values;
+use goose_rules::bigint::U512;
+use goose_rules::crypto;
+use goose_rules::hash::address_of;
+use goose_rules::params::Params;
+use goose_rules::pow;
+
+const START_TARGET: &str = "904625697166532776746648320380374280103671755200316906558262375061821325311";
+const POW_LIMIT: &str = "7237005577332262213973186563042994240829374041602535252466099000494570602495";
+const GENESIS: u64 = 1_800_000_000;
+const NAME: &str = "pool.example";
+
+fn params() -> Arc<Params> {
+    let tp = vec![format!("START_TARGET={START_TARGET}"), format!("POW_LIMIT={POW_LIMIT}")];
+    Arc::new(Params::new(test_values("goosecoin-3-test", &tp, Some(GENESIS as i128)).unwrap()).unwrap())
+}
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("goose-hostile-pool-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A pool node on this PC whose clock reads just after the first block.
+fn pool_node(d: &Path, lim: NetLimits) -> Arc<Node> {
+    let core = Core::open(params(), &d.join("node"), None, &[], U512::ZERO, Limits::default()).unwrap();
+    let real = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let opts = Options {
+        host: "127.0.0.1".into(),
+        port: 0,
+        public: false,
+        peers: vec![],
+        proxies: vec![],
+        allow_private: true,
+        origins: vec![],
+        alone: true,
+        discovery: false,
+        start_sync: false,
+        clock_offset: (GENESIS + 30) as i64 - real as i64,
+    };
+    let n = Node::new(core, lim, opts, None).unwrap();
+    n.serve_pool([0x55; 32], &d.join("pool"), NAME).unwrap();
+    n.start();
+    n
+}
+
+fn call(port: u16, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
+    let b = body.map(|v| v.to_string()).unwrap_or_default();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+        b.len()
+    );
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    let status = out.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let v = out
+        .split("\r\n\r\n")
+        .nth(1)
+        .and_then(|x| serde_json::from_str(x).ok())
+        .unwrap_or(Value::Null);
+    (status, v)
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A member signs in and asks for work: (session, job, header, block target, share target).
+fn sign_in_and_work(port: u16) -> (String, String, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let p = params();
+    let (pk, sk) = crypto::wallet_keys(&[7u8; 32]);
+    let expiry = GENESIS + 3600;
+    let sig = crypto::sign(&sk, &signin_message(&p, NAME, expiry), &signin_context(&p), &[9u8; 32]);
+    let hello = json!({"addr": hex(&address_of(&pk)), "pk": hex(&pk), "expiry": expiry.to_string(), "sig": hex(&sig)});
+    let (st, v) = call(port, "POST", "/pool/hello", Some(&hello));
+    assert_eq!(st, 200, "{v}");
+    let session = v["session"].as_str().unwrap().to_string();
+    let (st, w) = call(port, "GET", &format!("/pool/work?session={session}"), None);
+    assert_eq!(st, 200, "{w}");
+    (
+        session,
+        w["job"].as_str().unwrap().to_string(),
+        unhex(w["header"].as_str().unwrap()),
+        unhex(w["target"].as_str().unwrap()),
+        unhex(w["share_target"].as_str().unwrap()),
+    )
+}
+
+/// The first nonce from `from` whose hash meets `target` and, if `block_target` is given, does or
+/// does not meet that one too.
+fn find(header: &[u8], target: &[u8], block_target: Option<(&[u8], bool)>, from: u64) -> u64 {
+    let p = params();
+    let t: [u8; 32] = target.try_into().unwrap();
+    let mut h = header.to_vec();
+    let mut nonce = from;
+    loop {
+        h[186..194].copy_from_slice(&nonce.to_le_bytes());
+        let x = pow::pow_hash(&p, &h);
+        let wanted = match block_target {
+            None => true,
+            Some((b, is)) => pow::meets_target(&x, &b.try_into().unwrap()) == is,
+        };
+        if pow::meets_target(&x, &t) && wanted {
+            return nonce;
+        }
+        nonce += 1;
+    }
+}
+
+/// The height of the published tip, once it has moved past the first block (or after a while).
+fn height_soon(n: &Node) -> u64 {
+    for _ in 0..100 {
+        if n.tip().height > params().genesis_height {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    n.tip().height
+}
+
+fn share(port: u16, session: &str, job: &str, nonce: u64) -> (u16, Value) {
+    let body = json!({"session": session, "job": job, "nonce": nonce.to_string()});
+    call(port, "POST", "/pool/share", Some(&body))
+}
+
+#[test]
+fn a_share_refused_for_want_of_a_checker_can_be_handed_in_again() {
+    let d = dir("checker");
+    let n = pool_node(&d, NetLimits::default());
+    let port = n.port();
+    let (session, job, header, target, share_target) = sign_in_and_work(port);
+    let nonce = find(&header, &share_target, Some((&target, false)), 0);
+    // every checker is out: the share is refused before anything about it is counted
+    let held: Vec<_> = {
+        let mut g = n.mining();
+        let pool = g.pool.as_mut().unwrap();
+        (0..16).filter_map(|_| pool.take_checker()).collect()
+    };
+    let (st, v) = share(port, &session, &job, nonce);
+    assert_eq!(st, 503, "{v}");
+    {
+        let mut g = n.mining();
+        let pool = g.pool.as_mut().unwrap();
+        for c in held {
+            pool.give_checker(c);
+        }
+    }
+    let (st, v) = share(port, &session, &job, nonce);
+    n.stop();
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(st, 200, "the same share handed in again: {v}");
+    assert_eq!(v["block"], json!(false));
+}
+
+#[test]
+fn a_block_whose_last_step_finds_the_node_busy_is_tried_again() {
+    let d = dir("busy");
+    // room for one waiting block job: the jobs below keep it full for a while
+    let n = pool_node(
+        &d,
+        NetLimits {
+            queue_blocks: 1,
+            ..NetLimits::default()
+        },
+    );
+    let port = n.port();
+    let (session, job, header, target, _) = sign_in_and_work(port);
+    let nonce = find(&header, &target, None, 0);
+    let stop = Arc::new(AtomicBool::new(false));
+    let feeders: Vec<_> = (0..2)
+        .map(|_| {
+            let (n, stop) = (n.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    let r = n.run(Class::Blocks, |_| {
+                        std::thread::sleep(Duration::from_millis(30));
+                        Ok(())
+                    });
+                    if r.is_err() {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+            })
+        })
+        .collect();
+    let (s2, j2) = (session.clone(), job.clone());
+    let asked = std::thread::spawn(move || share(port, &s2, &j2, nonce));
+    std::thread::sleep(Duration::from_millis(4000));
+    stop.store(true, Ordering::SeqCst);
+    for f in feeders {
+        f.join().unwrap();
+    }
+    let (st, v) = asked.join().unwrap();
+    let height = height_soon(&n);
+    n.stop();
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["block"], json!(true));
+    assert_eq!(height, params().genesis_height + 1, "the block is on the chain");
+}
+
+#[test]
+fn a_block_is_announced_when_the_pool_cannot_write_its_file() {
+    let d = dir("file");
+    let n = pool_node(&d, NetLimits::default());
+    let port = n.port();
+    let (session, job, header, target, _) = sign_in_and_work(port);
+    let nonce = find(&header, &target, None, 0);
+    // another program holds the pool's file for writing
+    let other = rusqlite::Connection::open(d.join("pool").join("pool.sqlite3")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (st, v) = share(port, &session, &job, nonce);
+    other.execute_batch("ROLLBACK").unwrap();
+    let st_pool = n.mining().pool.as_mut().unwrap().status(GENESIS + 30);
+    let found = st_pool.blocks_found;
+    let height = height_soon(&n);
+    n.stop();
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(height, params().genesis_height + 1, "the block is on the chain");
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["block"], json!(true));
+    assert_eq!(found, 1);
+    assert_eq!(st_pool.faults, 1, "the failed write is counted as a fault of the pool");
+    assert_eq!(st_pool.shares, 0, "the share that was not written is not in the window");
+}
+
+// ---------------------------------------------------------------- the pool itself
+
+/// A pool over a core of its own, with one signed-in session and its work: (core, pool, session,
+/// job, header, a share nonce that is no block).
+fn pool_and_work(d: &Path) -> (Core, Pool, String, String, u64) {
+    let p = params();
+    let mut core = Core::open(p.clone(), &d.join("node"), None, &[], U512::ZERO, Limits::default()).unwrap();
+    let mut pool = Pool::open(
+        p.clone(),
+        [0x55; 32],
+        &d.join("pool"),
+        NAME,
+        PoolLimits::default(),
+        None,
+    )
+    .unwrap();
+    let now = GENESIS + 30;
+    let (pk, sk) = crypto::wallet_keys(&[7u8; 32]);
+    let expiry = GENESIS + 3600;
+    let sig = crypto::sign(&sk, &signin_message(&p, NAME, expiry), &signin_context(&p), &[9u8; 32]);
+    let h = pool
+        .hello(&mut core, address_of(&pk), &pk, expiry, &sig, "203.0.113.7", now, true)
+        .unwrap()
+        .unwrap();
+    let w = pool.work(&mut core, &h.session, now, true).unwrap().unwrap();
+    let nonce = find(&w.header, &w.share_target, Some((&w.target, false)), 0);
+    (core, pool, h.session, w.job, nonce)
+}
+
+#[test]
+fn a_share_given_back_can_be_handed_in_again_and_a_judged_one_cannot() {
+    let d = dir("undo");
+    let (mut core, mut pool, session, job, nonce) = pool_and_work(&d);
+    let p = params();
+    let now = GENESIS + 30;
+    // begin, given back, begin again: taken
+    let s1 = pool
+        .share_begin(&mut core, &session, &job, nonce, now, true)
+        .unwrap()
+        .unwrap();
+    pool.share_undo(&s1);
+    let s2 = pool
+        .share_begin(&mut core, &session, &job, nonce, now, true)
+        .unwrap()
+        .unwrap();
+    // judged: the same nonce is a duplicate from then on
+    let h = pow::pow_hash(&p, &s2.hdr);
+    assert!(pool.share_end(&mut core, s2, h, now).unwrap().is_ok());
+    let again = pool.share_begin(&mut core, &session, &job, nonce, now, true).unwrap();
+    assert_eq!(again.err().map(|r| r.word), Some("duplicate"));
+    drop((core, pool));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_handed_over_share_goes_to_one_run_only() {
+    // one run takes it; a later run gets the first run's answer
+    let h: Handoff<u32, &str> = Handoff::new(Some(7));
+    assert!(h.waiting());
+    assert_eq!(h.take(), Some(7));
+    assert_eq!(h.take(), None);
+    h.set_done("counted");
+    assert_eq!(h.done(), Some("counted"));
+    assert_eq!(h.give_up(), None, "a run has it: nothing comes back to the caller");
+    // the caller stops waiting first: the share comes back, and no run gets it
+    let h: Handoff<u32, ()> = Handoff::new(Some(8));
+    assert_eq!(h.give_up(), Some(8));
+    assert_eq!(h.take(), None);
+    // a run that comes after the caller stopped waiting gets its item back
+    let h: Handoff<u32, ()> = Handoff::new(None);
+    assert_eq!(h.hand_over(9), None);
+    assert_eq!(h.collect(), Some(9));
+    let h: Handoff<u32, ()> = Handoff::new(None);
+    assert_eq!(h.give_up(), None);
+    assert_eq!(h.hand_over(10), Some(10));
+}
+
+#[test]
+fn a_first_step_that_ends_after_its_caller_gave_up_gives_the_share_and_checker_back() {
+    let d = dir("late");
+    // the call waits about two seconds for each step
+    let n = pool_node(
+        &d,
+        NetLimits {
+            handler_seconds: 7.0,
+            ..NetLimits::default()
+        },
+    );
+    let port = n.port();
+    let (session, job, header, target, share_target) = sign_in_and_work(port);
+    let nonce = find(&header, &share_target, Some((&target, false)), 0);
+    // the first step starts on the core thread and then waits for the pool, held here
+    let g = n.mining();
+    let (s2, j2) = (session.clone(), job.clone());
+    let asked = std::thread::spawn(move || share(port, &s2, &j2, nonce));
+    let (st, v) = asked.join().unwrap();
+    assert_eq!(st, 503, "{v}");
+    drop(g);
+    std::thread::sleep(Duration::from_millis(500));
+    let free = {
+        let mut g = n.mining();
+        let pool = g.pool.as_mut().unwrap();
+        let held: Vec<_> = (0..16).filter_map(|_| pool.take_checker()).collect();
+        let k = held.len();
+        for c in held {
+            pool.give_checker(c);
+        }
+        k
+    };
+    let (st, v) = share(port, &session, &job, nonce);
+    n.stop();
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(free, PoolLimits::default().check_vms, "every checker is back");
+    assert_eq!(st, 200, "the same share handed in again: {v}");
+}
+
+/// The shares a member hands in now (no hello, no work).
+fn shares_now(m: &mut PoolMember, core: &Core, now: u64) -> Vec<u64> {
+    m.actions(core, now, true)
+        .unwrap()
+        .into_iter()
+        .filter_map(|a| match a {
+            Action::Share(_, _, n) => Some(n),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_member_hands_a_share_in_again_once_and_after_no_answer_only_once_the_pools_call_is_over() {
+    let d = dir("member");
+    let p = params();
+    let core = Core::open(p.clone(), &d.join("node"), None, &[], U512::ZERO, Limits::default()).unwrap();
+    let now = GENESIS + 30;
+    let mut m = PoolMember::new(p.clone(), Arc::new(Miner::new(p)), false);
+    let signin = Signin {
+        addr: [1; 32],
+        pk: vec![2; 32],
+        expiry: now + 7200,
+        sig: vec![3; 64],
+    };
+    m.set_signin(signin.clone());
+    let hello = Action::Hello(signin);
+    let reply = Reply::Hello {
+        session: "s".into(),
+        until: now + 3600,
+    };
+    m.answer(&core, &hello, Some(reply), now).unwrap();
+    m.job = Some("j".into());
+    let shared = |n: u64| Action::Share("s".into(), "j".into(), n);
+    let busy = || Some(Reply::Refused("busy".into()));
+
+    // `busy`: handed in again at once, and not a third time
+    m.answer(&core, &shared(1), busy(), now).unwrap();
+    assert_eq!(shares_now(&mut m, &core, now), vec![1]);
+    m.answer(&core, &shared(1), busy(), now).unwrap();
+    assert!(shares_now(&mut m, &core, now + 1).is_empty());
+
+    // no answer: the pool's call may still hold the share, so it is held past that call
+    m.answer(&core, &shared(2), None, now).unwrap();
+    assert!(shares_now(&mut m, &core, now + 1).is_empty());
+    assert!(shares_now(&mut m, &core, now + HOLD_SECONDS - 1).is_empty());
+    let t = now + HOLD_SECONDS;
+    assert_eq!(shares_now(&mut m, &core, t), vec![2]);
+    m.answer(&core, &shared(2), None, t).unwrap();
+    assert!(shares_now(&mut m, &core, t + HOLD_SECONDS).is_empty());
+
+    // never reached the pool: handed in again at once, and not a third time
+    m.answer(&core, &shared(3), Some(Reply::Unsent), t).unwrap();
+    assert_eq!(shares_now(&mut m, &core, t + 1), vec![3]);
+    m.answer(&core, &shared(3), Some(Reply::Unsent), t + 1).unwrap();
+    assert!(shares_now(&mut m, &core, t + 2).is_empty());
+
+    // a share handed in again is counted once
+    assert_eq!(m.shares_sent, 0);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_client_tells_a_request_never_sent_from_one_sent_and_not_answered() {
+    let lim = NetLimits {
+        client_head_seconds: 2.0,
+        client_total_seconds: 4.0,
+        ..NetLimits::default()
+    };
+    let body = json!({"session": "s", "job": "j", "nonce": "1"});
+    // nobody listens: the request is never written
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let e = fetch(
+        "http",
+        "127.0.0.1",
+        port,
+        "POST",
+        "/pool/share",
+        Some(&body),
+        4096,
+        false,
+        &lim,
+    )
+    .unwrap_err();
+    assert!(!e.sent, "{e}");
+    // the request is read whole and the line is closed without an answer
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let t = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut got = Vec::new();
+        let mut b = [0u8; 4096];
+        while !got.ends_with(b"\"1\"}") {
+            let n = s.read(&mut b).unwrap();
+            assert!(n > 0);
+            got.extend_from_slice(&b[..n]);
+        }
+    });
+    let e = fetch(
+        "http",
+        "127.0.0.1",
+        port,
+        "POST",
+        "/pool/share",
+        Some(&body),
+        4096,
+        false,
+        &lim,
+    )
+    .unwrap_err();
+    t.join().unwrap();
+    assert!(e.sent, "{e}");
+}

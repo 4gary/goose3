@@ -1,0 +1,32 @@
+[package]
+name = "goose-wallet-app"
+version = "1.0.0"
+edition = "2021"
+publish = false
+description = "The goosecoin-3 wallet app: one window (the system webview), light mode or its own node, the screens in ui/ behind UI-CONTRACT.md."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "goosecoin-wallet"
+path = "src/bin/goosecoin-wallet.rs"
+required-features = ["gui"]
+
+[features]
+default = ["gui"]
+# the window; without it the crate is the backend alone (tests, headless checks)
+gui = ["dep:wry", "dep:tao"]
+
+[dependencies]
+goose-wallet = { path = "../goose-wallet" }
+goose-node = { path = "../goose-node" }
+goose-rules = { path = "../goose-rules" }
+goose-update = { path = "../goose-update" }
+serde_json = { version = "1", features = ["preserve_order"] }
+zeroize = "1"
+wry = { version = "0.58", optional = true, default-features = false, features = ["os-webview", "x11"] }
+tao = { version = "0.38", optional = true, default-features = false, features = ["rwh_06", "x11"] }
+
+[dev-dependencies]
+ring = "0.17"

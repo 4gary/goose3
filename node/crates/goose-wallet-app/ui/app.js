@@ -1,0 +1,1498 @@
+/* app.js: the wallet screens. Everything they can do goes through window.goose (UI-CONTRACT.md):
+   goose.call(name, args) and goose.on(event, fn). No network, no files, no keys in here.
+   Secrets (password, passphrase, the 24 words) live in local variables only for as long as a screen
+   needs them. They are never written to storage, the URL or the console. */
+'use strict';
+(() => {
+  const A = ART, G = window.goose, K = A.K, RM = A.RM;
+  const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const mq = matchMedia('(max-width:760px)');
+  const root = $('#root');
+  // Every error carries a code. "locked" sends the person to the unlock screen, "no_wallet" to setup.
+  const coded = e => !!e && (e.code === 'locked' || e.code === 'no_wallet');
+  const call = (name, args) => G.call(name, args || {}).catch(e => { onCode(e); throw e; });
+  function onCode(e) {
+    if (S.mode !== 'app' || !coded(e)) return;
+    S.info = Object.assign({}, S.info, e.code === 'locked' ? { wallet: 'locked' } : { wallet: 'none', address: null, protected: false, passphrase: false });
+    route();
+  }
+  const put = (key, text) => $$(`[data-b="${key}"]`).forEach(e => { if (e.textContent !== String(text)) e.textContent = text; });
+
+  /* ---------- numbers and words ---------- */
+  const UNIT = 100000000n;
+  const toBase = s => { const m = /^(\d+)(?:\.(\d{1,8}))?$/.exec(String(s == null ? '0' : s).trim()); return m ? BigInt(m[1]) * UNIT + BigInt((m[2] || '').padEnd(8, '0')) : 0n; };
+  const fromBase = b => { const f = (b % UNIT).toString().padStart(8, '0').replace(/0+$/, ''); return (b / UNIT) + (f ? '.' + f : ''); };
+  const grp = i => String(i).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  // GOOSE text for the eye: grouped, at least `min` decimals, cut (never rounded up) at `max`
+  // Anything that is not plain digits comes out as "?", so text from a pool or node can never ride in as an amount.
+  const fmt = (s, min = 2, max = 4) => { const m = /^[-+−]?(\d+)(?:\.(\d+))?$/.exec(String(s == null ? '0' : s).trim()); if (!m) return '?'; const f = (m[2] || '').slice(0, max).replace(/0+$/, '').padEnd(min, '0'); return grp(m[1]) + (f ? '.' + f : ''); };
+  const int = x => { const n = Math.floor(Number(x)); return Number.isFinite(n) ? n : 0; };
+  const num = x => grp(Math.round(Number(x) || 0));
+  const shortA = a => { a = String(a || ''); return a.length > 20 ? a.slice(0, 10) + '…' + a.slice(-5) : a; };
+  const ago = t => { const s = Math.max(0, Math.floor(Date.now() / 1000 - int(t))); return s < 60 ? s + ' s ago' : s < 3600 ? Math.floor(s / 60) + ' min ago' : s < 86400 ? Math.floor(s / 3600) + ' h ago' : Math.floor(s / 86400) + ' d ago'; };
+  const clock = t => { const d = new Date(int(t) * 1000), now = new Date(), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); return d.toDateString() === now.toDateString() ? hm : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + hm; };
+  // a time still to come, in words: "today at 14:20", "tomorrow at 09:05", "on Thursday at 14:20", "on 12 December at 14:20"
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const when = t => { const d = new Date(int(t) * 1000), n = new Date(); if (t == null || d <= n) return 'soon';
+    const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'), days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 86400000);
+    return (days === 0 ? 'today' : days === 1 ? 'tomorrow' : days < 7 ? 'on ' + DAYS[d.getDay()] : `on ${d.getDate()} ${MONTHS[d.getMonth()]}`) + ' at ' + hm; };
+  const hashParts = h => (h = Number(h), !(h > 0)) ? ['0', 'H/s'] : h < 1000 ? [h.toFixed(0), 'H/s'] : h < 1e6 ? [(h / 1e3).toFixed(2), 'kH/s'] : [(h / 1e6).toFixed(2), 'MH/s'];
+  const wordList = w => String(w || '').trim().split(/\s+/).filter(Boolean);   // the words travel as one string
+
+  /* ---------- state ---------- */
+  const S = { info: null, bal: null, chain: null, mining: null, settings: null, sci: null, up: null, upKnown: null, items: [], tab: 'wallet', mode: null, started: false,
+    tip: null, seen: null, pend: new Set(), landed: new Set(), refused: new Set(), thLock: 0, miningAt: 0, moved: null };
+  // one app, two ways to run it: light ("mini", the goose pool reports the balance) or with its own node ("full").
+  // The edition can change while the app is open (Settings, "Run my own node"), so it is read each time, never kept.
+  const mini = () => !!S.info && S.info.edition === 'mini';
+  const edLabel = () => mini() ? 'LIGHT' : 'OWN NODE', edWords = () => mini() ? 'light mode' : 'own node';
+  const src = () => !S.bal ? '' : S.bal.source === 'your node' ? 'from your node' : String(S.bal.source || '');
+
+  /* ---------- timers of the tab on show, toasts ---------- */
+  const TM = { t: [], i: [], off: [] };
+  const after = (fn, ms) => { TM.t.push(setTimeout(fn, ms)); };
+  const every = (fn, ms) => { TM.i.push(setInterval(fn, ms)); };
+  const onLeave = fn => { TM.off.push(fn); };   // runs once, when the tab on show is left or drawn again
+  const clearTimers = () => { TM.t.forEach(clearTimeout); TM.i.forEach(clearInterval); const off = TM.off; TM.t = []; TM.i = []; TM.off = []; off.forEach(fn => fn()); };
+  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+  // Toasts never pile up: three show at most (two on a phone), each goes away by itself, and one with the same key
+  // as one that is showing takes its place ("3 goose pool payouts"). They stand at the bottom of the stage; on a phone
+  // at the top, away from the buttons at the end of the page. A sheet always lies above them.
+  const TOASTS = [];
+  const liveToast = key => TOASTS.find(t => t.key === key);
+  function placeToasts() {
+    const box = $('#toasts'); if (!box) return;
+    const bar = mq.matches && $('#upbar:not([hidden])');
+    box.style.top = bar ? Math.round(Math.max(10, bar.getBoundingClientRect().bottom + 8)) + 'px' : '';   // under the bar, never on its button
+  }
+  function dropToast(t, fade) { const i = TOASTS.indexOf(t); if (i < 0) return; TOASTS.splice(i, 1); clearTimeout(t.timer); if (!fade) return t.el.remove(); t.el.classList.add('out'); setTimeout(() => t.el.remove(), 350); }
+  function toast(title, sub, ms = 6000, cls = '', key = '', tally = null) {
+    let box = $('#toasts'); if (!box) { box = document.createElement('div'); box.id = 'toasts'; box.setAttribute('aria-live', 'polite'); document.body.append(box); }
+    key = key || title + '\n' + (sub || '');   // the same words twice are one toast
+    let t = liveToast(key);
+    if (!t) { t = { key, el: document.createElement('div') }; t.el.className = 'toast' + (cls ? ' ' + cls : ''); TOASTS.push(t); box.append(t.el); while (TOASTS.length > (mq.matches ? 2 : 3)) dropToast(TOASTS[0]); }
+    const html = `<b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}`; if (t.el.dataset.h !== html) { t.el.dataset.h = html; t.el.innerHTML = html; }
+    clearTimeout(t.timer); Object.assign(t, tally); t.timer = setTimeout(() => dropToast(t, true), ms); placeToasts();
+  }
+  // GOOSE that came in: one toast for each kind. More of the same kind while it shows is counted into it.
+  const MANY = new Map([['received', n => `Received ${n} times`], ['pool', n => `${n} goose pool payouts`], ['vault', n => `${n} science vault releases`]]);
+  function gotToast(kind, n, base, one) {
+    const t = liveToast('got ' + kind); if (t) { n += t.n; base += t.base; }
+    toast(n === 1 ? one : MANY.has(kind) ? MANY.get(kind)(n) : `${one}, ${n} times`, '+' + fmt(fromBase(base)) + ' GOOSE', 6000, '', 'got ' + kind, { n, base });
+  }
+  // a block this wallet found: the mining news counts it and the activity brings its GOOSE. Both go into one toast.
+  const MINED = { found: 0, got: 0, base: 0n, at: 0 };
+  function minedToast(found, got, base) {
+    if (Date.now() - MINED.at > 20000) Object.assign(MINED, { found: 0, got: 0, base: 0n });
+    const was = Math.max(MINED.found, MINED.got); MINED.found += found; MINED.got += got; MINED.base += base; MINED.at = Date.now();
+    const n = Math.max(MINED.found, MINED.got); if (n === was && !liveToast('mined')) return;   // this block was told already
+    toast(n === 1 ? 'You found a block' : `You found ${n} blocks`, MINED.got ? '+' + fmt(fromBase(MINED.base)) + ' GOOSE' : 'The reward is on its way to your wallet.', 6000, '', 'mined');
+  }
+  const oops = e => { if (!coded(e)) toast('That did not work', e && e.message ? e.message : 'Try again in a moment.', 7000, 'calm'); };
+  async function copyText(text, btn) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; }
+    catch (e) { try { const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.append(ta); ta.select(); ok = document.execCommand('copy'); ta.remove(); } catch (e2) {} }
+    if (btn) { const was = btn.textContent; btn.textContent = ok ? 'Copied' : 'Select it and copy'; setTimeout(() => { btn.textContent = was; }, 1600); }
+  }
+
+  /* ---------- shell: the rail of tabs and the stage. Every tab starts with the same top: its name, one line under
+     it, and the chain pills. ---------- */
+  const TABS = [['wallet', 'Wallet'], ['mine', 'Mine'], ['science', 'Science'], ['settings', 'Settings']];
+  const V = Object.create(null), WIRE = Object.create(null);   // no inherited names: a tab is only what is listed here
+  const testnet = () => !!S.info && /test/.test(S.info.net || '');
+  const pills = (more = '') => `<div class="status">${more}<span class="pill" id="pill-chain"><i></i><span data-b="chain">Block …</span></span><span class="pill hide-ph" id="pill-src" style="--d:var(--clay)" hidden><i></i><span data-b="peers"></span></span></div>`;
+  const head = (title, lede, sub = '', more = '') => `<header class="top"><div class="title-wrap"><p class="eyebrow">GOOSE</p><h1 class="title">${title}</h1><p class="lede" id="sent">${lede}</p><p class="sub" id="sub">${sub}</p></div>${pills(more)}</header>`;
+  // the wallet's own three links (app.info links). The address never goes into the page: only its name does,
+  // and the click hands that exact address to app.open_link, which opens it in the person's own browser.
+  const link = k => { const l = S.info && S.info.links; return l && typeof l[k] === 'string' && l[k] ? l[k] : null; };
+  const linkBtn = (k, label, cls = 'btn sm') => link(k) ? `<button class="${cls}" data-act="link" data-link="${k}" title="Opens in your browser">${label}</button>` : '';
+
+  function shell() {
+    document.body.classList.add('in-app');
+    const nav = TABS.map(([t, n]) => `<a class="nav" href="#${t}" data-tab="${t}"><svg viewBox="0 0 24 24" aria-hidden="true">${A.ICON[t]}</svg><span>${n}</span></a>`).join('');
+    root.innerHTML = `<div class="app"><nav class="rail" id="rail" aria-label="Tabs"><div class="mark">${A.mark(46)}</div>${nav}
+      <div class="rail-foot">${testnet() ? '<span class="rtag">TESTNET</span>' : ''}<span class="rtag" data-b="edition">${edLabel()}</span></div></nav>
+      <main class="stage" id="stage"></main></div>
+      <nav class="tabbar" id="tabbar" aria-label="Tabs">${nav}</nav>`;
+  }
+  function show() {
+    if (S.mode !== 'app') return;
+    clearTimers();
+    let id = location.hash.slice(1); if (!V[id]) id = 'wallet';
+    const came = S.tab !== id;   // false when the same tab is only drawn again
+    S.tab = id; closeSheet(); document.body.dataset.tab = id;
+    const st = $('#stage'); st.innerHTML = V[id]();
+    if (WIRE[id]) WIRE[id](came);
+    paintChain(); upBar(); placeToasts();
+    $$('[data-tab]').forEach(a => { const on = a.dataset.tab === id; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    if (came) { st.scrollTop = 0; st.classList.remove('in'); void st.offsetWidth; st.classList.add('in'); }
+    if (mq.matches) scrollTo(0, 0);
+  }
+  // the newest block: chain.status and every block event keep it. The pill and the Mine tab both show this one.
+  const tipHeight = () => S.chain ? S.chain.height : S.bal ? S.bal.height : null;
+  function paintChain() {
+    const c = S.chain, p = $('#pill-chain'); if (!p) return;
+    const h = tipHeight(), t = testnet() ? 'Testnet · ' : '', n = h == null ? '…' : num(h);
+    put('chain', c && !c.synced ? t + 'catching up, block ' + n : (t ? t + 'block ' : 'Block ') + n);
+    p.style.setProperty('--d', c && !c.synced ? 'var(--yolk-d)' : 'var(--mint-d)'); p.classList.toggle('wait', !!c && !c.synced);
+    put('peers', !c ? '' : c.peers == null ? 'Chain from the goose pool' : c.peers + (c.peers === 1 ? ' peer' : ' peers') + ', your node');
+    const ps = $('#pill-src'); if (ps) ps.hidden = !c;
+  }
+
+  /* ---------- sheets ---------- */
+  let sheetWipe = null, sheetFrom = null;   // sheetFrom: what had the keyboard when the sheet opened. It gets it back.
+  function openSheet(title, html, wipe) {
+    const from = sheetFrom || document.activeElement;   // a sheet that follows a sheet goes back to where the first one was opened
+    closeSheet(true); sheetWipe = wipe || null; sheetFrom = from;
+    let sr = $('#sheet-root'); if (!sr) { sr = document.createElement('div'); sr.id = 'sheet-root'; document.body.append(sr); }
+    sr.innerHTML = `<div class="veil" data-act="close"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="sheethead"><h2>${esc(title)}</h2><button class="x" data-act="close" aria-label="Close">${A.glyph('x')}</button></div><div class="sheet-body" id="sheet-body">${html}</div></div>`;
+    const f = $('.sheet [data-focus]') || $('.sheet input:not([type=checkbox]), .sheet textarea') || $('.sheet .x'); f.focus();
+  }
+  function closeSheet(keep) { if (sheetWipe) { const w = sheetWipe; sheetWipe = null; w(); }   // first, while its fields are still in the page
+    const sr = $('#sheet-root'), was = !!sr && !!sr.firstChild, f = sheetFrom; if (sr) sr.innerHTML = ''; sheetFrom = null;
+    if (keep !== true && was && f && f.isConnected && f !== document.body) f.focus({ preventScroll: true }); }
+  // Tab stays inside an open sheet: after its last button comes its first, and the page behind is never reached
+  function sheetTab(e) {
+    const sh = $('.sheet'); if (!sh) return;
+    const f = $$('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])', sh).filter(x => !x.disabled && x.getClientRects().length);
+    const a = document.activeElement, i = f.indexOf(a); if (!f.length) return e.preventDefault();
+    if (!sh.contains(a) || (e.shiftKey ? i === 0 : i === f.length - 1)) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+  }
+  const sheetBody = html => { const b = $('#sheet-body'); if (b) b.innerHTML = html; return b; };
+
+  /* ---------- pulling data ---------- */
+  // what comes from the wallet is made into plain numbers once, here, before any screen uses it
+  const tidyMining = m => Object.assign({}, m, { on: !!m.on, threads: int(m.threads), max_threads: Math.max(1, int(m.max_threads)), hashrate: Number(m.hashrate) || 0, shares: int(m.shares), blocks: int(m.blocks), state: String(m.state || '') });
+  const tidySettings = s => Object.assign({}, s, { threads: int(s.threads), max_threads: Math.max(1, int(s.max_threads)), proxy: String(s.proxy || ''), start_mining: !!s.start_mining, own_node: !!s.own_node });
+  const tidyScience = s => Object.assign({}, s, { temp_limit_c: int(s.temp_limit_c) || 80, team: s.team == null ? 79 : int(s.team), paused_until: s.paused_until == null ? null : int(s.paused_until),
+    temp_c: s.temp_c == null || !Number.isFinite(Number(s.temp_c)) ? null : Math.round(Number(s.temp_c)), boinc: String(s.boinc == null ? 'connected' : s.boinc).slice(0, 90),
+    link: LINKS.includes(s.link) ? s.link : s.linked ? 'linked' : 'none', user: s.user == null || s.user === '' ? null : String(s.user).slice(0, 20),
+    code: typeof s.code === 'string' && s.code ? s.code.slice(0, 80) : null, allow_move_to: typeof s.allow_move_to === 'string' && s.allow_move_to ? s.allow_move_to.slice(0, 90) : null, link_note: String(s.link_note == null ? '' : s.link_note).slice(0, 900), note: String(s.note == null ? '' : s.note).slice(0, 900),
+    // progress: how far the running task is, 0 to 1, or null when the wallet does not know. client: whose BOINC it is.
+    progress: s.progress == null || !Number.isFinite(Number(s.progress)) ? null : Math.max(0, Math.min(1, Number(s.progress))),
+    client: ['bundled', 'installed', 'none'].includes(s.client) ? s.client : 'installed', account: ['none', 'working', 'signed in', 'failed'].includes(s.account) ? s.account : 'none',
+    account_name: typeof s.account_name === 'string' && s.account_name ? s.account_name.slice(0, 60) : null, team_state: ['joined', 'not joined', 'unknown'].includes(s.team_state) ? s.team_state : 'unknown',
+    setup_note: String(s.setup_note == null ? '' : s.setup_note).slice(0, 400) });
+  const LINKS = ['none', 'waiting for the code', 'linked', 'move waiting'];
+  async function pullChain() { try { const c = await call('chain.status'); c.height = int(c.height); c.block_seconds = int(c.block_seconds) || 30; S.chain = c; if (c.tip_time != null) S.tip = int(c.tip_time); noteBlock(c.height, S.tip); paintChain(); if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); } catch (e) {} }
+  let wPulling = false, wSeq = 0;
+  async function pullWallet(force) {
+    if ((wPulling && !force) || S.mode !== 'app') return; wPulling = true; const seq = ++wSeq;
+    try { const [b, a] = await Promise.all([call('wallet.balance'), call('wallet.activity')]); if (seq !== wSeq) return; S.bal = b; setItems(Array.isArray(a.items) ? a.items.filter(x => x && typeof x === 'object') : []); paintWallet(); if (S.tab === 'science') sciUpd(); else if (S.tab === 'mine') mineUpd(); }
+    catch (e) {} finally { if (seq === wSeq) wPulling = false; }
+  }
+  async function pullMining() { try { setMining(await call('mining.status')); } catch (e) {} }
+  async function pullScience() { try { S.sci = tidyScience(await call('science.status')); S.moved = null; if (S.tab === 'science') sciUpd(); else if (S.tab === 'wallet') paintRun(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); } catch (e) {} }
+  async function pullSettings() { try { S.settings = tidySettings(await call('settings.get')); if (S.tab === 'settings') setUpd(); } catch (e) {} }
+
+  const itemKey = a => a.id || [a.kind, a.height, a.amount_goose, a.time].join('|');
+  function setItems(items) {
+    const first = !S.seen, seen = S.seen || new Set(), got = new Map();
+    for (const a of items) {
+      const k = itemKey(a);
+      if (a.id && a.status === 'on its way') S.pend.add(a.id);
+      else if (a.id && S.pend.has(a.id)) { S.pend.delete(a.id); if (/^in block/.test(a.status)) onLanded({ id: a.id, height: a.height }, a); else if (/^refused/.test(a.status)) onRefused({ id: a.id, code: (/\(([^)]*)\)/.exec(a.status) || [])[1] }, a); }
+      if (!first && !seen.has(k) && a.kind !== 'sent') { const g = got.get(a.kind) || { n: 0, base: 0n, one: actLabel(a), h: null }; g.n++; if (a.height != null) g.h = int(a.height); g.base += toBase(a.amount_goose); got.set(a.kind, g); a._new = true; }
+      seen.add(k);
+    }
+    got.forEach((g, kind) => { if (kind === 'mined') minedToast(0, g.n, g.base); else gotToast(kind, g.n, g.base, g.one); if (PAYK.has(kind)) paidIn(kind, g); });
+    S.seen = seen; S.items = items;
+  }
+  function onLanded(l, item) {
+    if (!l || S.landed.has(l.id)) return; S.landed.add(l.id); S.pend.delete(l.id);
+    const a = item || S.items.find(x => x.id === l.id);
+    const t = liveToast('landed'), n = t ? t.n + 1 : 1;
+    toast(n === 1 ? 'Landed in block ' + num(l.height) : n + ' sends landed', n > 1 ? 'They are in the chain now.' : a ? fmt(a.amount_goose) + ' GOOSE reached ' + shortA(a.other) : 'Your send is in the chain.', 6000, '', 'landed', { n });
+    const sc = S.tab === 'wallet' && $('#w-scene'); if (sc && !RM) { sc.classList.add('honking'); setTimeout(() => sc.classList.remove('honking'), 2400); }
+    if (!item) pullWallet();
+  }
+  // a send on its way that the chain now refuses: it will not land and its GOOSE stays. Calm words, no honk.
+  function onRefused(r, item) {
+    if (!r || S.refused.has(r.id)) return; S.refused.add(r.id); S.pend.delete(r.id);
+    const a = item || S.items.find(x => x.id === r.id);
+    const t = liveToast('refused'), n = t ? t.n + 1 : 1;
+    toast(n === 1 ? 'A send was refused' : n + ' sends were refused', n > 1 ? 'They will not land. The GOOSE stays in your wallet.' : (a ? fmt(a.amount_goose) + ' GOOSE will not land. ' : 'It will not land. ') + 'The GOOSE stays in your wallet.' + (r.code ? ' Reason: ' + String(r.code).slice(0, 40) + '.' : ''), 10000, 'calm', 'refused', { n });
+    if (!item) pullWallet();
+  }
+  function onBlock(b) {
+    if (!b || b.height == null) return;
+    const h = int(b.height);
+    if (S.chain) S.chain.height = Math.max(S.chain.height, h); else S.chain = { height: h, synced: true, peers: null };
+    S.tip = b.time != null ? int(b.time) : Math.floor(Date.now() / 1000); noteBlock(h, S.tip); paintChain();
+    if (S.tab === 'mine') mineBlock(); else if (S.tab === 'settings') setUpd();
+    pullWallet();
+  }
+  function setMining(m) {
+    const prev = S.mining; m = tidyMining(m);
+    if (prev && Date.now() < S.thLock) m = Object.assign({}, m, { threads: prev.threads });
+    S.mining = m; S.miningAt = Date.now();
+    MINE.rates.push(m.on && m.state === 'mining' ? m.hashrate : 0); if (MINE.rates.length > 140) MINE.rates.shift();
+    if (prev && m.blocks > prev.blocks) { minedToast(m.blocks - prev.blocks, 0, 0n); }
+    if (prev && m.shares > prev.shares && S.tab === 'mine' && MINE.scene) MINE.scene.shares(m.shares - prev.shares);
+    if (S.tab === 'mine') mineUpd();
+    if (S.tab === 'wallet') paintRun();
+    if (S.tab === 'settings') setUpd();
+  }
+
+  /* ================= WALLET: the balance, the status card, what is not spendable yet, activity ================= */
+  const KINDS = new Map([['sent', 'var(--faint)'], ['received', 'var(--ink)'], ['mined', 'var(--clay)'], ['pool', 'var(--mint)'], ['vault', 'var(--yolk)']]);
+  const kindC = a => KINDS.get(a.kind) || K;
+  const actLabel = a => a.kind === 'sent' ? 'Sent to ' + shortA(a.other) : a.kind === 'received' ? (a.other ? 'From ' + shortA(a.other) : 'Received') : a.kind === 'mined' ? 'Mined a block' : a.kind === 'pool' ? 'Goose pool payout' : a.kind === 'vault' ? 'Science vault release' : String(a.kind);
+  // these three give markup-safe text: every word that came from the wallet, the node or a pool goes through esc()
+  const actAmt = a => esc((a.kind === 'sent' ? '−' : '+') + fmt(a.amount_goose));
+  const actStatus = a => { const st = String(a.status || ''); return st === 'on its way' ? '<span class="chip y">on its way</span>' : /^refused/.test(st) ? `<span class="chip c">${esc(st)}</span>` : esc(st.replace(/\d+/, d => grp(d))); };
+  const actAgo = a => esc(ago(a.time));
+  const actNo = a => /^refused/.test(String(a.status || '')) ? ' no' : '';   // a refused send: its amount never left
+  const pending = () => S.items.filter(a => a.kind === 'sent' && a.status === 'on its way');
+  const cap = t => { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); };
+  // the balance in two parts, the whole GOOSE big and four decimals small. Anything that is not plain digits is "?".
+  const balParts = () => { const m = /^(\d+)(?:\.(\d+))?$/.exec(String(S.bal ? S.bal.balance_goose : '0').trim()); return m ? [grp(m[1]), '.' + ((m[2] || '') + '0000').slice(0, 4)] : ['?', '']; };
+  // where the numbers come from. In light mode every balance says "reported by the pool", also before the first answer.
+  const srcWords = () => S.bal ? src() : mini() ? 'reported by the pool' : '';
+  V.wallet = () => {
+    const addr = S.info.address || '';
+    return head('Wallet', 'Everything he has brought back so far.') + `<div class="page">
+      <div class="hero">
+        <section class="bal" aria-label="Your balance">
+          <div class="amtbox"><p class="eyebrow">Available<span class="src" data-b="src"></span></p>
+            <div class="amt" id="w-bal"><span class="i" data-b="bal-i"></span><span class="f" data-b="bal-f"></span><small>GOOSE</small></div></div>
+          <div class="flow">
+            <p class="today" id="w-pend" hidden><span class="numchip" data-b="pend-n"></span><span data-b="pend-s"></span></p>
+            <div class="srcbar empty" id="w-bar" aria-hidden="true"><i class="k" hidden></i><i class="m" hidden></i><i class="y" hidden></i></div>
+            <div class="srcl"><span><i class="sq k"></i><b data-b="bal-sp"></b> to spend</span><span><i class="sq m"></i><b data-b="drip"></b> unlocking</span><span><i class="sq y"></i><b data-b="held"></b> in the science vault</span></div>
+            <p class="chainrow">${A.glyph('chain')}<span data-b="balsub"></span><span class="sep">·</span><span class="mono" title="${esc(addr)}">${esc(shortA(addr))}</span><button class="link" data-act="copy-addr">Copy address</button></p>
+          </div>
+          <div class="btns acts-hm"><button class="btn go" data-act="send">${A.glyph('send')}Send</button><button class="btn" data-act="receive">${A.glyph('recv')}Receive</button></div>
+          <section class="card later" aria-label="Not spendable yet">
+            <p class="eyebrow">Not spendable yet<span class="src" data-b="src"></span></p>
+            <div class="later-g">
+              <div class="ll" id="w-drip">${A.drip()}<div class="llt"><span class="n" data-b="drip"></span><span class="llx">unlocking from science payouts, a little more in every block</span></div></div>
+              <div class="ll" id="w-held">${A.vault()}<div class="llt"><span class="n" data-b="held"></span><span class="llx">set aside for you in the science vault, released after its hold</span></div></div>
+            </div>
+          </section>
+        </section>
+        <section class="card key run" id="w-run" aria-label="Mining and science now">
+          <div class="band"><div class="scene" id="w-scene">${A.homeScene()}</div>
+            <div class="ctl"><h2 class="state"><i class="pulse"></i><span data-b="run-t"></span></h2>
+              <p class="hz"><i class="sqk"></i><span data-b="run-hz"></span></p>
+              <button class="go-btn" id="w-go" data-act="mine-toggle"><i></i><span data-b="run-btn"></span></button></div></div>
+          <div class="statusl">
+            <div class="lines">
+              <div class="line"><i id="w-sdot"></i><div class="lc"><span class="eyebrow">Kessler@Home · GPU</span><span class="lv" data-b="sci-t"></span><span class="ls" data-b="sci-s"></span></div></div>
+              <div class="line"><i class="sq" id="w-mdot"></i><div class="lc"><span class="eyebrow">GOOSE mining · CPU</span><span class="lv" data-b="min-t"></span><span class="ls" data-b="min-s"></span></div></div>
+            </div>
+            <p class="help">The button starts and stops mining on the CPU. GPU science has its own switch on the Science tab.</p>
+            <p class="more"><a class="link" href="#mine">Mine <span>→</span></a><a class="link" href="#science">Science <span>→</span></a></p>
+          </div>
+        </section>
+      </div>
+      <section class="card" aria-label="Activity"><h3>Activity<button class="link" data-act="activity">See all <span>→</span></button></h3><div class="feed" id="w-feed"></div></section>
+    </div>`;
+  };
+  // the big number takes the room it has: a long balance gets smaller instead of running out of its column
+  function fitBal() {
+    const a = $('#w-bal'); if (!a) return;
+    const [i] = balParts(), box = a.parentElement.clientWidth;
+    a.style.fontSize = Math.max(40, Math.min(128, Math.floor((box - 118) / (i.length * .56 + 1.4)))) + 'px';
+  }
+  const feedHTML = n => S.items.length ? S.items.slice(0, n).map(a => `<div class="item${a._new ? ' new' : ''}${actNo(a)}"><i style="--c:${kindC(a)}"></i><div class="l"><b>${esc(actLabel(a))}</b><span>${actStatus(a)}</span></div><div class="r"><span class="amt-s">${actAmt(a)}</span><span class="when">${actAgo(a)}</span></div></div>`).join('')
+    : '<p class="none">Nothing yet. GOOSE you mine, receive or send shows up here.</p>';
+  // The status card: what this PC is doing now. Its button starts and stops mining and nothing else: GPU science has
+  // its own switch on the Science tab, and nothing on this tab ever turns science on.
+  function paintRun() {
+    const card = $('#w-run'); if (!card) return;
+    const m = S.mining, s = S.sci, st = s ? sciState(s) : '', mining = !!m && m.on && m.state === 'mining', sci = st === 'run', [v, u] = hashParts(m && m.on ? m.hashrate : 0);
+    card.classList.toggle('on', mining || sci); card.classList.toggle('sci', sci);
+    put('run-t', !m ? 'Looking…' : mining && sci ? 'Both running' : mining ? 'Mining' : sci ? 'Science running' : m.on ? 'Getting ready' : 'Resting');
+    put('run-hz', !m ? 'asking the miner' : mining ? `mining ${v} ${u}` : m.on ? m.state : 'mining is stopped');
+    const go = $('#w-go'); go.classList.toggle('on', !!m && m.on); go.disabled = !m; put('run-btn', m && m.on ? 'Stop mining' : 'Start mining');
+    $('#w-sdot').className = { run: 'm', idle: 'm', paused: 'y' }[st] || '';
+    put('sci-t', !s ? 'Asking the science client…' : { run: 'Kessler running on GPU', idle: 'GPU science is on, no task right now', paused: ('GPU science is paused ' + sciUntil(s)).trim(), off: 'GPU science is off' }[st]);
+    put('sci-s', !s ? '' : st === 'off' ? 'It stays off until you turn it on.' : st === 'paused' ? 'After the pause it stays off until you turn it on.' : s.boinc !== 'connected' ? cap(s.boinc)
+      : `${sciNote(s)} · the GOOSECOIN team (team ${s.team})`);
+    $('#w-mdot').className = 'sq' + (mining ? ' c' : m && m.on ? ' y' : '');
+    put('min-t', !m ? 'Asking the miner…' : mining ? `Mining · ${v} ${u}` : m.on ? cap(m.state) : 'Mining is stopped');
+    put('min-s', !m ? '' : `${m.threads} of ${m.max_threads} CPU threads, ${m.mode === 'alone' ? 'alone on your own node' : 'with the goose pool'}`);
+  }
+  function paintWallet() {
+    if (S.tab !== 'wallet' || !$('#w-bal')) return;
+    const b = S.bal || {}, [i, f] = balParts(), w = srcWords();
+    put('bal-i', i); put('bal-f', f); fitBal();
+    put('src', w ? ' · ' + w : '');
+    put('balsub', !S.bal ? 'Counting your GOOSE…' : cap(src()) + (b.height != null ? ', block ' + num(b.height) : ''));
+    const parts = [toBase(b.balance_goose), toBase(b.dripping_goose), toBase(b.held_goose)], all = parts[0] + parts[1] + parts[2], bar = $('#w-bar');
+    put('bal-sp', fmt(b.balance_goose)); put('drip', fmt(b.dripping_goose)); put('held', fmt(b.held_goose));
+    bar.classList.toggle('empty', all === 0n);
+    parts.forEach((p, k) => { const seg = bar.children[k]; seg.hidden = p === 0n; seg.style.flexGrow = all > 0n ? String(Number(p * 10000n / all)) : '0'; });
+    $('#w-drip').classList.toggle('zero', parts[1] === 0n); $('#w-held').classList.toggle('zero', parts[2] === 0n);
+    const p = pending(); $('#w-pend').hidden = !p.length;
+    if (p.length) { put('pend-n', '−' + fmt(fromBase(p.reduce((n, a) => n + toBase(a.amount_goose), 0n)))); put('pend-s', (p.length === 1 ? 'on its way' : `on its way in ${p.length} sends`) + ', lands in the next block'); }
+    const fd = $('#w-feed'), h = feedHTML(6); if (fd.dataset.h !== h) { fd.dataset.h = h; fd.innerHTML = h; }
+    S.items.forEach(a => { delete a._new; });
+    if ($('#act-rows')) $('#act-rows').innerHTML = actRows();
+    paintRun();
+  }
+  WIRE.wallet = () => { paintWallet(); pullWallet(); pullScience(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitBal); every(() => { if (!wPulling) paintWallet(); }, 20000); every(pullScience, 30000); };
+
+  const actRows = () => S.items.length ? S.items.map(a => `<div class="row${actNo(a)}"><i class="dot" style="--c:${kindC(a)}"></i><div class="l"><b>${esc(actLabel(a))}</b><span>${actStatus(a)} · ${actAgo(a)}</span></div><div class="r">${actAmt(a)}<span>GOOSE</span></div></div>`).join('') : '<p>Nothing yet. GOOSE you mine, receive or send shows up here.</p>';
+  const ACT = Object.create(null), FORMS = Object.create(null), IN = Object.create(null), CH = Object.create(null);
+  ACT.close = closeSheet;
+  ACT.link = async t => { const url = link(t.dataset.link); if (!url) return; try { await call('app.open_link', { url }); toast('Opened in your browser', t.textContent, 4000, 'calm'); } catch (e) { oops(e); } };
+  ACT.activity = () => { const b = S.bal || {}; openSheet('Activity', `<p>Everything that reached or left your wallet, newest first.</p><div class="rows" id="act-rows">${actRows()}</div>
+    <p class="eyebrow">Not spendable yet${srcWords() ? ' · ' + esc(srcWords()) : ''}</p><div class="rows"><div class="row"><i class="dot" style="--c:var(--yolk)"></i><div class="l"><b>In the science vault</b><span>released after its hold</span></div><div class="r" data-b="held">${esc(fmt(b.held_goose))}</div></div><div class="row"><i class="dot" style="--c:var(--mint)"></i><div class="l"><b>Unlocking for you</b><span>a little more in every block</span></div><div class="r" data-b="drip">${esc(fmt(b.dripping_goose))}</div></div></div>${link('explorer') ? `<p>Every block and every send is public. ${linkBtn('explorer', 'Open the chain explorer', 'link')}</p>` : ''}`); };
+  ACT['copy-addr'] = t => copyText(S.info.address || '', t);
+  ACT.receive = () => openSheet('Receive', `<p>Anyone can send GOOSE to this address. Give it to them as it is.</p><span class="lab">Your address</span><div class="addr">${esc(S.info.address)}</div><div class="btns"><button class="btn go big grow" data-act="copy-addr" data-focus>Copy address</button></div><p>It shows up under Activity as soon as it is in a block.</p>`);
+
+  /* ---- send, in three steps: the amount and the address, one more look, done. The wallet checks the address and
+     gives the quote; the last step waits for a held button, and for a switch when the address is the burn address
+     or the goose pool's account, or when the fee is very high. ---- */
+  const SEND = { to: '', addr: null, amt: '', quote: null, seq: 0, qseq: 0 };
+  const TO_HINT = 'A goose address starts with goose1.', RES_HINT = 'This is not a person\'s address.';
+  const RES_YES = { burn: 'Yes, send to the burn address', pool: 'Yes, send to the goose pool\'s account' };
+  const amtOk = s => /^\d+(\.\d{1,8})?$/.test(s) && toBase(s) > 0n;
+  const dots = n => `<div class="stepdots" role="img" aria-label="Step ${n} of 3">${[1, 2, 3].map(i => `<i${i === n ? ' class="on"' : ''}></i>`).join('')}</div>`;
+  const qRow = (k, v, sub = '', cls = '') => `<div class="row${cls}"><div class="l"><b>${k}</b>${sub ? `<span>${sub}</span>` : ''}</div><div class="r">${v}</div></div>`;
+  const quoteRows = q => qRow('Network fee', esc(q.fee_goose) + ' GOOSE', 'goes to the chain, not to this wallet') + qRow('Total', esc(q.total_goose) + ' GOOSE', '', ' total');
+  function sendForm() {
+    sheetBody(`<form data-form="send-review" novalidate>
+      <label class="lab" for="s-amt">Amount</label>
+      <div class="amtwrap"><input class="amount" id="s-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" spellcheck="false" aria-describedby="s-amt-msg" value="${esc(SEND.amt)}"><span class="unit">GOOSE</span></div>
+      <p class="hint" id="s-amt-msg" aria-live="polite"></p>
+      <label class="lab" for="s-to">To</label><input class="field mono" id="s-to" placeholder="goose1…" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="s-to-msg" value="${esc(SEND.to)}">
+      <p class="hint" id="s-to-msg" aria-live="polite">${TO_HINT}</p>
+      <div class="rows" id="s-quote" hidden></div>
+      <button class="btn go big" id="s-review" disabled>Review</button></form>${dots(1)}`);
+    sendAmtHint(); if (SEND.to) checkTo(); $(SEND.amt && !SEND.to ? '#s-to' : '#s-amt').focus();
+  }
+  const sendAmtHint = (bad) => { const m = $('#s-amt-msg'); if (!m) return; m.className = 'hint' + (bad ? ' bad' : ''); m.textContent = bad || `You can spend ${fmt(S.bal ? S.bal.balance_goose : '0', 2, 8)} GOOSE${srcWords() ? ', ' + srcWords() : ''}.`; };
+  ACT.send = () => { Object.assign(SEND, { to: '', addr: null, amt: '', quote: null, qfor: null }); openSheet('Send', ''); sendForm(); };
+  async function checkTo() {
+    const seq = ++SEND.seq, to = SEND.to.trim(), f = $('#s-to'), m = $('#s-to-msg'); SEND.addr = null; SEND.quote = null; sendGate();
+    if (!to) { m.textContent = TO_HINT; m.className = 'hint'; f.classList.remove('good', 'bad'); return; }
+    try { const r = await call('wallet.check_address', { to }); if (seq !== SEND.seq) return; SEND.addr = r.address; f.classList.remove('bad');
+      // the burn and the pool address are real addresses the chain takes: the wallet's words say where the GOOSE goes, nothing is blocked
+      if (r.reserved) { m.textContent = r.reserved_warning || RES_HINT; m.className = 'hint warn'; f.classList.remove('good'); }
+      else { m.textContent = 'That is a goose address. The spelling checks out.'; m.className = 'hint ok'; f.classList.add('good'); }
+      quoteNow(); }
+    catch (e) { if (seq !== SEND.seq) return; m.textContent = e.message; m.className = 'hint bad'; f.classList.add('bad'); f.classList.remove('good'); }
+  }
+  async function quoteNow() {
+    const seq = ++SEND.qseq, amt = SEND.amt.trim(); SEND.quote = null; sendGate();
+    if (amt && !amtOk(amt)) return sendAmtHint('Type an amount like 2.5, with at most 8 decimals.');
+    sendAmtHint(); if (!SEND.addr || !amt) return;
+    try { const q = await call('wallet.quote', { to: SEND.addr, amount: amt }); if (seq !== SEND.qseq) return; SEND.quote = q; SEND.qfor = { to: SEND.addr, amt }; if (!q.enough) sendAmtHint(q.why || 'That is more than you can spend.'); }
+    catch (e) { if (seq !== SEND.qseq) return; sendAmtHint(e.message); }
+    sendGate();
+  }
+  function sendGate() { const q = SEND.quote, box = $('#s-quote'), b = $('#s-review'); if (!b) return; box.hidden = !q; if (q) box.innerHTML = quoteRows(q); b.disabled = !quoteFits(); }
+  const checkToSoon = debounce(checkTo, 350), quoteSoon = debounce(quoteNow, 350);
+  // typing drops any answer still on its way for the old text (the counters), so an old quote can never come back
+  IN['s-to'] = t => { SEND.to = t.value; SEND.seq++; SEND.qseq++; SEND.addr = null; SEND.quote = null; sendGate(); checkToSoon(); };
+  IN['s-amt'] = t => { SEND.amt = t.value; SEND.qseq++; SEND.quote = null; sendGate(); quoteSoon(); };
+  // the quote on the screen is for exactly this address and this amount
+  const quoteFits = () => { const q = SEND.quote, f = SEND.qfor; return !!(q && q.enough && SEND.addr && f && f.to === SEND.addr && f.amt === SEND.amt.trim()); };
+  FORMS['send-review'] = () => { const q = SEND.quote; if (!quoteFits()) return;
+    const secs = int(S.chain && S.chain.block_seconds) || 30, [ai, af] = esc(fmt(q.amount_goose, 4, 8)).split('.');
+    sheetBody(`<p class="eyebrow center">You're sending</p>
+      <div class="sending"><span class="i">${ai}</span>${af ? `<span class="f">.${af}</span>` : ''}<small>GOOSE</small></div>
+      <span class="lab">To</span><div class="addr">${esc(SEND.addr)}</div>
+      ${q.reserved ? `<div class="warn"><b>${esc(q.reserved_warning || RES_HINT)}</b><label class="sw-t"><input type="checkbox" id="s-res-ok"><span>${esc(RES_YES[q.reserved] || 'Yes, send to this address')}</span></label></div>` : ''}
+      <div class="rows">${qRow('Arrives', `next block, about ${secs} seconds`)}${quoteRows(q)}</div>
+      ${q.fee_high ? `<div class="warn"><b>This fee is over 100 times the smallest fee.</b><p>You would pay ${esc(fmt(q.fee_goose, 0, 8))} GOOSE just to send. Go back if that is not what you want.</p><label class="sw-t"><input type="checkbox" id="s-fee-ok"><span>Yes, send with this high fee</span></label></div>` : ''}
+      <p class="err" id="s-err" role="alert"></p>
+      <div class="btns"><button class="btn big" data-act="send-back">Back</button><button class="btn go big grow hold" id="s-now" data-hold="send-now" aria-describedby="s-hold-hint"${q.fee_high || q.reserved ? ' disabled' : ''}><span class="fill" aria-hidden="true"></span><span class="hl">${A.glyph('send')}<span id="s-now-l">Hold to send</span></span></button></div>
+      <p class="hint center" id="s-hold-hint" style="margin:0">Press and hold for a moment. The Enter key works too.</p>
+      <p class="center strong">Once it is in a block it cannot be undone.</p>${dots(2)}`);
+    const f = $('#s-res-ok') || $('#s-fee-ok') || $('#s-now'); if (f) f.focus(); };
+  // Send wakes up only when every switch on this screen is on (a high fee, a burn or pool address, or both)
+  CH['s-fee-ok'] = CH['s-res-ok'] = () => { const b = $('#s-now'); if (b) b.disabled = $$('#s-fee-ok,#s-res-ok').some(x => !x.checked); };
+  ACT['send-back'] = sendForm;
+  ACT['send-now'] = async t => {
+    if (!quoteFits()) return;   // what goes out is what the review screen showed
+    const args = { to: SEND.qfor.to, amount: SEND.qfor.amt }, lab = $('#s-now-l');
+    // a high fee goes out only after the person ticked the box on this very screen
+    if (SEND.quote && SEND.quote.fee_high) { const ok = $('#s-fee-ok'); if (!ok || !ok.checked) return; args.fee_high_ok = true; }
+    // the same for the burn or pool address: reserved_ok goes out only with its switch on
+    if (SEND.quote && SEND.quote.reserved) { const ok = $('#s-res-ok'); if (!ok || !ok.checked) return; args.reserved_ok = true; }
+    t.disabled = true; if (lab) lab.textContent = 'Signing…';
+    try { const r = await call('wallet.send', args); if (r.id) S.pend.add(r.id);
+      sheetBody(`<svg class="done" viewBox="0 0 84 84" aria-hidden="true"><circle class="d-sh" cx="46" cy="46" r="36"/><circle class="d-fc" cx="42" cy="42" r="36"/><path d="M27 43l10.5 10.5L58 31"/></svg><h2 class="center sent">Sent</h2><p class="center donetxt"><b>${esc(fmt(r.amount_goose || SEND.amt, 0, 8))} GOOSE</b> is ${esc(r.status || 'on its way')}. It lands in the next block. The goose honks when it does, and Activity shows the block.</p><div class="btns" style="justify-content:center"><button class="btn go big" data-act="close" data-focus>Done</button></div>${dots(3)}`);
+      const d = $('.sheet [data-focus]'); if (d) d.focus();
+      pullWallet(); }
+    catch (e) { const m = $('#s-err'); if (m) m.textContent = e.message; if (t.isConnected) { t.disabled = false; if (lab) lab.textContent = 'Hold to send'; } }
+  };
+  /* Hold to send: the button has to be held for a moment (mouse, finger, or the Enter or space key), so a slip never
+     sends. Letting go, leaving the button or losing the keyboard stops it. A screen reader's own "activate" comes as a
+     click with no press before it, and counts as the hold. */
+  const HOLD = { el: null, t: 0, via: '', at: 0 }, HOLD_MS = 900;
+  function holdEnd() { clearTimeout(HOLD.t); if (HOLD.el) HOLD.el.classList.remove('holding'); HOLD.el = null; }
+  function holdFire(el) { holdEnd(); const fn = ACT[el.dataset.hold]; if (fn && el.isConnected && !el.disabled) fn(el); }
+  function holdStart(el, via) {
+    HOLD.at = Date.now(); if (HOLD.el || el.disabled) return;
+    HOLD.el = el; HOLD.via = via; el.classList.add('holding'); HOLD.t = setTimeout(() => holdFire(el), HOLD_MS);
+  }
+  const holdBtn = e => e.target && e.target.closest ? e.target.closest('[data-hold]') : null;
+  const holdKey = e => e.key === 'Enter' || e.key === ' ';
+  document.addEventListener('pointerdown', e => { const t = holdBtn(e); if (t && e.button === 0) holdStart(t, 'p'); });
+  ['pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, () => { if (HOLD.via === 'p') holdEnd(); }));
+  document.addEventListener('pointermove', e => { if (!HOLD.el || HOLD.via !== 'p') return; const r = HOLD.el.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) holdEnd(); });
+  document.addEventListener('pointerout', e => { if (HOLD.el && HOLD.via === 'p' && holdBtn(e) === HOLD.el && !HOLD.el.contains(e.relatedTarget)) holdEnd(); });
+  document.addEventListener('keydown', e => { const t = holdKey(e) && holdBtn(e); if (!t) return; e.preventDefault(); if (!e.repeat) holdStart(t, 'k'); });
+  document.addEventListener('keyup', e => { if (!holdKey(e) || !holdBtn(e)) return; e.preventDefault(); if (HOLD.via === 'k') holdEnd(); });
+  document.addEventListener('focusout', e => { if (HOLD.el && e.target === HOLD.el) holdEnd(); });
+  document.addEventListener('click', e => { const t = holdBtn(e); if (t && e.detail === 0 && Date.now() - HOLD.at > 1500) holdFire(t); });
+
+  /* ================= MINE: the campus raid (the old wallet's Mine tab, ported) =================
+     The scene is raid.js, one canvas. What it acts out is real: he runs while this PC mines, strolls while only GPU
+     science runs, and stops to honk at every block the chain finds. Bites out of the campus are the science task's
+     progress, when the wallet knows it. The two cards on the scene and the tape under them carry the numbers and
+     the controls. Nothing on this tab turns GPU science on. */
+  const PAYK = new Set(['mined', 'pool', 'vault']);   // what mining and science bring in
+  const SES = { earned: 0n, paid: 0 };                // GOOSE they brought to this wallet since the app opened
+  const MINE = { canvas: null, scene: null, rates: [], blocks: [], heights: null, prog: 0 };
+  const OVER_W = 1120, OVER_H = 600;                  // a stage this big: the scene fills it and the cards lie on the scene
+  const rng = (cls, id, attrs) => `<div class="rng ${cls}"><span class="bar"></span><span class="fill"></span><input type="range" id="${id}" ${attrs}></div>`;
+  const paintRng = el => { const lo = +el.min, hi = +el.max; el.parentElement.style.setProperty('--f', hi > lo ? String((el.value - lo) / (hi - lo)) : '1'); };
+  const kv = (k, key) => `<div class="kv"><span>${k}</span><span class="v" data-b="${key}">…</span></div>`;
+  const cardPill = id => `<span class="pill" id="${id}"><i></i><span></span></span>`;
+  const setPill = (id, color, text) => { const p = document.getElementById(id); if (!p) return; p.style.setProperty('--d', color); const t = p.lastElementChild; if (t.textContent !== text) t.textContent = text; };
+  // the newest blocks, as the screens saw them: the tip when the app opened, then every block event
+  function noteBlock(h, t) {
+    const B = MINE.blocks; h = int(h); if (!(h > 0) || (B.length && h <= B[0].h)) return;
+    B.unshift({ h, t: t ? int(t) : Math.floor(Date.now() / 1000) }); if (B.length > 10) B.length = 10;
+  }
+  V.mine = () => {
+    const m = S.mining || { threads: 1, max_threads: 1 };
+    return head('Mine', 'He is raiding the campus. You get paid.') + `<div class="mineview" id="v-mine">
+    <div class="raid" id="raid">
+      <div class="raid-scene" id="raidScene">
+        <div class="raid-key">
+          <div class="key-links"><button class="link" id="mFull" data-act="mine-full" aria-pressed="false">Full view</button><button class="link" data-act="mine-real" aria-expanded="false" aria-controls="mReal">What am I looking at?</button></div>
+          <div class="real" id="mReal" tabindex="0" role="note" hidden>
+            <p><b>Live from this PC:</b> your mining speed, the CPU threads that mine, your shares and blocks, every block the chain finds, and whether a Kessler@Home task is on the GPU.</p>
+            <p><b>He runs</b> while this PC is mining and strolls while only Kessler is working. When the chain finds a block he stops and honks.</p>
+            <p><b>The campus</b> is the Kessler task. Every bite out of a building is a little more of it done, when the science client says how far it is. A new task brings a fresh campus.</p>
+            <p><b>The science vault</b> is the pile by the sign. The sign shows what is set aside for this wallet.</p>
+            <p><b>Theatre only:</b> the scientists, the crumbs, the flying paper, what he carries and his nibbles. Proof of work has no progress to show.</p>
+          </div>
+        </div>
+        <div id="mCallouts" aria-live="polite"></div>
+      </div>
+      <div class="raid-hud">
+        <section class="raid-card raid-gpu" id="hudGpu" aria-label="GPU: Kessler@Home">
+          <p class="eyebrow">GPU · Kessler@Home</p>
+          <div class="raid-title" data-b="m-gt"></div>
+          <div class="raid-sub" data-b="m-gs"></div>
+          <div class="raid-big" id="mPct"></div>
+          <div class="meter sci"><i id="mPctBar"></i></div>
+          <div class="raid-mini" data-b="m-gm"></div>
+          <div class="raid-go">
+            <button class="btn go big" id="mine-btn" data-act="mine-toggle">Start mining</button>
+            <div class="raid-earned"><p class="eyebrow">Earned this session</p>
+              <div class="num"><span data-b="m-earn">+0.0000</span><small>GOOSE</small></div>
+              <div class="raid-mini"><span data-b="m-paid"></span><span data-b="m-bal"></span><span data-b="m-src"></span></div></div>
+          </div>
+        </section>
+        <section class="raid-card raid-cpu" id="hudCpu" aria-label="CPU: GOOSE mining">
+          <p class="eyebrow">CPU · GOOSE mining</p>
+          <div class="raid-big" id="mRate"></div>
+          <div class="raid-line" data-b="m-rl"></div>
+          <div class="raid-mini" data-b="m-rp"></div>
+          <div class="raid-levers">
+            <label class="lvr-lbl" for="th"><span>CPU threads</span><b data-b="thk"></b></label>
+            <div class="stepper"><button class="btn sm" data-act="th-dn" aria-label="One thread fewer">−</button>${rng('acc', 'th', `min="1" max="${Math.max(1, m.max_threads)}" step="1" value="${m.threads}" aria-label="CPU threads for mining"`)}<button class="btn sm" data-act="th-up" aria-label="One more thread">+</button></div>
+          </div>
+        </section>
+        <div class="tape" id="mTape" aria-label="Newest blocks"></div>
+      </div>
+    </div>
+    <div class="grid2 mine-cards">
+      <section class="card" aria-label="GPU science">
+        <h2><span class="mine-h"><i class="sx-sq sci"></i>GPU science</span>${cardPill('gPill')}</h2>
+        ${kv('Kessler@Home', 'g-st')}${kv('Task', 'g-task')}${kv('Temperature', 'g-temp')}${kv('Power', 'g-pow')}
+        <div class="inset mine-lever"><p class="eyebrow">The switch is yours</p>
+          <p class="mut">GPU science has its own on and off switch, a pause and a heat limit on the Science tab. Nothing on this tab turns it on, and the mining button leaves it alone.</p>
+          <div class="btns"><a class="btn sm" href="#science">Open Science</a></div></div>
+      </section>
+      <section class="card" aria-label="Mining">
+        <h2><span class="mine-h"><i class="sx-sq acc"></i>Mining</span>${cardPill('hPill')}</h2>
+        ${kv('Speed', 'h-rate')}${kv('Block height', 'h-height')}${kv('Newest block', 'h-new')}${kv('<span data-b="m-ck">Shares accepted</span>', 'm-cv')}${kv('Mining with', 'h-with')}
+        <svg class="spark" id="mRateSpark" viewBox="0 0 300 46" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="inset mine-lever"><p class="eyebrow">CPU threads</p><p class="mut" data-b="m-tt"></p></div>
+        <p class="mut mine-foot">Mining runs on the CPU. The GPU is left to science.</p>
+      </section>
+    </div></div>`;
+  };
+  function spark(svg, vals, color) {
+    if (!svg) return; if (vals.length < 2) { svg.innerHTML = ''; return; }
+    const W = 300, H = 46, top = Math.max(...vals, 1e-9), step = W / (vals.length - 1);
+    const d = vals.map((v, i) => (i ? 'L' : 'M') + (i * step).toFixed(1) + ' ' + (H - 4 - (v / top) * (H - 9)).toFixed(1)).join(' ');
+    svg.innerHTML = `<path d="${d} L${W} ${H} L0 ${H}Z" fill="${color}" opacity=".16"/><path d="${d}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  }
+  // a note that floats up by the science vault's sign: "+0.0220 GOOSE", a goose pool payout
+  function mineCallout(html, kind = '') {
+    const box = $('#mCallouts'), sc = MINE.scene; if (!box || !sc || S.tab !== 'mine') return;
+    const d = sc.dock(), el = document.createElement('div');
+    el.className = 'callout ' + kind + (RM ? ' hold' : ''); el.innerHTML = html;
+    el.style.left = Math.max(110, d[0]) + 'px'; el.style.top = d[1] - box.children.length * 40 + 'px';
+    box.appendChild(el); setTimeout(() => el.remove(), 3200);
+  }
+  // GOOSE from mining or science reached this wallet (setItems saw new activity)
+  function paidIn(kind, g) {
+    SES.earned += g.base; SES.paid += g.n;
+    const amt = '+' + esc(fmt(fromBase(g.base), 4, 4));
+    mineCallout(kind === 'pool' ? `Goose pool payout ${amt} <small>GOOSE</small>` : kind === 'vault' ? `Science vault release ${amt} <small>GOOSE</small>` : `${amt} <small>GOOSE${g.h != null ? ' · block ' + num(g.h) : ''}</small>`, kind === 'mined' ? 'earned' : kind === 'pool' ? 'pool' : 'sci');
+  }
+  // what the scene acts out. The last progress the wallet told is kept while no task runs, so a pause never reads as a fresh task.
+  function mineFeed() {
+    const sc = MINE.scene; if (!sc) return;
+    const m = S.mining, b = S.bal, p = sciProg(); if (p != null) MINE.prog = p;
+    sc.setData({ ein: { running: sciRun(), progress: MINE.prog }, hash: { on: !!m && m.on && m.state === 'mining', rate: m ? m.hashrate : 0 },
+      vault: { total: 0, held: b ? Number(b.held_goose) || 0 : 0, note: mini() ? 'reported by the pool' : 'released after its hold' }, unit: 'GOOSE' });
+  }
+  /* Where the scene sits. In a wide window it fills the window: it slides up under the tab's title (which rides on its
+     sky) and the two cards and the block tape lie along its bottom. In a narrow one, the cards go under it. */
+  function mineLayout() {
+    const raid = $('#raid'), view = $('#v-mine'), sc = MINE.scene; if (!raid || !view || !sc || S.tab !== 'mine') return;
+    const stage = $('#stage'), phone = mq.matches, w = stage.clientWidth, h = phone ? innerHeight - 70 : stage.clientHeight, full = raid.classList.contains('full');
+    const over = !full && !phone && w >= OVER_W && h >= OVER_H, y0 = view.offsetTop, lift = over ? y0 : 0;
+    const sceneH = over ? Math.max(OVER_H, h - (y0 - lift)) : Math.round(Math.max(330, Math.min(h - 96, w * 0.5)));
+    raid.classList.toggle('over', over); raid.classList.toggle('lifted', lift > 0);
+    raid.style.setProperty('--bleed', Math.max(0, (w - view.clientWidth) / 2) + 'px');
+    raid.style.setProperty('--lift', lift + 'px'); raid.style.setProperty('--scene-h', sceneH + 'px');
+    let box = null;
+    if (over) { const r = $('#raidScene').getBoundingClientRect(), a = $('#hudGpu').getBoundingClientRect(), b = $('#hudCpu').getBoundingClientRect();
+      box = { left: a.right - r.left, right: r.right - b.left, top: Math.min(a.top, b.top) - r.top }; }
+    sc.keepClear(box); sc.resize();
+  }
+  // full view: nothing but the diorama and the block tape, over the whole window. Esc or the link brings the page back.
+  function mineFull(on) {
+    const raid = $('#raid'); if (!raid || raid.classList.contains('full') === on) return;
+    raid.classList.toggle('full', on); const b = $('#mFull'); b.textContent = on ? 'Exit full view' : 'Full view'; b.setAttribute('aria-pressed', String(on)); mineLayout();
+  }
+  ACT['mine-full'] = () => mineFull(!$('#raid').classList.contains('full'));
+  ACT['mine-real'] = t => { const r = $('#mReal'), open = r.hidden; r.hidden = !open; t.setAttribute('aria-expanded', String(open)); };
+  // the tape of the newest blocks. A block that paid this wallet shows what it paid, and the bar takes the colors of the pay.
+  function mineTape() {
+    const box = $('#mTape'); if (!box) return;
+    const B = MINE.blocks, heights = B.map(b => b.h).join(','), fresh = MINE.heights != null && MINE.heights !== heights && B.length > 0; MINE.heights = heights;
+    const cells = B.map((b, i) => { let base = 0n; const kinds = new Set();
+      for (const a of S.items) if (a.height != null && int(a.height) === b.h && PAYK.has(a.kind)) { base += toBase(a.amount_goose); kinds.add(a.kind); }
+      return `<div class="tcell${i === 0 && fresh ? ' new' : ''}"><span class="hd"><b class="h">${num(b.h)}</b><span class="t">${esc(ago(b.t))}</span></span>
+        <span class="split">${[...kinds].map(k => `<i style="background:${KINDS.get(k)}"></i>`).join('')}</span>
+        <span class="e${base > 0n ? '' : ' mutec'}">${base > 0n ? '+' + esc(fmt(fromBase(base), 4, 4)) : esc(clock(b.t))}</span></div>`; }).join('');
+    const html = '<span class="tape-lbl">Blocks</span>' + cells + (B.length < 3 ? `<span class="tape-none">${B.length ? 'New blocks land here as the chain finds them.' : 'No blocks yet. They show up here as the chain finds them.'}</span>` : '');
+    if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
+  }
+  function mineUpd() {
+    if (S.tab !== 'mine' || !$('#raid')) return;
+    const m = S.mining, s = S.sci, st = s ? sciState(s) : '', live = !!m && m.on && m.state === 'mining', [v, u] = hashParts(m && m.on ? m.hashrate : 0), p = sciProg();
+    mineFeed();
+    // GPU · Kessler@Home
+    const down = !!s && s.boinc !== 'connected', pct = p != null ? (p * 100).toFixed(1) : '';
+    put('m-gt', !s ? 'Asking the science client…' : st === 'run' ? 'Orbital debris simulation' : st === 'idle' ? (down ? cap(s.boinc) : 'No task on the GPU right now') : st === 'paused' ? ('GPU science is paused ' + sciUntil(s)).trim() : 'GPU science is off');
+    put('m-gs', !s ? '' : st === 'run' ? `Kessler@Home · the GOOSECOIN team (team ${s.team})` : st === 'idle' ? (sciSub(s) || 'Kessler sends new work when it has some.') : st === 'paused' ? 'After the pause it stays off until you turn it on.' : 'It stays off until you turn it on, on the Science tab.');
+    swap($('#mPct'), p != null ? `${pct}<small>% eaten</small>` : `<span class="word${st === 'run' ? '' : ' nil'}">${!s ? '–' : { run: 'Running', idle: 'Waiting', paused: 'Paused', off: 'Off' }[st]}</span>`);
+    $('#mPctBar').style.width = p != null ? pct + '%' : '0';
+    put('m-gm', !s ? '' : [s.temp_c != null ? `GPU ${s.temp_c} °C` : '', `limit ${s.temp_limit_c} °C`, s.on_battery == null ? '' : s.on_battery ? 'on battery' : 'plugged in'].filter(Boolean).join(' · '));
+    const b = $('#mine-btn'); b.disabled = !m; b.textContent = m && m.on ? 'Stop mining' : 'Start mining'; b.classList.toggle('ink', !!m && m.on); b.classList.toggle('go', !(m && m.on));   // clay to start, ink to stop
+    put('m-earn', '+' + fmt(fromBase(SES.earned), 4, 4)); put('m-paid', SES.paid === 1 ? '1 payout reached you' : `${SES.paid} payouts reached you`);
+    put('m-bal', S.bal ? 'balance ' + fmt(S.bal.balance_goose) : ''); put('m-src', S.bal ? srcWords() : '');
+    // CPU · GOOSE mining
+    swap($('#mRate'), live ? `${esc(v)}<small>${u}</small>` : `<span class="word${m && m.on ? '' : ' nil'}">${!m ? '–' : m.on ? 'Waiting' : 'Stopped'}</span>`);
+    put('m-rl', !m ? 'Asking the miner…' : live ? `${m.threads} of ${m.max_threads} CPU threads` : !m.on ? 'Mining is stopped.' + (st === 'run' ? ' Kessler keeps going.' : '')
+      : m.state === 'pool not answering' ? 'The goose pool is not answering. Mining keeps trying.' : m.state === 'waiting for the chain' ? 'Waiting for the chain to catch up. Mining starts by itself.' : cap(m.state) + '.');
+    put('m-rp', !m ? '' : m.mode === 'alone' ? `alone on your own node · ${num(m.blocks)} ${m.blocks === 1 ? 'block' : 'blocks'} found` : `with the goose pool · ${num(m.shares)} ${m.shares === 1 ? 'share' : 'shares'} accepted`);
+    if (m) { const r = $('#th'); r.max = Math.max(1, m.max_threads); if (document.activeElement !== r || Date.now() > S.thLock) r.value = m.threads; paintRng(r); put('thk', `${m.threads} of ${m.max_threads}`); }
+    // the two cards under the scene
+    setPill('gPill', st === 'run' ? 'var(--mint-d)' : st === 'paused' ? 'var(--yolk-d)' : 'var(--faint)', !s ? '…' : { run: 'Kessler task', idle: 'Idle', paused: 'Paused', off: 'Off' }[st]);
+    put('g-st', !s ? '…' : { run: 'running now', idle: down ? s.boinc : 'on, no task right now', paused: ('paused ' + sciUntil(s)).trim(), off: 'switched off' }[st]);
+    put('g-task', !s ? '…' : p != null ? pct + '% done' : st === 'run' ? 'running' : 'none');
+    const hot = !!s && s.temp_c != null && s.temp_c > s.temp_limit_c;
+    put('g-temp', !s ? '…' : s.temp_c == null ? 'not known' : `${s.temp_c} °C (pauses above ${s.temp_limit_c} °C)`); $$('[data-b="g-temp"]').forEach(e => e.classList.toggle('down', hot));
+    put('g-pow', !s ? '…' : s.on_battery == null ? 'not known' : s.on_battery ? 'on battery' + (s.pause_on_battery ? ', science pauses' : '') : 'plugged in');
+    setPill('hPill', live ? 'var(--clay)' : m && m.on ? 'var(--yolk-d)' : 'var(--faint)', !m ? '…' : live ? 'Running' : m.on ? cap(m.state) : 'Stopped');
+    const top = MINE.blocks[0], h = tipHeight();
+    put('h-rate', m ? `${v} ${u}` : '…'); put('h-height', h == null ? '…' : num(h)); put('h-new', top ? `${num(top.h)}, ${ago(top.t)}` : '–');
+    if (m) { put('m-ck', m.mode === 'alone' ? 'Blocks you found' : 'Shares accepted'); put('m-cv', num(m.mode === 'alone' ? m.blocks : m.shares));
+      put('h-with', m.mode === 'alone' ? 'nobody, alone on your own node' : m.pool || 'the goose pool');
+      put('m-tt', `Mining uses ${m.threads} of ${m.max_threads} CPU threads. One thread always stays free.`); }
+    spark($('#mRateSpark'), MINE.rates, 'var(--clay)');
+    mineTape();
+  }
+  // the chain found a block: he stops and honks. Mining alone, ask at once whether it was this wallet's.
+  function mineBlock() {
+    if (MINE.scene) { mineFeed(); MINE.scene.block(); }
+    const m = S.mining; if (m && m.on && m.mode === 'alone') pullMining(); else mineUpd();
+  }
+  const sendThreads = debounce(async () => { const m = S.mining; try { const r = await call('mining.set', { on: m.on, threads: m.threads }); S.thLock = 0; setMining(r); if (S.settings) S.settings.threads = S.mining.threads; } catch (e) { S.thLock = 0; oops(e); pullMining(); } }, 300);
+  function setThreads(v) { const m = S.mining; if (!m) return; v = Math.max(1, Math.min(m.max_threads, v | 0)); if (v === m.threads) return; S.thLock = Date.now() + 2500; m.threads = v; mineUpd(); sendThreads(); }
+  IN.th = t => setThreads(+t.value);
+  ACT['th-dn'] = () => S.mining && setThreads(S.mining.threads - 1);
+  ACT['th-up'] = () => S.mining && setThreads(S.mining.threads + 1);
+  ACT['mine-toggle'] = async t => { const m = S.mining; if (!m) return; t.disabled = true; try { setMining(await call('mining.set', { on: !m.on })); } catch (e) { oops(e); } t.disabled = false; };
+  WIRE.mine = () => {
+    // one canvas and one scene for as long as the app runs: the campus keeps its bites and its eggs between visits
+    if (!MINE.scene) {
+      const c = MINE.canvas = document.createElement('canvas'); c.id = 'raidCanvas'; c.setAttribute('role', 'img');
+      c.setAttribute('aria-label', 'A paper diorama of a research campus on an island. The goose runs laps round it with stolen equipment in his beak, chased by a crowd of tiny scientists, and takes bites out of the buildings.');
+      MINE.scene = GOOSE_RAID.createRaid(c); MINE.scene.readColors(); MINE.scene.setLevel(RM ? 'still' : 'full');
+    }
+    const sc = MINE.scene; $('#raidScene').prepend(MINE.canvas); MINE.heights = null;
+    mineUpd(); sc.setShown(true); mineLayout(); requestAnimationFrame(mineLayout);
+    const ro = new ResizeObserver(mineLayout); [$('#stage'), $('#hudGpu'), $('#hudCpu')].forEach(x => ro.observe(x));
+    onLeave(() => { ro.disconnect(); sc.setShown(false); });
+    pullMining(); pullScience(); if (!S.bal) pullWallet();
+    every(mineUpd, 5000); every(() => { if (Date.now() - S.miningAt > 5000) pullMining(); }, 4000); every(pullScience, 15000);
+  };
+
+  /* ================= SCIENCE: the old wallet's Science tab, ported =================
+     The setup steps, the mint band (what the GPU does now, and what the science vault holds for this wallet), the GPU
+     switch with its pause, and the list of science projects with the link to this wallet. The hard rules: nothing here
+     turns science on by itself, a pause that runs out stays off, and signing in does not turn science on. */
+  const sciState = s => !s ? 'off' : s.gpu === 'off' ? 'off' : s.gpu === 'paused' ? 'paused' : s.running ? 'run' : 'idle';
+  const sciUntil = s => s.paused_until ? 'until ' + clock(s.paused_until) : '';
+  const sciRun = () => sciState(S.sci) === 'run';
+  const sciProg = () => { const s = S.sci; return s && s.progress != null && sciRun() ? s.progress : null; };
+  // which of the four link states the card shows. A science_move event counts at once, before the next status says so.
+  const lkState = s => S.moved != null ? 'move waiting' : s && LINKS.includes(s.link) ? s.link : 'none';
+  const lkUser = s => S.moved != null && !(s && s.link === 'move waiting') ? S.moved : s ? s.user : null;
+  const sciNote = s => ({ none: 'Not linked yet', 'waiting for the code': 'Waiting for the code', linked: 'Linked as user ' + (lkUser(s) || ''), 'move waiting': 'Change your Kessler@Home password' }[lkState(s)]);
+  // why GPU science rests, in the wallet's words. What the link has to say is on the link card.
+  const sciSub = s => s && s.note && s.note !== s.link_note ? s.note : '';
+  const CHECK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.4 5 8.8l4.6-5.6"/></svg>';
+  const teamWords = s => `The GOOSECOIN team (team ${s.team})`;
+  /* The setup steps. ok: true done, false to do, null nothing to do here. btn: [label, data-act, more attributes].
+     The wallet signs in only to the BOINC that comes with it (client "bundled"); a BOINC the person installed is theirs. */
+  function setupItems(s) {
+    const bundled = s.client === 'bundled', up = s.boinc === 'connected', acct = s.account, inn = bundled && acct === 'signed in', st = lkState(s), user = lkUser(s);
+    const view = link('kessler_team') ? ['View team', 'link', 'data-link="kessler_team" title="Opens in your browser"'] : null;
+    return [
+      bundled ? { name: 'Science client', ok: s.gpu === 'off' || up, txt: s.gpu === 'off' || up ? 'Comes with the wallet. It runs only while science is on.' : dot(cap(s.boinc)) }
+        : s.client === 'none' ? { name: 'Science client', ok: false, txt: dot(cap(s.boinc)) }
+        : { name: 'Science client', ok: up, txt: up ? 'Running, the BOINC on this PC' : dot(cap(s.boinc)) + ' The wallet never starts a BOINC you installed.' },
+      !bundled ? { name: 'Kessler@Home account', ok: null, txt: s.client === 'none' ? 'Needs the science client.' : 'Your own BOINC holds the account. The wallet does not sign in there.' }
+        : acct === 'signed in' ? { name: 'Kessler@Home account', ok: true, txt: s.account_name || 'Signed in' }
+        : acct === 'working' ? { name: 'Kessler@Home account', ok: null, txt: s.setup_note || 'Signing in…' }
+        : { name: 'Kessler@Home account', ok: false, txt: acct === 'failed' ? dot(s.setup_note || 'The sign-in did not work') : 'Not signed in yet.', btn: ['Sign in', 'sx-signin', ''] },
+      !inn ? { name: teamWords(s), ok: null, txt: bundled ? 'Joined automatically after you sign in.' : 'Join it on the Kessler@Home site, so your credit counts with the team.', btn: bundled ? null : view, quiet: true }
+        : s.team_state === 'joined' ? { name: teamWords(s), ok: true, txt: 'Joined', btn: view, quiet: true }
+        : s.team_state === 'not joined' ? { name: teamWords(s), ok: false, txt: dot(s.setup_note || 'Not on the team yet'), btn: ['Join now', 'sx-join', ''] }
+        : { name: teamWords(s), ok: null, txt: 'Checking with Kessler@Home…' },
+      st === 'linked' ? { name: 'Linked to this wallet', ok: true, txt: user ? `Kessler user ${user} pays this wallet` : 'Your Kessler account pays this wallet' }
+        : st === 'waiting for the code' ? { name: 'Linked to this wallet', ok: false, txt: 'Waiting for the code to show in your Kessler user name.', btn: ['Show', 'sx-golink', ''], quiet: true }
+        : st === 'move waiting' ? { name: 'Linked to this wallet', ok: false, txt: 'Change your Kessler@Home password. Details are under Science projects.', btn: ['Show', 'sx-golink', ''], quiet: true }
+        : { name: 'Linked to this wallet', ok: false, txt: 'Not linked yet. Science pay finds this wallet through the link.', btn: ['Link', 'sx-golink', ''] },
+    ];
+  }
+  function stepsHTML(items) {
+    const first = items.findIndex(i => i.ok === false && i.btn && !i.quiet);
+    return items.map((it, i) => {
+      const st = it.ok === true ? 'ok' : it.ok === null ? 'info' : 'todo';
+      const mark = st === 'ok' ? `<span class="sx-mark ok" role="img" aria-label="Done" title="Done">${CHECK}</span>` : `<span class="sx-mark ${st}" role="img" aria-label="${st === 'todo' ? 'Not done yet' : 'Nothing to do'}"></span>`;
+      const btn = it.btn ? `<div class="sx-step-act"><button class="btn ${i === first ? 'ink' : 'sm'}" type="button" data-act="${it.btn[1]}" ${it.btn[2]}>${esc(it.btn[0])}</button></div>` : '';
+      return `<li class="sx-step ${st}"><div class="sx-step-top"><span class="sx-step-n">${String(i + 1).padStart(2, '0')}</span>${mark}</div><b class="sx-step-name">${esc(it.name)}</b><span class="sx-step-txt">${esc(it.txt)}</span>${btn}</li>`;
+    }).join('');
+  }
+  const setupPill = cls => `<button class="pill sx-setup-pill ${cls}" type="button" data-act="sx-setup" hidden>${A.mark(18)}<span data-b="sx-pill">Kessler set up</span></button>`;
+  V.science = () => {
+    const s = S.sci || { temp_limit_c: 80 };
+    return head('Science <em>on Kessler@Home</em>', 'He is eating the debris. Kessler keeps score.', '', setupPill('in-top')) + `<div class="page sx" id="v-science">
+      ${setupPill('in-view')}
+      <section class="card key sx-setup" id="sx-setup" aria-labelledby="sx-setup-title" hidden>
+        <div class="sx-setup-head">
+          <div class="sx-setup-name"><p class="eyebrow">Kessler@Home setup</p><h2 class="sx-setup-title" id="sx-setup-title" data-b="sx-stitle">Checking the science client</h2></div>
+          <div class="sx-setup-end"><span class="sx-score" data-b="sx-score"></span><button class="btn sm" type="button" data-act="sx-setup">Account details</button></div>
+        </div>
+        <p class="sx-setup-lede">GPU science runs on Kessler@Home. Its pay reaches this wallet once your Kessler account is linked to it. Setting it up does not turn science on.</p>
+        <ol class="sx-steps" id="sx-steps"></ol>
+        <p class="sx-setup-busy" id="sx-busy" role="status"></p>
+      </section>
+      <section class="card sx-hero idle" id="sx-hero" aria-labelledby="sx-head">
+        <div class="sx-stage">
+          <div class="sx-scene" aria-hidden="true">${A.homeScene()}</div>
+          <div class="sx-now">
+            <p class="eyebrow sx-eye"><i class="sx-live"></i>Right now on this PC's GPU</p>
+            <h2 class="sx-head" id="sx-head" data-b="sx-head">Checking the science client</h2>
+            <div class="sx-pct"><span class="sx-pct-n" data-b="sx-pn"></span><span class="sx-pct-u" data-b="sx-pu"></span></div>
+            <div class="sx-eat" id="sx-eatbar" role="progressbar" aria-label="Share of this task eaten" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="sx-eat"></i></div>
+            <p class="sx-lede" data-b="sx-lede"></p>
+            <div class="sx-facts" data-b="sx-facts"></div>
+          </div>
+        </div>
+        <div class="sx-earn" aria-label="The science vault">
+          <p class="eyebrow">In the science vault for you<span class="src" data-b="src"></span></p>
+          <div class="sx-est"><b data-b="held">…</b><span class="sx-goose">GOOSE</span></div>
+          <p class="sx-when">Set aside for this wallet. It is released after its hold.</p>
+          <dl class="sx-today">
+            <div><dt><i class="sx-sq white"></i>Unlocking for you</dt><dd data-b="drip">–</dd></div>
+            <div><dt><i class="sx-sq acc"></i>Came in this session</dt><dd data-b="sx-ses">–</dd></div>
+          </dl>
+        </div>
+      </section>
+      <section class="card sx-gpu" id="sx-gpu" aria-label="GPU science">
+        <div class="sx-ch">
+          <div><p class="eyebrow">GPU science</p><h3 data-b="sciv">…</h3><p data-b="scis"></p></div>
+          <button class="btn big" id="sci-btn" data-act="sci-toggle" disabled>…</button>
+        </div>
+        <div class="sx-rules">
+          <div class="inset sx-rule"><p class="eyebrow">Pause it for</p><div class="btns" id="sci-pause"></div><p class="mut" data-b="pauses"></p></div>
+          <div class="inset sx-rule"><p class="eyebrow">When on battery</p><label class="sw-t"><input type="checkbox" id="sci-bat" aria-label="Pause science when on battery"><span>Pause science</span></label><p class="mut" data-b="bats"></p></div>
+          <div class="inset sx-rule"><p class="eyebrow">Heat limit <b data-b="tempk"></b></p><input type="range" id="sci-temp" min="60" max="95" step="1" value="${s.temp_limit_c || 80}" aria-label="GPU temperature limit in degrees Celsius" style="--c:var(--mint-d)"><p class="mut" data-b="temps">Pauses above this.</p></div>
+        </div>
+      </section>
+      <section class="card sx-proj" aria-labelledby="sx-proj-h">
+        <div class="sx-ch">
+          <div><p class="eyebrow">Science projects</p><h3 id="sx-proj-h">What your GPU works for</h3><p>Each project is linked to this wallet on its own, so its science pay finds you.</p></div>
+          ${linkBtn('kessler_team', 'Kessler team page')}
+        </div>
+        <ol class="sx-tasks">
+          <li class="sx-task" id="sx-kessler">
+            <div class="sx-task-top"><span class="sx-task-title"><i class="sx-task-dot"></i>Kessler@Home <span class="chip">GPU</span></span><span class="sx-task-state" data-b="sx-tstate"></span></div>
+            <div class="sx-task-sci" data-b="sx-tline"></div>
+            <div class="meter sci"><i id="sx-tbar"></i></div>
+            <div class="klink" id="sci-link" aria-label="Link your Kessler@Home account to this wallet"></div>
+          </li>
+        </ol>
+      </section>
+    </div>`;
+  };
+  function sciUpd() {
+    const hero = $('#sx-hero'), s = S.sci; if (S.tab !== 'science' || !hero || !s) return;
+    const st = sciState(s), p = sciProg(), down = s.boinc !== 'connected', pct = p != null ? (p * 100).toFixed(1) : '', bal = S.bal || {};
+    // the setup card (only while something is left to do), the pill (once it is done) and the open setup sheet
+    const items = setupItems(s), done = items.filter(i => i.ok === true).length, left = items.filter(i => i.ok === false).length, busy = s.account === 'working', need = left > 0 || busy;
+    $('#sx-setup').hidden = !need; $('#sx-gpu').classList.toggle('key', !need);
+    put('sx-stitle', left > 0 ? `${left} ${left === 1 ? 'step' : 'steps'} left to set up Kessler@Home` : busy ? 'Signing in to Kessler@Home' : 'Kessler@Home is set up'); put('sx-score', `${done} of ${items.length} done`);
+    swap($('#sx-steps'), stepsHTML(items));
+    const bz = $('#sx-busy'); bz.textContent = busy ? s.setup_note || 'Signing in to Kessler@Home…' : 'Everything here happens inside the wallet.'; bz.classList.toggle('busy', busy);
+    $$('.sx-setup-pill').forEach(b => { b.hidden = need; }); put('sx-pill', s.account_name ? `Kessler set up · ${s.account_name}` : lkUser(s) && lkState(s) === 'linked' ? `Kessler set up · user ${lkUser(s)}` : 'Kessler set up');
+    sxSheetPaint();
+    // the mint band
+    hero.classList.toggle('idle', p == null); hero.classList.toggle('running', st === 'run'); hero.classList.toggle('warn', st === 'idle' && down);
+    put('sx-head', st === 'run' ? 'Simulating orbital debris' : st === 'idle' ? (down ? cap(s.boinc) : 'No task on the GPU right now') : st === 'paused' ? ('GPU science is paused ' + sciUntil(s)).trim() : 'GPU science is off');
+    put('sx-pn', pct); put('sx-pu', p != null ? '% eaten' : { run: 'Running', idle: 'Waiting', paused: 'Paused', off: 'Off' }[st]);
+    $('#sx-eat').style.width = p != null ? pct + '%' : '0'; $('#sx-eatbar').setAttribute('aria-valuenow', p != null ? String(Math.round(p * 100)) : '0');
+    put('sx-lede', st === 'run' ? 'Your GPU is simulating collision cascades of orbital debris in low Earth orbit (Kessler syndrome) for Kessler@Home.'
+      : st === 'idle' ? (sciSub(s) || 'Kessler sends new work when it has some.') : st === 'paused' ? 'When the time is up, science stays off until you turn it on.' : 'It stays off until you turn it on. Nothing starts it but you.');
+    put('sx-facts', [s.temp_c != null ? `GPU ${s.temp_c} °C` : '', s.on_battery == null ? '' : s.on_battery ? 'on battery' : 'plugged in', `the GOOSECOIN team (team ${s.team})`].filter(Boolean).join(' · '));
+    put('src', srcWords() ? ' · ' + srcWords() : ''); put('held', S.bal ? fmt(bal.held_goose) : '…'); put('drip', S.bal ? fmt(bal.dripping_goose) : '–'); put('sx-ses', '+' + fmt(fromBase(SES.earned), 4, 4));
+    // the switch, the pause, battery and heat
+    put('sciv', { run: 'On, running now', idle: 'On, no task right now', paused: ('Paused ' + sciUntil(s)).trim(), off: 'Off' }[st]);
+    put('scis', { run: 'A science task is on the GPU.', idle: down ? dot(cap(s.boinc)) : 'No science task is on the GPU now.', paused: 'After the pause it stays off until you turn it on.', off: 'Nothing starts it but you.' }[st]);
+    const b = $('#sci-btn'); if (!b.dataset.ready) { b.dataset.ready = '1'; b.disabled = false; }   // the switch wakes up with the first answer
+    b.textContent = st === 'off' ? 'Turn science on' : 'Turn science off'; b.classList.toggle('ink', st !== 'off'); b.classList.toggle('go', st === 'off');
+    const pz = $('#sci-pause'), key = st === 'paused' ? 'p' : st === 'off' ? 'o' : 'n';
+    if (pz.dataset.k !== key) { pz.dataset.k = key; pz.innerHTML = key === 'p' ? '<button class="btn sm go" data-act="sci-pause" data-h="0">Resume now</button>' : [['1', '1 h'], ['4', '4 h'], ['t', 'Until tomorrow']].map(([h, t]) => `<button class="btn sm" data-act="sci-pause" data-h="${h}"${key === 'o' ? ' disabled' : ''}>${t}</button>`).join(''); }
+    put('pauses', st === 'paused' ? 'When the time is up, science stays off until you turn it on.' : st === 'off' ? 'Science is off. Nothing to pause.' : 'After a pause, science stays off until you turn it on.');
+    $('#sci-bat').checked = !!s.pause_on_battery; put('bats', s.on_battery == null ? 'Power state unknown.' : s.on_battery ? 'On battery now.' : 'Plugged in now.');
+    const tr = $('#sci-temp'); if (document.activeElement !== tr) tr.value = s.temp_limit_c; const tv = +tr.value; tr.style.setProperty('--p', ((tv - 60) / 35 * 100) + '%'); put('tempk', tv + ' °C');
+    const hot = s.temp_c != null && s.temp_c > tv;
+    put('temps', s.temp_c == null ? 'Science pauses above this.' : hot ? `GPU at ${s.temp_c} °C, over the limit.` : `GPU at ${s.temp_c} °C now. Science pauses above the limit.`); $$('[data-b="temps"]').forEach(e => e.classList.toggle('bad', hot));
+    // the project row
+    const row = $('#sx-kessler'); row.classList.toggle('run', st === 'run');
+    put('sx-tstate', { run: 'running', idle: 'waiting', paused: 'paused', off: 'off' }[st]);
+    put('sx-tline', `Orbital debris simulation · the GOOSECOIN team (team ${s.team})${p != null ? ' · ' + pct + '% done' : ''}`);
+    $('#sx-tbar').style.width = p != null ? pct + '%' : '0';
+    lkPaint();
+  }
+  async function sciCmd(name, args, t) {
+    if (t) t.disabled = true;
+    let ok = false; try { S.sci = tidyScience(await call(name, args)); ok = true; } catch (e) { oops(e); }
+    if (t && t.isConnected) t.disabled = false; if (S.tab === 'science') sciUpd(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd();
+    return ok;
+  }
+  const sciSet = (args, t) => sciCmd('science.set', args, t);
+  const tomorrowHours = () => { const n = new Date(), t = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 8); return Math.max(1, Math.min(24, Math.ceil((t - n) / 3600000))); };
+  // Until the wallet has said what the state is (S.sci), none of these sends anything: a click can never turn science on by mistake.
+  ACT['sci-toggle'] = t => { if (S.sci) sciSet({ gpu: sciState(S.sci) === 'off' ? 'on' : 'off' }, t); };
+  ACT['sci-pause'] = t => S.sci && sciSet({ pause_hours: t.dataset.h === 't' ? tomorrowHours() : +t.dataset.h }, t);
+  CH['sci-bat'] = t => { if (S.sci) sciSet({ pause_on_battery: t.checked }); else t.checked = !t.checked; };
+  const sendTemp = debounce(v => sciSet({ temp_limit_c: v }), 350);
+  IN['sci-temp'] = t => { if (!S.sci) return; t.style.setProperty('--p', ((+t.value - 60) / 35 * 100) + '%'); put('tempk', t.value + ' °C'); sendTemp(+t.value); S.sci.temp_limit_c = +t.value; sciUpd(); };
+  WIRE.science = () => { sciUpd(); pullScience().then(() => { if (S.sci && S.sci.account === 'working') sxWatch(); }); if (!S.bal) pullWallet(); every(pullScience, 15000); };
+
+  /* ---- the setup sheet (the pill and "Account details" open it) and the Kessler@Home sign-in.
+     The sign-in is only for the BOINC that comes with the wallet. The email and the password go to science.sign_in
+     once and nowhere else: they are never kept in the screens' state, storage, the URL or the console, and the
+     fields are wiped when the sheet closes. Signing in does not turn science on. ---- */
+  function sxSheetHTML() {
+    const s = S.sci; if (!s) return '<p>Asking the science client…</p>';
+    const items = setupItems(s), done = items.filter(i => i.ok === true).length, st = lkState(s), user = lkUser(s), bundled = s.client === 'bundled';
+    const row = (k, v) => `<div class="kv"><span>${k}</span><span class="v">${esc(v)}</span></div>`;
+    return `<p class="eyebrow">${done} of ${items.length} done · ${s.account === 'working' ? esc(s.setup_note || 'signing in') : 'everything happens inside the wallet'}</p>
+      <ol class="sx-steps">${stepsHTML(items)}</ol>
+      <div class="sh-sx-rows">${row('Science client', bundled ? 'comes with the wallet' : s.client === 'none' ? 'not found' : 'the BOINC on this PC')}
+        ${row('Account', bundled ? (s.account === 'signed in' ? s.account_name || 'signed in' : s.account === 'working' ? 'signing in' : 'not signed in') : 'in your own BOINC')}
+        ${row('Linked to this wallet', st === 'linked' ? (user ? 'Kessler user ' + user : 'yes') : st === 'waiting for the code' ? 'waiting for the code' : st === 'move waiting' ? 'someone asked to move it' : 'not yet')}
+        ${row('GPU science', { run: 'on, running now', idle: 'on, no task right now', paused: ('paused ' + sciUntil(s)).trim(), off: 'off' }[sciState(s)])}</div>
+      <div class="btns">${linkBtn('kessler_team', 'View team')}${bundled && (s.account === 'signed in' || s.account === 'failed') ? '<button class="btn sm" type="button" data-act="sx-signout">Sign out</button>' : ''}<button class="btn sm" type="button" data-act="close">Done</button></div>`;
+  }
+  function sxSheetPaint() { const b = $('#sx-sheet'); if (b) swap(b, sxSheetHTML()); }
+  ACT['sx-setup'] = () => { openSheet('Kessler@Home', `<div class="sheet-body" id="sx-sheet">${sxSheetHTML()}</div>`); $('.sheet').classList.add('sh-sx'); };
+  ACT['sx-golink'] = () => { closeSheet(); const r = $('#sx-kessler'); if (!r) return; r.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); const i = $('#lk-id'); if (i) i.focus({ preventScroll: true }); };
+  ACT['sx-join'] = async t => { if (SX.joining) return; SX.joining = true; await sciCmd('science.join_team', {}, t); SX.joining = false; };
+  ACT['sx-signin'] = () => { if (SX.signing) return toast('Signing in to Kessler@Home', 'One moment. The wallet is still at it.', 4000, 'calm'); openSheet('Sign in to Kessler@Home', `<form data-form="sx-signin" novalidate>
+    <p>Use the email and the password of your own Kessler@Home account. The wallet uses the password once to sign in, then drops it: it is never saved and never logged.</p>
+    <label class="lab" for="k-email">Email</label><input class="field" id="k-email" type="email" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <label class="lab" for="k-pw">Password</label><input class="field" id="k-pw" type="password" autocomplete="off">
+    <p class="err" id="k-err" role="alert"></p>
+    <button class="btn go big" id="k-go">Sign in</button>
+    <p class="hint" style="margin:0">Signing in does not turn science on. The wallet never makes or changes a Kessler account.</p></form>`,
+    () => { $$('#k-email,#k-pw').forEach(i => { i.value = ''; }); }); };
+  IN['k-email'] = IN['k-pw'] = () => { const e = $('#k-err'); if (e) e.textContent = ''; };
+  const SX = { signing: false, joining: false };   // one sign-in and one join at a time. No secret is kept here.
+  FORMS['sx-signin'] = async f => {
+    const em = $('#k-email'), pw = $('#k-pw'), btn = $('#k-go'), err = $('#k-err'); if (btn.disabled || SX.signing) return;
+    const email = em.value.trim(), password = pw.value;
+    if (!email || !password) { err.textContent = 'Type the email and the password of your Kessler@Home account.'; return; }
+    SX.signing = true; pw.value = ''; btn.disabled = true; btn.textContent = 'Signing in…'; err.textContent = '';   // the password leaves the field before the call
+    try { S.sci = tidyScience(await call('science.sign_in', { email, password })); if (f.isConnected) closeSheet(); if (S.tab === 'science') sciUpd(); sxWatch(); }
+    catch (e) { if (f.isConnected) { if (!coded(e)) err.textContent = dot(cap(e && e.message)) + ' Type the password again.'; btn.disabled = false; btn.textContent = 'Sign in'; pw.focus(); } }
+    SX.signing = false;
+  };
+  // the sign-in runs in the wallet for a few seconds to a minute: ask every 2 seconds until it is over, then say how it ended
+  let sxTimer = 0;
+  function sxWatch() {
+    if (sxTimer) return;
+    let n = 0;
+    sxTimer = setInterval(async () => {
+      if (S.mode === 'app') await pullScience();
+      const s = S.sci; if (S.mode === 'app' && s && s.account === 'working' && ++n < 90) return;   // three minutes at most
+      clearInterval(sxTimer); sxTimer = 0; if (S.mode !== 'app' || !s) return;
+      if (s.account === 'signed in') toast('Signed in to Kessler@Home', (s.account_name ? s.account_name + '. ' : '') + 'Science stays off until you turn it on.', 7000);
+      else if (s.account === 'failed') toast('The sign-in did not work', s.setup_note || 'Try again in a moment.', 9000, 'calm');
+    }, 2000);
+  }
+  ACT['sx-signout'] = () => openSheet('Sign out of Kessler@Home?', `<p>This PC is detached from Kessler@Home and GPU science is turned off. Your Kessler account itself is not touched.</p><p class="err" id="k-err" role="alert"></p>
+    <div class="btns"><button class="btn" data-act="close">Stay signed in</button><button class="btn ink big grow" data-act="sx-signout-now" data-focus>Sign out</button></div>`);
+  ACT['sx-signout-now'] = async t => { t.disabled = true;
+    try { S.sci = tidyScience(await call('science.sign_out')); closeSheet(); toast('Signed out of Kessler@Home', 'GPU science is off.', 6000, 'calm'); if (S.tab === 'science') sciUpd(); }
+    catch (e) { const m = $('#k-err'); if (m && !coded(e)) m.textContent = dot(cap(e && e.message)); if (t.isConnected) t.disabled = false; } };
+
+  /* ---------- the link, in the Kessler@Home row of the project list: this wallet's code goes into the Kessler@Home user
+     name, the Kessler user ID goes in here. Every word that comes from the wallet (code, user, link_note, errors) is
+     escaped or set as plain text. ---------- */
+  const LK = { err: '', mvErr: '', other: false, busy: false };   // other: the linked card shows the field for a different Kessler user
+  const MOVE_WORDS = 'Someone who knows your Kessler@Home password asked to move your science pay to another wallet. This wallet cancels it by itself. Change your Kessler@Home password.';
+  const LK_HINT = 'It is on your Kessler account page.', LK_OPEN = 'Open the wallet first. Your code shows here when the wallet is open.';
+  const lkTop = (cls, chip, title, rest) => `<div class="kl-c ${cls}"><p class="eyebrow">Link to this wallet${chip}</p><b class="lk-t">${title}</b>${rest}</div>`;
+  const lkCode = c => c ? `<div class="lk-code"><span class="mono-wrap">${esc(c)}</span><button type="button" class="btn sm" data-act="lk-copy">Copy</button></div>` : `<span class="mut">${LK_OPEN}</span>`;
+  const lkAllow = () => `<form class="kl-c lk-allow" data-form="sci-allow"><label class="eyebrow" for="lk-to">Allow a move</label>
+    <div class="inline"><input class="field" id="lk-to" placeholder="goose1…" aria-describedby="lk-allow-s" maxlength="90" autocomplete="off" autocapitalize="none" spellcheck="false"><button class="btn sm">Allow</button></div>
+    <span class="mut"><span id="lk-allow-s" aria-live="polite"></span> <button type="button" class="link" id="lk-clear" data-act="lk-clear" hidden>Clear</button></span></form>`;
+  const lkIdRow = (go, more = '') => `<div class="inline"><input class="field" id="lk-id" inputmode="numeric" maxlength="10" placeholder="digits only" autocomplete="off" spellcheck="false"${more ? ' aria-label="Kessler user ID"' : ''}><button class="btn sm${go}">Link</button>${more}</div>
+        <span class="mut" id="lk-msg" aria-live="polite"></span>`;
+  function linkHtml(s) {
+    const st = lkState(s), user = lkUser(s), title = 'Link your Kessler@Home account';
+    if (st === 'move waiting') return lkTop('wide', user ? ' · user ' + esc(user) : '', 'Change your Kessler@Home password', `<span class="mut">${esc(s.link === st && s.link_note ? s.link_note : MOVE_WORDS)}</span>`) + lkAllow();
+    if (st === 'linked') { const t = user ? `Kessler@Home user ${user} pays this wallet` : 'Your Kessler@Home account pays this wallet', n = s.link_note.startsWith(t + '.') ? s.link_note.slice(t.length + 1).trim() : s.link_note;
+      return lkTop('wide', ' <span class="chip m">linked</span>', esc(t), `<span class="mut">${esc(n)}${LK.other ? '' : ' &nbsp;<button type="button" class="link" data-act="lk-other">Link a different Kessler user</button>'}</span>`
+        + (LK.other ? `<form class="lk-other" data-form="sci-link">${lkIdRow('', '<button type="button" class="link" data-act="lk-other-x">Cancel</button>')}</form>` : '')) + lkAllow(); }
+    if (st === 'waiting for the code') return lkTop('lk-wait', ` <span class="chip y">${esc(st)}</span>`, title, lkCode(s.code)
+      + `<span class="mut">Kessler user ID <b>${esc(user)}</b> &nbsp;<button type="button" class="link" data-act="lk-stop">Stop linking</button></span><span class="mut bad" id="lk-err" role="alert"></span>`)
+      + `<div class="kl-c wide lk-note"><span class="mut">${esc(s.link_note)}</span></div>`;
+    if (!s.code) return lkTop('wide', '', title, `<span class="mut">${LK_OPEN}</span>`);
+    return lkTop('wide', '', title, '<span class="mut">Put this code anywhere in your Kessler@Home user name, then enter your Kessler user ID.</span>')
+      + `<div class="kl-c lk-mid"><p class="eyebrow">Your code</p>${lkCode(s.code)}</div>`
+      + `<form class="kl-c lk-form" data-form="sci-link"><label class="eyebrow" for="lk-id">Kessler user ID</label>
+        ${lkIdRow(' go')}</form>`;
+  }
+  function lkMsgs() {
+    const say = (id, text, bad) => { const e = document.getElementById(id); if (e) { e.textContent = text; e.classList.toggle('bad', !!bad); } };
+    say('lk-err', LK.err, true);
+    const mv = lkState(S.sci) === 'move waiting', to = S.sci && S.sci.allow_move_to;
+    say('lk-msg', LK.err || (LK.other ? 'The Kessler user ID of the other account. ' + LK_HINT : LK_HINT), LK.err);
+    say('lk-allow-s', LK.mvErr || (to ? 'Allowed: ' + to + (mv ? '. This move goes somewhere else, so this wallet cancels it.' : '')
+      : mv ? 'Did you ask for this move yourself? Enter the address of your other wallet and this wallet does not cancel it.' : 'Only when you move this Kessler account to your other wallet yourself. Enter the address of that wallet.'), LK.mvErr);
+    const c = document.getElementById('lk-clear'); if (c) c.hidden = !to;
+  }
+  function lkPaint() {
+    const box = $('#sci-link'), s = S.sci; if (!box || !s) return;
+    const st = lkState(s), key = [st, lkUser(s), s.code, s.link_note, LK.other].join('\n');
+    if (box.dataset.k === key) return lkMsgs();
+    if (box.dataset.st !== st) { if (box.dataset.st) LK.err = LK.mvErr = ''; box.dataset.st = st; if (LK.other && st !== 'linked') { LK.other = false; return lkPaint(); } }
+    const typed = {}, at = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : '';
+    $$('input', box).forEach(i => { typed[i.id] = i.value; });
+    box.dataset.k = key; box.className = 'klink' + (st === 'move waiting' ? ' alarm' : '');
+    if (st === 'move waiting') box.setAttribute('role', 'alert'); else box.removeAttribute('role');
+    box.innerHTML = linkHtml(s);
+    $$('input', box).forEach(i => { if (typed[i.id]) i.value = typed[i.id]; });
+    const f = at && document.getElementById(at); if (f) f.focus();
+    lkMsgs();
+  }
+  // one link command at a time. A refusal shows in the card, in the wallet's own words.
+  async function lkCall(name, args, t, slot, then) {
+    if (LK.busy) return; LK.busy = true; LK[slot] = ''; if (t) t.disabled = true; lkMsgs();
+    try { S.sci = tidyScience(await call(name, args)); S.moved = null; if (then) then(); }
+    catch (e) { if (!coded(e)) { const m = e && e.message ? String(e.message).slice(0, 300) : 'That did not work. Try again in a moment.'; LK[slot] = m.charAt(0).toUpperCase() + m.slice(1); } }
+    LK.busy = false; if (t && t.isConnected) t.disabled = false;
+    if (S.tab === 'science') sciUpd();
+  }
+  ACT['lk-copy'] = t => copyText((S.sci && S.sci.code) || '', t);
+  ACT['lk-stop'] = t => lkCall('science.link', { user_id: null }, t, 'err');
+  ACT['lk-clear'] = t => lkCall('science.allow_move', { to: null }, t, 'mvErr');
+  ACT['lk-other'] = () => { LK.other = true; LK.err = ''; lkPaint(); const i = $('#lk-id'); if (i) i.focus(); };
+  ACT['lk-other-x'] = () => { LK.other = false; LK.err = ''; lkPaint(); };
+  IN['lk-id'] = t => { const v = t.value.replace(/[^0-9]/g, ''); if (v !== t.value) t.value = v; if (LK.err) { LK.err = ''; lkMsgs(); } };
+  IN['lk-to'] = () => { if (LK.mvErr) { LK.mvErr = ''; lkMsgs(); } };
+  FORMS['sci-link'] = f => { const v = $('#lk-id').value.trim();
+    if (!/^[0-9]+$/.test(v)) { LK.err = 'A Kessler user ID is digits only, like 4242.'; return lkMsgs(); }
+    lkCall('science.link', { user_id: v }, f.querySelector('button'), 'err', () => { LK.other = false; }); };
+  FORMS['sci-allow'] = f => { const i = $('#lk-to'), v = i.value.trim().toLowerCase();
+    if (!v) { LK.mvErr = 'Paste the goose1 address of your other wallet.'; return lkMsgs(); }
+    lkCall('science.allow_move', { to: v }, f.querySelector('button.btn'), 'mvErr', () => { i.value = ''; }); };
+  // the chain shows someone asking to move this wallet's Kessler account away. The wallet cancels it by itself.
+  function onMove(m) {
+    const u = m && m.user != null ? String(m.user).slice(0, 20) : '';
+    toast('Change your Kessler@Home password', `Someone asked to move ${u ? 'Kessler@Home user ' + u : 'your Kessler@Home account'} to another wallet. This wallet cancels it by itself.`, 15000, 'calm');
+    if (S.mode !== 'app') return;
+    S.moved = u; if (S.tab === 'science') sciUpd(); pullScience();
+  }
+
+  /* ================= SETTINGS (the old wallet's js/settings.js) =================
+     The one thing a person should ever feel they need to set is how hard the PC works, so that comes first: two
+     dials (the GPU's heat limit for Kessler@Home, the CPU threads for GOOSE mining) and three presets. Under it,
+     "Everything else looks after itself" is a checklist of facts the wallet already has. Then a row of links,
+     Security with Backups and Updates beside it, and one closed "Advanced" section with everything else that can
+     be set or read here: start-up, the proxy, the address, the wallet's own node, and plain facts.
+     V.settings builds the page; setUpd() only flips states and patches text, so a control the person is touching
+     is never rebuilt. The old wallet's GPU power dial has no command in the contract, so the GPU dial is the heat
+     limit (science.set temp_limit_c), the same setting the Science tab has. Neither dial ever turns science on. */
+  const NODE = { busy: false, want: false, err: '', at: 0 };
+  const ST = { adv: false, goUp: false, heatAt: 0 };   // adv: Advanced stays open when the page is drawn again. goUp: come in at the Updates card. heatAt: the heat dial was last moved
+  const PRESETS = [
+    { id: 'quiet', name: 'Quiet', txt: 'Fans stay low. Fine while you work or play.', th: () => 1 },
+    { id: 'balanced', name: 'Balanced', txt: 'Leaves half the PC for you.', th: max => Math.max(1, Math.round(max / 2)) },
+    { id: 'flat', name: 'Flat out', txt: 'Every thread but one goes to mining.', th: max => max },
+  ];
+  const threadsW = n => n + (n === 1 ? ' thread' : ' threads');
+  // the marks in front of each checklist line: a tick, a dark-clay mark, a quiet "waiting", a quiet "i"
+  const MARKS = {
+    ok: '<svg class="st-mk" viewBox="0 0 26 26" role="img" aria-label="Fine"><circle cx="13" cy="13" r="13" fill="var(--mint-d)"/><path d="M7.5 13.4l3.7 3.7 7.3-7.6" fill="none" stroke="var(--paper)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    bad: '<svg class="st-mk" viewBox="0 0 26 26" role="img" aria-label="Needs a look"><circle cx="13" cy="13" r="13" fill="var(--clay-d)"/><path d="M13 7v7.2" fill="none" stroke="var(--paper)" stroke-width="2.8" stroke-linecap="round"/><circle cx="13" cy="18.7" r="1.7" fill="var(--paper)"/></svg>',
+    wait: '<svg class="st-mk" viewBox="0 0 26 26" role="img" aria-label="Waiting"><circle cx="13" cy="13" r="13" fill="var(--line)"/><circle cx="7.6" cy="13" r="1.8" fill="var(--mute)"/><circle cx="13" cy="13" r="1.8" fill="var(--mute)"/><circle cx="18.4" cy="13" r="1.8" fill="var(--mute)"/></svg>',
+    info: '<svg class="st-mk" viewBox="0 0 26 26" role="img" aria-label="For your information"><circle cx="13" cy="13" r="13" fill="var(--line)"/><circle cx="13" cy="8.3" r="1.8" fill="var(--ink)"/><rect x="11.6" y="11.6" width="2.8" height="7.6" rx="1.4" fill="var(--ink)"/></svg>',
+  };
+  const ARROW = '<svg class="st-ar" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h10.5M9 4l4 4-4 4"/></svg>';
+  const setH = (el, h) => { if (el && el._h !== h) { el._h = h; el.innerHTML = h; } };
+  const into = el => { if (el) el.scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'start' }); };
+  const monoS = t => `<span class="mono">${esc(t)}</span>`;
+  const stDial = d => `<div class="st-dial ${d.cls}">
+      <div class="st-dial-top"><div class="st-dial-id"><p class="eyebrow st-dial-key"><i aria-hidden="true"></i>${d.eyebrow}</p><h3>${d.title}</h3><p class="st-dial-sub">${d.sub}</p></div>
+        <div class="st-num"><span class="st-big" data-b="st-${d.k}-now">–</span><span class="u" aria-hidden="true" data-b="st-${d.k}-u">${d.u}</span></div></div>
+      <div class="st-rngwrap"><div class="st-rng"><i class="bar"></i><i class="fill"></i><input type="range" id="${d.id}" min="${d.min}" max="${d.max}" step="1" value="${d.val}" aria-label="${d.label}" aria-describedby="st-${d.k}-txt"></div>
+        <div class="st-ticks" id="st-${d.k}-ticks" aria-hidden="true"></div></div>
+      <p class="st-dial-txt" id="st-${d.k}-txt"></p></div>`;
+  V.settings = () => {
+    const i = S.info, s = S.settings || { threads: 1, max_threads: 1, proxy: '', start_mining: false, own_node: false }, sc = S.sci || { temp_limit_c: 80 };
+    const sw = (id, label, on, end = '') => `<div class="kv"><label for="${id}">${label}</label><span class="st-row-end">${end}<input type="checkbox" class="sw" id="${id}"${on ? ' checked' : ''}></span></div>`;
+    const kv = (k, b) => `<div class="kv"><span>${k}</span><span class="v" data-b="${b}">…</span></div>`;
+    const lnk = (act, name, sub, b = '') => `<div class="st-link"><button type="button" class="st-link-b" data-act="${act}">${name}${ARROW}</button><p class="mut"${b ? ` data-b="${b}"` : ''}>${sub}</p></div>`;
+    const facts = (name, dot, list) => `<div><p class="eyebrow"><i class="dot" style="background:var(--${dot})"></i>${name}</p><ul>${list.map(t => `<li>${t}</li>`).join('')}</ul></div>`;
+    const links = linkBtn('source', 'Source code', 'btn') + linkBtn('explorer', 'Chain explorer', 'btn');
+    return head('Settings', 'One thing to set. The rest is already done.') + `<div class="page st">
+      <section class="card key st-hero" aria-labelledby="st-hero-h">
+        <div class="st-hero-top"><div class="st-hero-txt"><p class="eyebrow">Mining intensity</p><h2 class="st-h2" id="st-hero-h">How hard should this PC work?</h2>
+          <p class="st-sub">Slide either dial, or pick a preset below. It takes effect straight away.</p></div>${A.settingsScene()}</div>
+        <div class="st-dials">
+          ${stDial({ k: 'g', cls: 'gpu', id: 'st-heat', eyebrow: 'Kessler@Home · GPU', title: 'GPU heat limit', sub: 'How hot the graphics card may get.', u: '°C', min: 60, max: 95, val: sc.temp_limit_c || 80, label: 'GPU heat limit, in degrees Celsius' })}
+          ${stDial({ k: 'c', cls: 'cpu', id: 'st-th', eyebrow: 'GOOSE mining · CPU', title: 'CPU intensity', sub: 'How many of the processor’s threads mining may use.', u: '', min: 1, max: Math.max(1, s.max_threads), val: s.threads, label: 'CPU intensity, in threads' })}
+        </div>
+        <div class="st-presets-wrap"><p class="eyebrow" id="st-presets-h">Presets</p>
+          <div class="st-presets" role="group" aria-labelledby="st-presets-h">${PRESETS.map(p => `<button type="button" class="st-preset" data-act="st-preset" data-preset="${p.id}" aria-pressed="false">
+            <span class="st-preset-h"><b>${p.name}</b><span class="st-now" hidden>now</span></span><span class="st-preset-d">${p.txt}</span><span class="st-preset-v" data-b="st-p-${p.id}">CPU …</span></button>`).join('')}</div></div>
+      </section>
+
+      <section class="card st-auto" aria-labelledby="st-auto-h">
+        <div class="st-auto-head"><h2 class="st-h2" id="st-auto-h">Everything else looks after itself</h2><span class="pill" id="st-auto-pill" style="--d:var(--faint)"><i></i><span data-b="st-auto-n">…</span></span></div>
+        <div class="st-auto-cols"><div><p class="eyebrow">Connected</p><ul class="st-chks" id="st-list-a"></ul></div><div><p class="eyebrow">This PC</p><ul class="st-chks" id="st-list-b"></ul></div></div>
+      </section>
+
+      <nav class="card st-links" aria-label="More on this page and on others">
+        ${lnk('st-acct', 'Kessler@Home account', 'Your science account.', 'st-acct-s')}
+        ${lnk('st-backup', 'Backup', 'Your 24 recovery words: Security, below.')}
+        ${lnk('msg-sign', 'Sign a message', 'Prove that this wallet is yours. It sends nothing.')}
+        ${lnk('msg-check', 'Check a proof', 'Check a signed message someone gave you, on this PC.')}
+        ${lnk('st-about', 'About', 'Plain facts about this wallet.')}
+      </nav>
+
+      <div class="st-sec" id="st-security">
+        <section class="card key st-seccard" aria-labelledby="st-sec-h">
+          <h3><span class="st-h3l" id="st-sec-h">Security <span class="st-h3s">${i.protected ? 'Unlocked' : 'Not protected'}</span></span><span class="st-padwrap">${A.padlock()}</span></h3>
+          ${i.protected ? `<div class="st-box"><p class="eyebrow">Lock</p><p class="st-sub">The key file on this PC is sealed with your password. Lock the wallet when you step away: locking stops mining, and the wallet asks for the password again.</p>
+            <div class="btns"><button class="btn ink big" type="button" data-act="lock">Lock now</button></div></div>`
+          : `<div class="st-box"><p class="eyebrow">Wallet password</p><p class="st-sub">This wallet has no password, so anyone using this PC can send your GOOSE and read your recovery words. A password is chosen when a wallet is made, and this one was made without one.</p></div>`}
+          <div class="st-box"><p class="eyebrow">Quit</p><p class="st-sub">Quitting stops mining, GPU science in BOINC (for every project on this PC) and the wallet’s own node. Nothing keeps running behind your back.</p>
+            <div class="btns"><button class="btn" type="button" data-act="quit">Quit wallet</button></div></div>
+        </section>
+        <div class="st-side">
+          <section class="card st-bkcard" aria-labelledby="st-bk-h"><h3 id="st-bk-h">Backups</h3>
+            <div class="st-box"><p class="eyebrow">Recovery words</p><p class="st-sub">24 words that bring this wallet back on any PC. Write them on paper. Anyone who has them can take your GOOSE.${i.passphrase ? ' This wallet also has a passphrase: the words alone do not open it.' : ''}</p>
+              <div class="btns"><button class="btn ink big" type="button" data-act="words">Show recovery words</button></div></div>
+          </section>
+          <section class="card st-upcard" id="set-up" aria-label="Updates">${upCard()}</section>
+        </div>
+      </div>
+
+      <details class="st-adv" id="st-adv"${ST.adv ? ' open' : ''}>
+        <summary><span class="st-adv-t"><span class="st-adv-h">Advanced</span><span class="st-adv-s">Run my own node, a proxy, start-up, your address, and plain facts about this wallet.</span></span>
+          <span class="st-adv-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span></summary>
+        <div class="st-adv-body">
+          <div class="st-cols">
+            <section class="st-blk" aria-labelledby="st-fx-h"><h3 id="st-fx-h">Start-up</h3>
+              ${sw('st-start', 'Start mining when the wallet opens', s.start_mining)}
+              ${RM ? '<p class="st-note">This PC asks apps to reduce motion, so the wallet stays still.</p>' : ''}
+            </section>
+            <section class="st-blk" aria-labelledby="st-px-h"><h3 id="st-px-h">Proxy <span class="pill" id="st-px-pill" style="--d:var(--faint)"><i></i><span data-b="st-px-n">…</span></span></h3>
+              <p class="mut">Everything the wallet sends can go through a proxy of yours. Leave it empty for none.</p>
+              <form class="st-proxy" data-form="proxy"><input class="field mono" id="st-proxy" placeholder="socks5://host:port" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Proxy address" value="${esc(s.proxy)}"><button class="btn">Save</button></form>
+              <p class="mut" id="st-proxy-msg" role="status"></p>
+            </section>
+          </div>
+          <div class="st-cols">
+            <section class="st-blk" aria-labelledby="st-wallet-h"><h3 id="st-wallet-h">Your address</h3>
+              <div class="st-addr">${esc(i.address || '')}</div>
+              <div class="btns st-btns"><button class="btn" type="button" data-act="st-copy">Copy address</button></div>
+            </section>
+            <section class="st-blk st-node" id="st-node-cell" aria-labelledby="st-node-h"><h3 id="st-node-h">This wallet’s node <span class="pill" id="st-node-pill"><i></i><span data-b="st-node-n">…</span></span></h3>
+              ${sw('st-node', 'Run my own node', s.own_node)}
+              <p class="mut" id="st-node-s"><span class="n-off"><b>Off:</b> light and quick, trusts the goose pool for your balance.</span> <span class="n-on"><b>On:</b> checks everything itself, uses more disk and memory, syncs first.</span></p>
+              <p class="mut st-busy" role="status" data-b="st-node-busy"></p><p class="mut bad" role="alert" data-b="st-node-err"></p>
+              ${kv('Status', 'st-n-status')}${kv('Chain height', 'st-n-height')}
+            </section>
+          </div>
+          <section class="st-blk st-about" id="st-about" aria-labelledby="st-about-h"><h3 id="st-about-h" tabindex="-1">About this wallet</h3>
+            <p class="st-about-lede">Goose3 wallet <b>${esc(i.version || '')}</b> on <b>${esc(i.net || '')}</b>, in <b data-b="st-ed">${edWords()}</b>.</p>
+            <div class="st-about-cols">
+              ${facts('The screens', 'mint-d', ['The screens cannot reach the internet or your files.', 'No fonts or scripts are loaded from the internet.'])}
+              ${facts('Your keys', 'clay', ['Your keys stay in the wallet under the screens.', i.protected ? 'The key file is sealed with your password.' : 'No password: the key file is not sealed.'])}
+              ${facts('This wallet', 'yolk', ['Signatures are post-quantum (ML-DSA-44).', 'Quitting stops mining and GPU science.'])}
+            </div>
+            ${links ? `<div class="btns st-btns">${links}</div>` : ''}
+          </section>
+        </div>
+      </details>
+    </div>`;
+  };
+  // one dial from its slider: the number, the filled bar, the ticks and the sentence under it
+  function gpuText(v) {
+    const s = S.sci; if (!s) return 'Asking the wallet…';
+    if (s.client === 'none') return 'No BOINC was found on this PC, so there is no GPU science to hold back.';
+    const now = s.temp_c != null ? ` The card is at ${s.temp_c} °C now.` : '';
+    return s.gpu === 'on' ? `GPU science holds above ${v} °C and goes on by itself once the card has cooled.${now}`
+      : `GPU science would hold above ${v} °C. It is ${s.gpu === 'paused' ? 'paused' : 'off'} now, and it stays off until you turn it on.${now}`;
+  }
+  function cpuText(v) {
+    const s = S.settings; if (!s) return 'Asking the wallet…';
+    return `Mining may use ${v} of ${threadsW(s.max_threads)}. One thread of this PC always stays free.` + (S.mining && !S.mining.on ? ' Mining is stopped now.' : '');
+  }
+  function ticksHTML(min, mid, max, unit) {
+    const at = v => (max > min ? (v - min) / (max - min) * 100 : 100).toFixed(1);
+    const vals = max > min ? [min].concat(mid > min && mid < max ? [mid] : [], [max]) : [max];
+    return vals.map((v, n) => `<span${n === vals.length - 1 ? ' class="end"' : ''} style="--x:${at(v)}%"><i></i><b>${v}${unit}</b></span>`).join('');
+  }
+  function paintDial(k) {
+    const g = k === 'g', el = $(g ? '#st-heat' : '#st-th'); if (!el) return;
+    const v = +el.value, min = +el.min, max = +el.max, rng = el.parentNode;
+    rng.style.setProperty('--f', max > min ? (v - min) / (max - min) : 1); rng.classList.toggle('off', el.disabled);
+    el.setAttribute('aria-valuetext', g ? v + ' degrees Celsius' : threadsW(v));
+    put(`st-${k}-now`, el.disabled ? '–' : v); if (!g) put('st-c-u', el.disabled ? '' : 'of ' + max);
+    setH($(`#st-${k}-ticks`), ticksHTML(min, g ? 80 : Math.round((min + max) / 2), max, g ? '°' : ''));
+    const txt = $(`#st-${k}-txt`), words = g ? gpuText(v) : cpuText(v); if (txt.textContent !== words) txt.textContent = words;
+  }
+  // the preset that matches the CPU dial as it stands is shown selected (ink block, "now"); none when it matches none
+  function markPresets() {
+    const s = S.settings, t = s ? s.threads : 0, max = s ? s.max_threads : 0;
+    const on = s ? PRESETS.filter(p => p.th(max) === t).pop() : null;   // on a PC with few threads two presets are the same: the last one says it best
+    $$('.st-preset').forEach(b => { const p = PRESETS.find(x => x.id === b.dataset.preset), is = p === on;
+      b.classList.toggle('on', is); b.setAttribute('aria-pressed', String(is)); $('.st-now', b).hidden = !is; b.disabled = !s;
+      put('st-p-' + p.id, s ? 'CPU ' + threadsW(p.th(max)) : 'CPU …'); });
+  }
+  /* the checklist: every line is read from what the wallet already told the screens (chain.status, mining.status,
+     science.status, app.info, update.check). A line the wallet has no data for is not shown. [state, html]: ok,
+     bad, wait, info. Words from the wallet go through esc(). */
+  function stChecks() {
+    const c = S.chain, m = S.mining, s = S.sci, i = S.info, h = tipHeight(), blk = monoS('block ' + (h == null ? '…' : num(h))), A1 = [], B1 = [];
+    if (!c) A1.push(['wait', 'Asking for the chain']);
+    else if (mini()) A1.push(c.synced ? ['ok', `Chain from the goose pool, at ${blk}`] : ['wait', `The goose pool is catching up, at ${blk}`]);
+    else A1.push(c.synced ? ['ok', `Your own node is in sync at ${blk}`] : ['wait', `Your own node is catching up, at ${blk}`]);
+    if (!m) A1.push(['wait', 'Asking about mining']);
+    else if (m.state === 'pool not answering') A1.push(['bad', 'The goose pool is not answering right now']);
+    else if (m.on && m.state === 'waiting for the chain') A1.push(['wait', 'Mining waits for the chain']);
+    else if (m.mode === 'alone') A1.push(m.on ? ['ok', 'Mining alone on your own node'] : ['info', 'Mining is off. When it runs, it mines alone on your own node.']);
+    else A1.push(m.on ? ['ok', 'Mining with the goose pool'] : ['info', 'Mining is off. When it runs, it mines with the goose pool.']);
+    if (!s) A1.push(['wait', 'Checking Kessler@Home']);
+    else {
+      const team = `the GOOSECOIN team (team ${int(s.team)})`;
+      if (s.client === 'none') A1.push(['bad', 'No BOINC was found on this PC, so GPU science cannot run']);
+      else if (s.client === 'installed') A1.push(s.boinc === 'connected' ? ['ok', 'The BOINC on this PC is connected'] : ['bad', esc(cap(s.boinc))]);
+      else if (s.account === 'signed in') A1.push(['ok', `Kessler@Home signed in as ${monoS(s.account_name || 'your account')}`]);
+      else if (s.account === 'working') A1.push(['wait', 'Setting up Kessler@Home']);
+      else if (s.account === 'failed') A1.push(['bad', 'The Kessler@Home sign-in did not work. Try again on the Science tab.']);
+      else A1.push(['bad', 'Not signed in to Kessler@Home yet. Use the account link below.']);
+      if (s.team_state === 'joined') A1.push(['ok', `Team joined: ${monoS(team)}`]);
+      else if (s.client === 'bundled' && s.account !== 'signed in') A1.push(['wait', 'The team joins by itself once you sign in']);
+      else if (s.client === 'bundled') A1.push(s.team_state === 'not joined' ? ['bad', `Not on ${esc(team)} yet. Join it on the Science tab.`] : ['wait', 'Checking the team']);
+      if (s.link === 'linked') A1.push(['ok', `Kessler@Home user ${monoS(s.user || '')} pays this wallet`]);
+      else if (s.link === 'waiting for the code') A1.push(['wait', 'Linking your Kessler@Home account to this wallet']);
+      else if (s.link === 'move waiting') A1.push(['wait', 'A move of your Kessler@Home account is waiting']);
+      else if (s.client !== 'none') A1.push(['info', 'No Kessler@Home account pays this wallet yet']);
+      if (s.client !== 'none') B1.push(s.gpu === 'on' ? ['ok', 'GPU science is on'] : ['info', `GPU science is ${s.gpu === 'paused' ? 'paused' + (s.paused_until ? ' until ' + esc(clock(s.paused_until)) : '') : 'off'}. It stays off until you turn it on.`]);
+      if (s.temp_c != null) B1.push(s.temp_c > s.temp_limit_c ? ['bad', `The GPU is at ${s.temp_c} °C, over its limit of ${s.temp_limit_c} °C`] : ['ok', `The GPU is at ${s.temp_c} °C`]);
+      if (s.on_battery) B1.push(['info', s.pause_on_battery ? 'On battery, so GPU science holds' : 'This PC is on battery']);
+    }
+    B1.push(i.protected ? ['ok', 'The key file is sealed with your password'] : ['info', 'No password: the key file is not sealed']);
+    const k = upShown(), ver = monoS((k && k.version) || i.version || '');
+    if (k && k.withdrawn) B1.push(['bad', `Wallet version ${ver} was withdrawn. See Updates, below.`]);
+    else if (k && (k.state === 'refused' || k.state === 'failed')) B1.push(['bad', `Wallet version ${ver}. ${esc(upView().title)}.`]);
+    else if (k && k.state === 'up to date') B1.push(['ok', `Wallet version ${ver}, up to date`]);
+    else if (k && k.state === 'waiting' && k.latest) B1.push(['wait', `Wallet version ${ver}. Version ${monoS(k.latest)} is out.`]);
+    else if (k && k.state === 'installed' && k.latest) B1.push(['wait', `Version ${monoS(k.latest)} starts the next time you open the wallet`]);
+    else B1.push(['info', `Wallet version ${ver}`]);
+    return [A1, B1];
+  }
+  const chkHTML = rows => rows.map(([st, h]) => `<li class="st-chk ${st}">${MARKS[st]}<span class="st-chk-t">${h}</span></li>`).join('');
+  function paintChecks() {
+    const la = $('#st-list-a'); if (!la || !S.info) return;
+    const [A1, B1] = stChecks(), all = A1.concat(B1).filter(x => x[0] !== 'info'), fine = all.filter(x => x[0] === 'ok').length, bad = all.some(x => x[0] === 'bad');
+    setH(la, chkHTML(A1)); setH($('#st-list-b'), chkHTML(B1));
+    put('st-auto-n', `${fine} of ${all.length} fine`); $('#st-auto-pill').style.setProperty('--d', bad ? 'var(--clay-d)' : fine === all.length ? 'var(--mint-d)' : 'var(--faint)');
+  }
+  function setUpd() {
+    if (S.tab !== 'settings' || !$('#st-th')) return;
+    const s = S.settings, sc = S.sci, c = S.chain;
+    // while the heat dial is being moved it leads: an answer that was asked before the move must not pull it back
+    const hr = $('#st-heat'); hr.disabled = !sc || sc.client === 'none'; if (sc) { if (Date.now() - ST.heatAt < 2500) sc.temp_limit_c = Math.max(60, Math.min(95, +hr.value | 0)); else hr.value = sc.temp_limit_c; } paintDial('g');
+    const tr = $('#st-th'); tr.disabled = !s; if (s) { tr.max = Math.max(1, s.max_threads); if (document.activeElement !== tr) tr.value = s.threads; } paintDial('c'); markPresets();
+    paintChecks();
+    put('st-acct-s', !sc ? 'Your science account.' : sc.client === 'none' ? 'Needs BOINC on this PC.' : sc.client === 'installed' ? 'Held by the BOINC on this PC.' : sc.account === 'signed in' ? `Signed in as ${sc.account_name || 'your account'}.` : 'Not signed in yet.');
+    if (!s) return;
+    $('#st-start').checked = !!s.start_mining;
+    const px = $('#st-proxy'); if (document.activeElement !== px) px.value = s.proxy || '';
+    put('st-px-n', s.proxy ? 'Proxy on' : 'No proxy'); $('#st-px-pill').style.setProperty('--d', s.proxy ? 'var(--mint-d)' : 'var(--faint)');
+    const own = NODE.busy ? NODE.want : s.own_node, nc = $('#st-node-cell'), nb = $('#st-node');
+    nc.classList.toggle('busy', NODE.busy); nc.classList.toggle('on', own); nb.checked = own; nb.disabled = NODE.busy;
+    put('st-node-busy', !NODE.busy ? '' : NODE.want ? 'Starting your own node. This can take a few seconds…' : 'Switching to light mode. This can take a few seconds…'); put('st-node-err', NODE.busy ? '' : NODE.err);
+    put('st-node-n', NODE.busy ? 'Switching…' : mini() ? 'Light mode' : 'Own node'); $('#st-node-pill').style.setProperty('--d', NODE.busy ? 'var(--yolk-d)' : mini() ? 'var(--clay)' : 'var(--mint-d)'); $('#st-node-pill').classList.toggle('wait', NODE.busy);
+    put('st-n-status', !c ? '…' : c.peers == null ? (c.synced ? 'Chain from the goose pool' : 'The goose pool is catching up') : (c.synced ? 'In sync' : 'Catching up') + ', ' + c.peers + (c.peers === 1 ? ' peer' : ' peers'));
+    put('st-n-height', tipHeight() == null ? '…' : num(tipHeight())); put('st-ed', edWords());
+  }
+  async function setSet(args) { try { S.settings = tidySettings(await call('settings.set', args)); if (S.mining && args.threads) S.mining.threads = S.settings.threads; setUpd(); return true; } catch (e) { oops(e); pullSettings(); return false; } }
+  const sendSetThreads = debounce(() => setSet({ threads: S.settings.threads }), 300);
+  function setSetThreads(v) { const s = S.settings; if (!s) return; v = Math.max(1, Math.min(s.max_threads, v | 0)); if (v === s.threads) return; s.threads = v; setUpd(); sendSetThreads(); }
+  IN['st-th'] = t => setSetThreads(+t.value);
+  IN['st-heat'] = t => { if (!S.sci) return; const v = Math.max(60, Math.min(95, +t.value | 0)); ST.heatAt = Date.now(); S.sci.temp_limit_c = v; paintDial('g'); paintChecks(); sendTemp(v); };
+  ACT['st-preset'] = t => { const p = PRESETS.find(x => x.id === t.dataset.preset), s = S.settings; if (p && s) { $('#st-th').value = p.th(s.max_threads); setSetThreads(p.th(s.max_threads)); } };
+  ACT['st-acct'] = () => { location.hash = 'science'; };
+  ACT['st-backup'] = () => into($('#st-security'));
+  // About sits inside Advanced: open that, then bring the text into view
+  ACT['st-about'] = () => { const d = $('#st-adv'); if (!d) return; d.open = true; ST.adv = true; requestAnimationFrame(() => { const h = $('#st-about-h'); if (!h) return; into($('#st-about')); h.focus({ preventScroll: true }); }); };
+  ACT['st-copy'] = t => { if (S.info && S.info.address) copyText(S.info.address, t); };
+  ACT['see-up'] = () => { if (S.tab === 'settings') return into($('#set-up')); ST.goUp = true; location.hash = 'settings'; };
+  // "Run my own node": the wallet switches between light mode and its own node without a restart. It can take a few
+  // seconds and it can fail. Afterwards app.info is read again (the edition may have changed) and everything that
+  // depends on it is painted again: where the balance comes from, the peers, the mining line.
+  CH['st-node'] = async t => {
+    if (NODE.busy || !S.settings) { t.checked = !t.checked; return; }
+    Object.assign(NODE, { busy: true, want: t.checked, err: '', at: Date.now() }); setUpd();
+    let gone = false;
+    try {
+      S.settings = tidySettings(await call('settings.set', { own_node: NODE.want }));
+      const i = await call('app.info'); S.info = i; gone = i.wallet !== 'open';
+      if (!gone) await Promise.all([pullChain(), pullWallet(true), pullMining()]);
+    } catch (e) { if (coded(e)) gone = true; else { NODE.err = (e && e.message) || 'It did not switch. Try again in a moment.'; await pullSettings(); } }
+    NODE.busy = false;
+    if (gone) { if (S.mode === 'app') route(); return; }
+    if (S.mode !== 'app') return;
+    put('edition', edLabel()); paintChain();
+    if (S.tab === 'settings') setUpd(); else if (!$('.sheet')) show();   // Settings patches itself, so the switch keeps its place
+  };
+  CH['st-start'] = t => setSet({ start_mining: t.checked });
+  FORMS.proxy = async () => { const m = $('#st-proxy-msg'), v = $('#st-proxy').value.trim(); m.className = 'mut'; m.textContent = 'Saving…';
+    try { S.settings = tidySettings(await call('settings.set', { proxy: v })); setUpd(); m.textContent = S.settings.proxy ? 'Saved. Traffic goes through it.' : 'Saved. No proxy.'; }
+    catch (e) { m.className = 'mut bad'; m.textContent = e.message; } };
+  // update.check is asked once each time Settings opens (the wallet itself allows one look at the log a minute)
+  WIRE.settings = came => { if (!NODE.busy && Date.now() - (NODE.at || 0) > 60000) NODE.err = ''; setUpd(); pullSettings(); pullScience();
+    if (came) UP.err = ''; if (came || !S.up) upCheck(true); every(upTick, 5000); every(pullScience, 20000);
+    const adv = $('#st-adv'); adv.addEventListener('toggle', () => { ST.adv = adv.open; });
+    if (ST.goUp) { ST.goUp = false; after(() => into($('#set-up')), 80); } };
+  ACT.lock = async () => { try { await call('wallet.lock'); S.info = await call('app.info'); route(); } catch (e) { oops(e); } };
+  ACT.quit = () => openSheet('Quit the wallet?', `<p>Quitting stops mining, GPU science in BOINC (for every project on this PC) and the wallet's own node. Then the window closes. Nothing keeps running behind your back.</p><p>Your GOOSE stays where it is, on the chain.</p><p class="err" id="q-err" role="alert"></p><div style="display:flex;gap:10px"><button class="btn" data-act="close">Stay</button><button class="btn ink big" style="flex:1" data-act="quit-now" data-focus>Quit wallet</button></div>`);
+  ACT['quit-now'] = async t => { t.disabled = true; t.textContent = 'Stopping everything…'; try { await call('app.quit'); sheetBody('<p>Everything is stopped. You can close this window.</p>'); } catch (e) { const m = $('#q-err'); if (m) m.textContent = e.message; t.disabled = false; t.textContent = 'Quit wallet'; } };
+  /* the 24 words again, behind the password. Shown only in this sheet; wiped when it closes. */
+  const wordsOL = w => `<ol class="words">${w.map(x => `<li><span>${esc(x)}</span></li>`).join('')}</ol>`;
+  const warnUL = w => Array.isArray(w) && w.length ? `<ul class="warn">${w.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  ACT.words = () => openSheet('Your 24 words', `<form data-form="words"><p>These words open this wallet on any PC. Anyone who sees them can take your GOOSE, so make sure nobody is looking at your screen.</p>
+    ${S.info.protected ? '<label class="lab" for="w-pw">Your password</label><input class="field" type="password" id="w-pw" autocomplete="current-password">' : ''}
+    <p class="err" id="w-err" role="alert"></p><button class="btn go big">Show the words</button></form>`, () => { const b = $('#sheet-body'); if (b) b.innerHTML = ''; });
+  FORMS.words = async f => { const pw = $('#w-pw'), btn = f.querySelector('button'); btn.disabled = true;
+    try { const r = await call('wallet.words', { password: pw && pw.value ? pw.value : null }); if (pw) pw.value = '';
+      sheetBody(`<p>Write them on paper, in this order. Do not photograph them or paste them anywhere.</p>${wordsOL(wordList(r.words))}${r.passphrase ? '<p class="warn"><b>This wallet also has a passphrase.</b> The words alone do not open it. The passphrase is not shown anywhere.</p>' : ''}${warnUL(r.warnings)}<button class="btn" data-act="close">Done, hide them</button>`); }
+    catch (e) { const m = $('#w-err'); if (m) m.textContent = e.message; btn.disabled = false; } };
+  /* Signed messages (UI-CONTRACT.md): proof that this wallet holds its address, and a check of someone else's proof.
+     The text and the proof live only in the open sheet, never in storage, the URL or the console; closing the sheet
+     drops them. A signed message sends nothing and can never move GOOSE. */
+  const dot = m => { m = String(m || 'try again in a moment'); return /[.!?…]$/.test(m) ? m : m + '.'; };
+  const FIELD_OFF = 'autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"';
+  ACT['msg-sign'] = () => openSheet('Sign a message', `<form data-form="msg-sign" novalidate><p>Paste the exact text the bot gave you. Signing proves you hold this wallet. It sends nothing and costs nothing, and it can never move your GOOSE.</p>
+    <label class="lab" for="m-text">Text to sign</label><input class="field" id="m-text" ${FIELD_OFF}>
+    <p class="err" id="m-err" role="alert"></p><button class="btn go big" id="m-go" disabled>Sign</button></form>`);
+  IN['m-text'] = t => { $('#m-go').disabled = !t.value; $('#m-err').textContent = ''; };
+  FORMS['msg-sign'] = async f => { const inp = $('#m-text'), btn = $('#m-go'); if (!inp.value || btn.disabled) return; btn.disabled = inp.readOnly = true; btn.textContent = 'Signing…';
+    try { const r = await call('message.sign', { text: inp.value }); if (!f.isConnected) return;   // the sheet was closed meanwhile
+      sheetBody(`<div class="paperpad"><span class="lab" style="margin:0">Signed by</span><span class="mono-wrap">${esc(r.address)}</span><span class="lab" style="margin:6px 0 0">You signed</span><span class="said">${esc(r.message)}</span></div>
+        <p>Pasting this proof shows the bot which address is yours.</p>
+        <span class="lab" id="m-proof-l">Proof</span><pre class="proofbox" id="m-proof" tabindex="0" aria-labelledby="m-proof-l">${esc(r.proof)}</pre>
+        <div style="display:flex;gap:10px"><button class="btn" data-act="close">Done</button><button class="btn go big" style="flex:1" data-act="msg-copy">Copy proof</button></div>
+        <p>Paste it to the bot. Discord turns a long paste into a file; that is fine.</p>`);
+      $('.sheet [data-act="msg-copy"]').focus(); }
+    catch (e) { if (!f.isConnected) return; $('#m-err').textContent = 'Not signed: ' + dot(e && e.message); btn.disabled = inp.readOnly = false; btn.textContent = 'Sign'; } };
+  ACT['msg-copy'] = t => { const p = $('#m-proof'); if (p) copyText(p.textContent, t); };
+  ACT['msg-check'] = () => openSheet('Check a signed message', `<form data-form="msg-check" novalidate><p>Paste a proof someone gave you. The wallet checks it on this PC. Nothing is sent anywhere.</p>
+    <label class="lab" for="v-proof">Proof</label><textarea class="field proof-in" id="v-proof" rows="7" placeholder="-----BEGIN GOOSECOIN SIGNED MESSAGE-----" ${FIELD_OFF}></textarea>
+    <p class="err" id="v-err" role="alert"></p><button class="btn go big" id="v-go" disabled>Check</button></form>`);
+  IN['v-proof'] = t => { $('#v-go').disabled = !t.value.trim(); $('#v-err').textContent = ''; };
+  FORMS['msg-check'] = async f => { const ta = $('#v-proof'), btn = $('#v-go'); if (!ta.value.trim() || btn.disabled) return; btn.disabled = ta.readOnly = true; btn.textContent = 'Checking…';
+    try { const r = await call('message.verify', { proof: ta.value }); if (!f.isConnected) return;
+      sheetBody(`<p class="hint ok" style="margin:0" role="status">The proof is good. Whoever holds this address signed this message.</p>
+        <div class="paperpad"><span class="lab" style="margin:0">Signed by</span><span class="mono-wrap">${esc(r.address)}</span>${r.mine === true ? '<span class="chip m" style="align-self:flex-start">This is your wallet</span>' : ''}
+          <span class="lab" style="margin:6px 0 0">Message</span><span class="said">${esc(r.message)}</span></div>
+        <p>A proof does not say when it was signed, or for whom.</p>
+        <div style="display:flex;gap:10px"><button class="btn" data-act="msg-check">Check another</button><button class="btn go big" style="flex:1" data-act="close">Done</button></div>`);
+      $('.sheet [data-act="close"].btn').focus(); }
+    catch (e) { if (!f.isConnected) return; $('#v-err').textContent = 'This proof is not good: ' + dot(e && e.message); btn.disabled = ta.readOnly = false; btn.textContent = 'Check'; } };
+
+  /* ================= UPDATES: the card on Settings, and the bar when this version was withdrawn =================
+     The wallet looks at the public release log by itself and tells the screens with the update event. update.check
+     also starts a look (the wallet allows one a minute), so the screens ask only when Settings opens and when the
+     person clicks "Check now". "Update now" is one command: the wallet does every check itself, and it never restarts
+     itself. Words from the wallet (versions, note, errors) are escaped before they go into the page. */
+  const UP = { busy: false, now: false, err: '', said: 0, since: 0 };   // now: the person clicked "Update now" and it is not over yet
+  const tidyUpdate = u => ({ version: String(u.version == null ? '' : u.version).slice(0, 40), state: String(u.state || '').slice(0, 40), latest: typeof u.latest === 'string' && u.latest ? u.latest.slice(0, 40) : null,
+    ready_at: u.ready_at == null ? null : int(u.ready_at), note: String(u.note == null ? '' : u.note).slice(0, 600), checked_at: u.checked_at == null ? null : int(u.checked_at), withdrawn: u.withdrawn === true, update_now: u.update_now === true });
+  // while the wallet is looking ("checking") the screens keep showing what it knew before, so nothing jumps
+  const upLooking = () => !!S.up && S.up.state === 'checking';
+  const upShown = () => upLooking() && S.upKnown ? S.upKnown : S.up;
+  const upInstalling = k => UP.now || (!!k && k.state === 'installing');
+  function setUpdate(u) {
+    if (!u || typeof u !== 'object') return;
+    u = tidyUpdate(u);
+    if (u.state === 'checking') { if (!upLooking()) UP.since = Date.now(); UP.said = 0; }
+    else { S.upKnown = u; if (u.state !== 'installing') UP.now = false; }
+    S.up = u; upPaint();
+  }
+  // each state in plain words: tone (the color behind the goose), title, lines of [text, class], and which buttons show.
+  // "off" (a build from source) and "refused" (a check failed) offer nothing to click.
+  const UPV = {
+    off: (k, note) => ({ check: false, title: 'Updates are off', lines: note }),
+    'not checked yet': () => ({ title: 'Not checked yet' }),
+    checking: () => ({ tone: 'y', title: 'Looking for a newer version…' }),
+    'up to date': (k, note) => ({ tone: 'm', title: 'Up to date', lines: note }),
+    waiting: (k, note, ver) => ({ tone: 'y', now: k.update_now, title: ver + ' is out', lines: [[`It installs by itself ${when(k.ready_at)}.`, 'plain']].concat(note) }),
+    installed: (k, note, ver) => ({ tone: 'm', title: ver + ' is installed', lines: [['It starts the next time you open the wallet. The wallet never restarts itself.', 'plain']].concat(/next time you open/.test(k.note) ? [] : note) }),
+    offline: (k, note) => ({ title: 'Could not check', lines: note }),
+    failed: (k, note) => ({ tone: 'c', title: k.latest ? 'The update was not installed' : 'The check did not finish', lines: note }),
+    refused: k => ({ tone: 'c', check: false, title: 'A safety check failed', lines: [[k.note || 'Updates are stopped.', 'plain']] }),
+  };
+  function upView() {
+    const k = upShown(), o = { version: (k && k.version) || (S.info && S.info.version) || '', tone: '', busy: upLooking(), title: '', meta: '', lines: [], now: false, check: true };
+    if (!k) Object.assign(o, UP.err ? { title: 'The wallet did not answer' } : { title: 'Asking the wallet…', busy: true, check: false });
+    else if (upInstalling(k)) Object.assign(o, { tone: 'y', busy: true, check: false, title: `${k.latest ? 'Version ' + k.latest : 'The new version'} is being installed`, lines: [['The download is checked before anything is installed. The wallet stays open.', '']] });
+    else {
+      const note = k.note ? [[k.note, '']] : [], ver = k.latest ? 'Version ' + k.latest : 'A newer version';
+      Object.assign(o, Object.prototype.hasOwnProperty.call(UPV, k.state) ? UPV[k.state](k, note, ver) : { title: k.state || 'Updates', lines: note });
+      o.meta = k.state === 'off' ? '' : upLooking() ? 'looking now' : k.checked_at ? 'checked ' + (Date.now() / 1000 - k.checked_at < 60 ? 'just now' : ago(k.checked_at)) : '';
+      if (o.meta && Date.now() - UP.said < 7000) o.meta += ' · the wallet looks at most once a minute';
+    }
+    if (UP.err) o.lines = o.lines.concat([[UP.err, 'bad']]);
+    return o;
+  }
+  // a button that has to wait keeps the keyboard: it is marked aria-disabled, never disabled
+  const upBtn = (act, cls, label, wait) => `<button class="${cls}" data-act="${act}"${wait ? ' aria-disabled="true"' : ''}>${label}</button>`;
+  function upCard() {
+    // next to "Update now", "Check now" steps back to a plain link beside it
+    const v = upView(), both = v.now && v.check, btns = (v.now ? upBtn('up-now', 'btn go', 'Update now', UP.busy || v.busy) : '') + (v.check ? upBtn('up-check', both ? 'link' : 'btn', 'Check now', UP.busy) : '');
+    return `<h3>Updates <span class="pill" style="--d:var(--faint)"><i></i>running ${esc(v.version)}</span></h3>
+      <div class="up-main"><i class="up-g ${v.tone}">${A.head(40)}</i><div class="up-w"><b class="up-title${v.busy ? ' busy' : ''}">${esc(v.title)}</b><span class="mut">${esc(v.meta)}</span></div></div>`
+      + v.lines.map(([t, c]) => `<p class="st-sub up-line${c ? ' ' + c : ''}"${c === 'bad' ? ' role="alert"' : ''}>${esc(t)}</p>`).join('')
+      + (btns ? `<div class="btns up-btns">${btns}</div>` : '');
+  }
+  // new markup goes into a box only when it changed, and the keyboard stays on the button it was on
+  function swap(box, html) {
+    if (box.dataset.h === html) return;
+    const at = box.contains(document.activeElement) ? document.activeElement.dataset.act : '';
+    box.dataset.h = html; box.innerHTML = html;
+    const f = at && $(`[data-act="${at}"]`, box); if (f) f.focus();
+  }
+  // the bar: this version was withdrawn in the release log. It stands above every tab and above the unlock screen.
+  function upBar() {
+    const bar = $('#upbar'); if (!bar) return;
+    const k = upShown(), on = !!k && k.withdrawn && S.mode != null, was = bar.hidden;
+    bar.hidden = !on; if (was === on) placeToasts();   // the bar came or went: on a phone the toasts stand under it
+    if (!on) return swap(bar, '');
+    const ver = k.latest ? 'version ' + k.latest : 'the newer version', Ver = ver.charAt(0).toUpperCase() + ver.slice(1), inst = upInstalling(k);
+    const words = inst ? `${Ver} is being installed now.`
+      : k.state === 'installed' ? `${Ver} is installed. Quit the wallet and open it again to start it.`
+      : k.state === 'waiting' ? (k.update_now ? `Please update to ${ver} now, or it installs by itself ${when(k.ready_at)}.` : `${Ver} replaces it and installs by itself ${when(k.ready_at)}.`)
+      : k.state === 'up to date' ? 'No newer version is out yet. The wallet keeps looking.'
+      : k.note || 'Please update when a newer version is out.';
+    swap(bar, `<i class="up-g">${A.head(38)}</i><p><b>This version was withdrawn.</b> ${esc(words)}</p>`
+      + (S.mode === 'app' && S.tab !== 'settings' ? '<a class="link" href="#settings" data-act="see-up">See Updates</a>' : '')
+      + (k.update_now && !inst ? upBtn('up-now', 'btn sm ink', 'Update now', UP.busy || upLooking()) : ''));
+  }
+  function upPaint() { upBar(); const box = $('#set-up'); if (box) { swap(box, upCard()); paintChecks(); } }
+  // a refusal shows in the card, in the wallet's own words. Away from Settings it is a calm toast.
+  function upFail(e) {
+    const m = e && e.message ? String(e.message).slice(0, 300) : 'That did not work. Try again in a moment.'; UP.err = m.charAt(0).toUpperCase() + m.slice(1);
+    if (S.mode !== 'app' || S.tab !== 'settings') toast('That did not work', UP.err, 7000, 'calm');
+  }
+  // quiet: asked by the screens (Settings opened), not by a click. Then nothing is said about the one look a minute.
+  async function upCheck(quiet) {
+    if (UP.busy) return; UP.busy = true; if (!quiet) UP.err = ''; upPaint();
+    try { const u = await call('update.check'); UP.said = quiet || !u || u.state === 'checking' ? 0 : Date.now(); setUpdate(u); if (UP.said) setTimeout(upPaint, 7200); }
+    catch (e) { if (!quiet || !S.up) upFail(e); }
+    UP.busy = false; upPaint();
+  }
+  // on Settings: keep "checked 3 min ago" fresh. While the wallet is looking, ask again in case the update event got
+  // lost: asking in the first 50 seconds of a look can never start another look (the wallet allows one a minute).
+  function upTick() { const t = Date.now() - UP.since; if (upLooking() && t > 4000 && t < 50000) upCheck(true); else upPaint(); }
+  ACT['up-check'] = () => upCheck(false);
+  ACT['up-now'] = async () => {
+    if (UP.busy || UP.now || upLooking()) return; UP.busy = UP.now = true; UP.err = ''; UP.said = 0; upPaint();
+    try { setUpdate(await call('update.now')); } catch (e) { UP.now = false; upFail(e); }
+    UP.busy = false; upPaint();
+  };
+
+  /* ================= THE GATE: first run and unlock ================= */
+  // GATE holds the setup secrets only while the setup screens are up. gateWipe() clears them.
+  let GATE = null;
+  const gateWipe = () => { GATE = { step: 'welcome', mode: null, words: null, rwords: '', warnings: [], ask: [] }; };
+  const steps = (n, of) => `<div class="stepdots" role="img" aria-label="Step ${n} of ${of}">${Array.from({ length: of }, (_, i) => `<i${i === n - 1 ? ' class="on"' : ''}></i>`).join('')}</div>`;
+  // what stands beside the goose on each screen: a lock where a password is asked, a sheet of paper for the words
+  const GPROP = { pass: 'lock', unlock: 'lock', rwords: 'paper', words: 'paper', check: 'paper', restored: 'tick' };
+  function gate(step) {
+    S.mode = 'gate'; GATE.step = step; clearTimers(); closeSheet(); document.body.classList.remove('in-app'); delete document.body.dataset.tab;
+    const i = S.info, tag = `<p class="eyebrow">Goose3 wallet${testnet() ? ' · test network' : ''}</p>`;
+    const restore = GATE.mode === 'restore';
+    const H = {
+      welcome: () => `${tag}<h1>A wallet for your GOOSE.</h1><p class="why">It lives in one small file on this PC. You hold the keys, and nobody else does.</p>
+        <div class="card key gcard"><div class="choices"><button class="choice go" data-act="g-new"><b>Make a new wallet</b><span>You get 24 words to write down.</span></button><button class="choice" data-act="g-restore"><b>I have my 24 words</b><span>Bring back a wallet you already own.</span></button></div></div>
+        <p class="fine">${esc(i.version || '')} · ${esc(i.net || '')}</p>`,
+      rwords: () => `${tag}<h1>Type your 24 words</h1><p class="why">In the order you wrote them, one after another.</p>
+        <form class="card key gcard" data-form="g-rwords"><label class="lab" for="g-rw">The 24 words</label><textarea class="field" id="g-rw" rows="4" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+        <p class="hint" id="g-rw-n" style="margin:0">0 of 24 words</p><p class="err" id="g-err" role="alert"></p>
+        <div class="acts"><button type="button" class="link" data-act="g-back">Back</button><button class="btn go big">Continue</button></div>${steps(1, 2)}</form>`,
+      pass: () => `${tag}<h1>Lock it with a password</h1><p class="why">The password seals the key file on this PC. You type it each time you open the wallet.</p>
+        <form class="card key gcard" data-form="g-pass">
+        <div class="pair"><div><label class="lab" for="g-pw">Password</label><input class="field" type="password" id="g-pw" autocomplete="new-password"></div><div><label class="lab" for="g-pw2">Password, again</label><input class="field" type="password" id="g-pw2" autocomplete="new-password"></div></div>
+        <details class="adv"><summary>Advanced</summary><div class="adv-in">
+          <label class="sw-t"><input type="checkbox" id="g-pp-on"><span>${restore ? 'These words have a passphrase' : 'Add a passphrase to the 24 words'}</span></label>
+          <div id="g-pp-box" class="adv-in" hidden><p class="warn"><b>${restore ? 'Type it exactly as it was.' : 'Forget the passphrase and the wallet is gone for good.'}</b>${restore ? 'A different passphrase opens a different, empty wallet. Nobody can look it up for you.' : 'It is an extra secret on top of the 24 words. Nobody can reset it or look it up, and the words alone will not open the wallet.'}</p>
+            <div class="pair"><div><label class="lab" for="g-pp">Passphrase</label><input class="field" type="password" id="g-pp" autocomplete="off"></div><div><label class="lab" for="g-pp2">Passphrase, again</label><input class="field" type="password" id="g-pp2" autocomplete="off"></div></div></div>
+        </div></details>
+        <p class="err" id="g-err" role="alert"></p>
+        <div class="acts"><button type="button" class="link" data-act="g-back">Back</button><button class="btn go big" id="g-go">${restore ? 'Bring my wallet back' : 'Make my wallet'}</button></div>
+        <div><button type="button" class="link" data-act="g-skip">Go on without a password</button></div>
+        <div class="warn" id="g-skip-box" hidden><b>No password: anyone who can read this file can spend from it.</b><p>That is fine for a few test coins. It is not fine for anything you would miss.</p><div><button type="button" class="btn sm" data-act="g-skip-yes">I understand, use no password</button></div></div>
+        ${steps(restore ? 2 : 1, restore ? 2 : 3)}</form>`,
+      words: () => `${tag}<h1>Write these 24 words down</h1><p class="why">On paper, in this order. They are the only way back into this wallet if this PC is lost. This screen shows them once.</p>
+        <div class="card key gcard">${wordsOL(GATE.words)}${warnUL(GATE.warnings)}<div class="acts"><span></span><button class="btn go big" data-act="g-wrote">I wrote them down</button></div>${steps(2, 3)}</div>`,
+      check: () => `${tag}<h1>Check two of them</h1><p class="why">Read them from your paper, not from memory.</p>
+        <form class="card key gcard" data-form="g-check">
+        <div class="pair"><div><label class="lab" for="g-c1">Word ${GATE.ask[0] + 1}</label><input class="field mono" id="g-c1" autocomplete="off" autocapitalize="none" spellcheck="false"></div><div><label class="lab" for="g-c2">Word ${GATE.ask[1] + 1}</label><input class="field mono" id="g-c2" autocomplete="off" autocapitalize="none" spellcheck="false"></div></div>
+        <p class="err" id="g-err" role="alert"></p><div class="acts"><button type="button" class="link" data-act="g-again">Show the words again</button><button class="btn go big">Open my wallet</button></div>${steps(3, 3)}</form>`,
+      restored: () => `${tag}<h1>Your wallet is back.</h1><p class="why">Before you go in, read this once.</p>
+        <div class="card key gcard">${warnUL(GATE.warnings)}<div class="acts"><span></span><button class="btn go big" data-act="g-enter">Open my wallet</button></div></div>`,
+      unlock: () => `${tag}<h1>The goose is guarding your wallet.</h1><p class="why">${i.protected ? 'Type your password to open it.' : 'It has no password. Open it when you are ready.'}</p>
+        <form class="card key gcard" data-form="unlock"><p class="eyebrow" title="${esc(i.address || '')}">${esc(shortA(i.address))}</p>
+        ${i.protected ? '<label class="lab" for="u-pw">Password</label><input class="field" type="password" id="u-pw" autocomplete="current-password">' : ''}
+        <p class="err" id="g-err" role="alert"></p><div class="acts"><button type="button" class="link" data-act="quit">Quit wallet</button><button class="btn go big">${i.protected ? 'Unlock' : 'Open my wallet'}</button></div></form>`,
+    };
+    root.innerHTML = `<div class="gate"><div class="gate-wrap"><div class="gate-art">${A.gateArt(GPROP[step])}</div><main class="gate-in">${H[step]()}</main></div></div>`;
+    upBar(); placeToasts(); const f = $('.gate-in input, .gate-in textarea') || (step === 'welcome' || step === 'unlock' ? $('.gate-in .choice.go, .gate-in .btn.go') : null); if (f && !mq.matches) f.focus(); if (mq.matches) scrollTo(0, 0);
+  }
+  // an error shows under the fields, and the goose shakes his head
+  const gateErr = m => { const e = $('#g-err'); if (e) e.textContent = m || ''; const g = $('#gate-goose'); if (m && g && !RM) { g.classList.remove('nope'); void g.getBoundingClientRect(); g.classList.add('nope'); } };
+  ACT['g-new'] = () => { GATE.mode = 'create'; gate('pass'); };
+  ACT['g-restore'] = () => { GATE.mode = 'restore'; gate('rwords'); };
+  ACT['g-back'] = () => { if (GATE.step === 'pass' && GATE.mode === 'restore') gate('rwords'); else { gateWipe(); gate('welcome'); } };
+  ACT['g-skip'] = () => { $('#g-skip-box').hidden = false; $('#g-skip-box button').focus(); };
+  ACT['g-skip-yes'] = () => gateMake(null);
+  ACT['g-wrote'] = () => { const n = GATE.words.length, a = Math.floor(Math.random() * n); let b = Math.floor(Math.random() * (n - 1)); if (b >= a) b++; GATE.ask = [a, b].sort((x, y) => x - y); gate('check'); };
+  ACT['g-again'] = () => gate('words');
+  ACT['g-enter'] = () => enterFresh();
+  CH['g-pp-on'] = t => { $('#g-pp-box').hidden = !t.checked; if (t.checked) $('#g-pp').focus(); };
+  IN['g-rw'] = t => { const n = wordList(t.value).length; $('#g-rw-n').textContent = `${n} of 24 words`; $('#g-rw-n').className = 'hint' + (n === 24 ? ' ok' : ''); };
+  FORMS['g-rwords'] = () => { const w = wordList($('#g-rw').value.toLowerCase()); if (w.length !== 24) return gateErr(`That is ${w.length} ${w.length === 1 ? 'word' : 'words'}. It takes all 24.`); GATE.rwords = w.join(' '); gate('pass'); };
+  FORMS['g-pass'] = () => { const a = $('#g-pw').value, b = $('#g-pw2').value;
+    if (!a) return gateErr('Type a password, or choose to go on without one below.');
+    if (a !== b) return gateErr('The two passwords are not the same. Type them again.');
+    gateMake(a); };
+  async function gateMake(password) {
+    let passphrase = null;
+    if ($('#g-pp-on').checked) { const a = $('#g-pp').value, b = $('#g-pp2').value; if (!a) return gateErr('Type the passphrase, or switch it off under Advanced.'); if (a !== b) return gateErr('The two passphrases are not the same. Type them again.'); passphrase = a; }
+    gateErr(''); const btn = $('#g-go'); $$('.gate-in button').forEach(x => { x.disabled = true; }); btn.textContent = 'Sealing the key file…';
+    try {
+      if (GATE.mode === 'restore') { const r = await call('wallet.restore', { words: GATE.rwords, password, passphrase }); GATE.rwords = ''; GATE.warnings = Array.isArray(r.warnings) ? r.warnings : []; if (GATE.warnings.length) gate('restored'); else enterFresh(); }
+      else { const r = await call('wallet.create', { password, passphrase }); GATE.words = wordList(r.words); GATE.warnings = Array.isArray(r.warnings) ? r.warnings : []; gate('words'); }
+    } catch (e) { $$('.gate-in button').forEach(x => { x.disabled = false; }); btn.textContent = GATE.mode === 'restore' ? 'Bring my wallet back' : 'Make my wallet'; gateErr(e.message); }
+  }
+  FORMS['g-check'] = () => { const ok = [['#g-c1', 0], ['#g-c2', 1]].every(([id, k]) => $(id).value.trim().toLowerCase() === GATE.words[GATE.ask[k]]);
+    if (!ok) return gateErr('Those do not match your words. Look at the paper again, or show the words once more.');
+    enterFresh(); };
+  async function enterFresh() { gateWipe(); try { S.info = await call('app.info'); } catch (e) {} route(); if (S.mode === 'app') toast('Your wallet is ready', 'The goose is on watch.'); }
+  FORMS.unlock = async f => { const pw = $('#u-pw'), btn = f.querySelector('button.btn'); btn.disabled = true;
+    try { await call('wallet.unlock', { password: pw && pw.value ? pw.value : null }); if (pw) pw.value = ''; S.info = await call('app.info'); route(); }
+    catch (e) { if (e && e.code === 'no_wallet') { S.info = Object.assign({}, S.info, { wallet: 'none', address: null, protected: false, passphrase: false }); gateWipe(); return route(); }
+      btn.disabled = false; gateErr(e.message); if (pw) pw.select(); } };
+
+  /* ---------- wiring: one listener per kind of event ---------- */
+  document.addEventListener('click', e => { const t = e.target.closest('[data-act]'); if (!t || t.disabled) return; const fn = ACT[t.dataset.act]; if (fn) { e.preventDefault(); fn(t, e); } });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { if (!$('.sheet')) mineFull(false); closeSheet(); }
+    if (e.key === 'Tab') sheetTab(e);
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('a[role=button][data-act]')) { e.preventDefault(); const fn = ACT[e.target.dataset.act]; if (fn) fn(e.target, e); }
+  });
+  document.addEventListener('submit', e => { e.preventDefault(); const fn = FORMS[e.target.dataset.form]; if (fn) fn(e.target); });
+  document.addEventListener('input', e => { const fn = IN[e.target.id]; if (fn) fn(e.target); });
+  document.addEventListener('change', e => { const fn = CH[e.target.id]; if (fn) fn(e.target); });
+  addEventListener('hashchange', show);
+  addEventListener('resize', debounce(() => { placeToasts(); fitBal(); }, 150));   // the big balance takes the room it has
+  mq.addEventListener('change', () => { if (S.mode === 'app') show(); });
+
+  function enterApp() {
+    S.mode = 'app'; shell(); show();
+    pullChain(); pullWallet(); pullMining(); pullSettings(); pullScience();
+    if (S.started) return; S.started = true;
+    if (G.on) {
+      G.on('balance', b => { if (S.mode !== 'app' || !b) return; S.bal = b; paintWallet(); if (S.tab === 'science') sciUpd(); else if (S.tab === 'mine') mineUpd(); });
+      G.on('block', b => { if (S.mode === 'app') onBlock(b); });
+      G.on('mining', m => { if (S.mode === 'app' && m) setMining(m); });
+      G.on('landed', l => { if (S.mode === 'app') onLanded(l); });
+      G.on('refused', r => { if (S.mode === 'app') onRefused(r); });
+      G.on('science_move', onMove);
+    }
+    setInterval(() => { if (S.mode === 'app') pullChain(); }, 15000);
+    setInterval(() => { if (S.mode === 'app') pullWallet(); }, 30000);
+    setInterval(() => { if (S.mode === 'app' && S.tab !== 'mine' && Date.now() - S.miningAt > 12000) pullMining(); }, 12000);
+  }
+  function route() {
+    const w = S.info.wallet;
+    if (w === 'open') return enterApp();
+    S.seen = null; S.items = []; S.bal = null; S.pend.clear(); S.moved = null; LK.err = LK.mvErr = ''; LK.other = false; SES.earned = 0n; SES.paid = 0; S.sci = null;
+    gate(w === 'locked' ? 'unlock' : 'welcome');
+  }
+  async function boot() {
+    document.body.insertAdjacentHTML('afterbegin', A.symbols()); gateWipe();
+    root.insertAdjacentHTML('beforebegin', '<div class="upbar" id="upbar" role="status" hidden></div>');
+    if (G && G.on) G.on('update', setUpdate);   // updates also come while the wallet is locked: they never touch the keys
+    if (!G || !G.call) { root.innerHTML = `<div class="gate"><div class="gate-wrap"><div class="gate-art">${A.gateArt()}</div><main class="gate-in"><h1>The wallet is not here.</h1><p class="why">These screens only work inside the Goose3 wallet app. To try them in a browser, open ui/dev/index.html.</p></main></div></div>`; return; }
+    try { S.info = await call('app.info'); route(); }
+    catch (e) { root.innerHTML = `<div class="gate"><div class="gate-wrap"><div class="gate-art">${A.gateArt()}</div><main class="gate-in"><h1>The wallet did not answer.</h1><p class="why">${esc(e.message)}</p><div><button class="btn go" data-act="reload">Try again</button></div></main></div></div>`; }
+  }
+  ACT.reload = () => location.reload();
+  boot();
+})();

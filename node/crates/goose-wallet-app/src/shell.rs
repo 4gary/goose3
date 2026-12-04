@@ -1,0 +1,397 @@
+//! The window: one system webview (WebView2 on Windows, WebKitGTK on Linux) showing the screens built
+//! into the binary. The page has no network: it is served from the `goose` scheme with a strict
+//! content security policy, it may not navigate anywhere else or open windows, and it reaches the
+//! wallet only through `window.goose` (UI-CONTRACT.md), which rides the webview's own message
+//! channel. Nothing listens on a port for the UI.
+//!
+//! ```text
+//! goosecoin-wallet [--pool URL] [--own-node | --light] [--peer URL]... [--data FOLDER] [--net NET] [--check]
+//! ```
+//!
+//! One app: light mode (no node, the goose pool's node) or its own node, switched in Settings
+//! (`own_node`); --own-node and --light set that switch at start.
+//!
+//! A test node's chain takes the node's --test-param NAME=N and --genesis-time SECONDS too.
+//! --check opens the wallet without a window, prints `app.info`, `chain.status` and whether this build
+//! updates itself ("updates": "on" only in release builds), and stops.
+//! --smoke opens the real window and, once the screens have talked to the wallet, quits through
+//! `app.quit` from the page as the Quit button does: 0 when that closed it, 3 if the screens did not
+//! talk within a minute, 4 if app.quit did not close it. The test that the webview, the screens, the IPC
+//! and quitting work here.
+
+use std::borrow::Cow;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::window::WindowBuilder;
+use wry::http::{header, Request, Response};
+use wry::{NewWindowResponse, WebViewBuilder};
+
+use crate::backend::{Backend, Config, Edition};
+
+#[cfg(windows)]
+const ORIGIN: &str = "http://goose.app";
+#[cfg(not(windows))]
+const ORIGIN: &str = "goose://app";
+
+/// A page of the app itself: the origin exactly, then a path (`http://goose.app.example` is not one).
+fn own_page(url: &str) -> bool {
+    url.strip_prefix(ORIGIN)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+font-src 'self'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; \
+form-action 'none'";
+
+/// Runs before the page's own scripts: `window.goose` (UI-CONTRACT.md) and nothing else.
+const INIT_JS: &str = r#"(() => {
+  const pending = new Map(); const subs = {}; let n = 0;
+  const post = (m) => window.ipc.postMessage(m);
+  const goose = Object.freeze({
+    call(name, args = {}) {
+      return new Promise((resolve, reject) => {
+        const id = ++n; pending.set(id, [resolve, reject]);
+        post(JSON.stringify({ id, name: String(name), args }));
+      });
+    },
+    on(event, fn) { (subs[event] = subs[event] || []).push(fn); },
+  });
+  const inner = Object.freeze({
+    reply(id, a) {
+      const p = pending.get(id); if (!p) return; pending.delete(id);
+      if (a && a.ok) p[0](a); else { const e = new Error((a && a.error) || 'no answer'); e.code = a && a.code; p[1](e); }
+    },
+    event(name, data) { (subs[name] || []).forEach((f) => { try { f(data); } catch (e) { console.error(e); } }); },
+  });
+  Object.defineProperty(window, 'goose', { value: goose, writable: false, configurable: false });
+  Object.defineProperty(window, '__goose', { value: inner, writable: false, configurable: false });
+})();"#;
+
+enum Ui {
+    Js(String),
+    /// app.quit was asked: the window goes at once, while mining, science and the node stop behind it
+    Hide,
+    Quit(i32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Window,
+    Check,
+    Smoke,
+}
+
+fn usage() -> String {
+    "usage: goosecoin-wallet [--pool URL] [--own-node | --light] [--peer URL]... [--data FOLDER] [--net NET] [--check | --smoke]\n  \
+     a test node's chain: [--test-param NAME=N]... [--genesis-time SECONDS]"
+        .to_string()
+}
+
+/// The wallet's folder: %APPDATA%\GOOSECOIN-3\<net> on Windows, else $XDG_DATA_HOME/goosecoin-3/<net>
+/// (~/.local/share/...). Its own node keeps its chain in `node/` inside it.
+fn default_data(net: &str) -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("GOOSECOIN-3"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
+            .map(|d| d.join("goosecoin-3"))
+    };
+    base.unwrap_or_else(|| PathBuf::from("goosecoin-3")).join(net)
+}
+
+pub use crate::backend::{TEST_NET_GENESIS, TEST_NET_POOL};
+
+/// Fills in the public test network for a plain start: its first block time, and its goose pool
+/// unless one was given or chosen before (a pool set in Settings is kept).
+fn test_net_defaults(cfg: &mut Config) {
+    if cfg.net != "goosecoin-3-test" || !cfg.test_params.is_empty() {
+        return;
+    }
+    cfg.genesis_time.get_or_insert(TEST_NET_GENESIS);
+    if cfg.pool_url.is_none() && crate::store::Settings::load(&cfg.data).pool_url.is_empty() {
+        cfg.pool_url = Some(TEST_NET_POOL.into());
+    }
+}
+
+fn parse(argv: &[String]) -> Result<(Config, Start), String> {
+    let mut cfg = Config {
+        edition: None,
+        data: PathBuf::new(),
+        net: "goosecoin-3-test".into(),
+        test_params: vec![],
+        genesis_time: None,
+        peers: vec![],
+        pool_url: None,
+        allow_private_peers: false,
+    };
+    let (mut data, mut start) = (None, Start::Window);
+    let mut i = 0;
+    while i < argv.len() {
+        let f = argv[i].as_str();
+        let mut val = || -> Result<String, String> {
+            i += 1;
+            argv.get(i).cloned().ok_or(format!("{f} wants a value"))
+        };
+        match f {
+            "--data" => data = Some(PathBuf::from(val()?)),
+            "--net" => cfg.net = val()?,
+            "--pool" => cfg.pool_url = Some(val()?),
+            "--peer" => cfg.peers.push(val()?),
+            "--test-param" => cfg.test_params.push(val()?),
+            "--genesis-time" => {
+                cfg.genesis_time = Some(val()?.parse().map_err(|_| "--genesis-time wants seconds since 1970")?)
+            }
+            "--check" => start = Start::Check,
+            "--smoke" => start = Start::Smoke,
+            "--own-node" => cfg.edition = Some(Edition::Full),
+            "--light" => cfg.edition = Some(Edition::Mini),
+            "--allow-private-peers" => cfg.allow_private_peers = true,
+            "-h" | "--help" => return Err(usage()),
+            _ => return Err(format!("unknown flag {f:?}\n{}", usage())),
+        }
+        i += 1;
+    }
+    cfg.data = data.unwrap_or_else(|| default_data(&cfg.net));
+    Ok((cfg, start))
+}
+
+fn asset(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let path = req.uri().path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    let r = Response::builder()
+        .header(header::CONTENT_SECURITY_POLICY, CSP)
+        .header("X-Content-Type-Options", "nosniff")
+        .header(header::CACHE_CONTROL, "no-store");
+    match (req.method() == "GET", crate::assets::get(path)) {
+        (true, Some((bytes, mime))) => r.header(header::CONTENT_TYPE, mime).body(Cow::Borrowed(bytes)),
+        _ => r
+            .status(404)
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(Cow::Borrowed(&b"not found"[..])),
+    }
+    .unwrap()
+}
+
+fn js_call(f: &str, a: &Value, b: &Value) -> String {
+    format!("window.__goose && window.__goose.{f}({a}, {b});")
+}
+
+pub fn main() -> i32 {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let (mut cfg, start) = match parse(&argv) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    test_net_defaults(&mut cfg);
+    let backend = match Backend::open(cfg) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("the wallet cannot start: {e}");
+            return 2;
+        }
+    };
+    if start == Start::Check {
+        let info = backend.call("app.info", &json!({}));
+        let chain = backend.call("chain.status", &json!({}));
+        println!(
+            "{}",
+            json!({"app": info, "chain": chain, "ui_files": crate::assets::FILES.len(),
+                   "updates": if crate::update::enabled() { "on" } else { "off" }})
+        );
+        // a look changes nothing: no science stop, no settings written
+        backend.stop_engines();
+        return 0;
+    }
+    run(backend, start == Start::Smoke)
+}
+
+/// The goose for the title bar and task bar: raw 64x64 RGBA pixels (node/tools/make_icons.py makes them).
+const ICON_64: &[u8] = include_bytes!("../icons/icon-64.rgba");
+
+/// The wallet ends: the window goes, the wallet closes (science stops, settings saved), and the program
+/// ends at once. The web view is not taken apart piece by piece on the way out: on Linux that teardown
+/// once ended in a "double free" message (WSL, 12-02), and nothing in it needs keeping.
+fn leave(window: &tao::window::Window, backend: &Backend, code: i32) -> ! {
+    window.set_visible(false);
+    backend.close();
+    std::process::exit(code)
+}
+
+/// A crash of the window's own thread still stops the science client, as quitting does (a crash of a
+/// call or of the tick is caught where it happens and the wallet keeps going).
+fn stop_science_on_crash(backend: &Arc<Backend>) {
+    let b = backend.clone();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        before(info);
+        if std::thread::current().name() == Some("main") && !done.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            b.close();
+        }
+    }));
+}
+
+/// A stop signal or a log-off ends the wallet as Quit does: science stops, settings are saved.
+fn stop_science_on_signal(backend: &Arc<Backend>) {
+    crate::ending::install();
+    let b = backend.clone();
+    let _ = std::thread::Builder::new().name("ending".into()).spawn(move || loop {
+        if crate::ending::asked() {
+            b.close();
+            std::process::exit(143);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    });
+}
+
+fn run(backend: Arc<Backend>, smoke: bool) -> i32 {
+    stop_science_on_crash(&backend);
+    stop_science_on_signal(&backend);
+    let event_loop = EventLoopBuilder::<Ui>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let title = "Goose3 wallet";
+    let window = match WindowBuilder::new()
+        .with_title(title)
+        .with_inner_size(tao::dpi::LogicalSize::new(1100.0, 720.0))
+        .with_min_inner_size(tao::dpi::LogicalSize::new(380.0, 560.0))
+        .with_window_icon(tao::window::Icon::from_rgba(ICON_64.to_vec(), 64, 64).ok())
+        .build(&event_loop)
+    {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("the wallet cannot open its window: {e}");
+            backend.close();
+            return 2;
+        }
+    };
+    let b = backend.clone();
+    let p = proxy.clone();
+    let talked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let t = talked.clone();
+    // the web view keeps its own files (Windows: WebView2's cache) in the wallet's data folder, not beside
+    // the program, so removing the program leaves nothing behind and two wallets never share one
+    let mut web_ctx = wry::WebContext::new(Some(backend.cfg.data.join("webview")));
+    let builder = WebViewBuilder::new_with_web_context(&mut web_ctx)
+        .with_custom_protocol("goose".into(), |_id, req| asset(req))
+        .with_initialization_script(INIT_JS)
+        .with_ipc_handler(move |req: Request<String>| {
+            // only the app's own page talks to the wallet
+            if !own_page(&req.uri().to_string()) {
+                return;
+            }
+            let Ok(m) = serde_json::from_str::<Value>(req.body()) else {
+                return;
+            };
+            let (Some(id), Some(name)) = (
+                m.get("id").and_then(Value::as_u64),
+                m.get("name").and_then(Value::as_str),
+            ) else {
+                return;
+            };
+            t.store(true, std::sync::atomic::Ordering::SeqCst);
+            let (name, args) = (name.to_string(), m.get("args").cloned().unwrap_or(json!({})));
+            let (b, p) = (b.clone(), p.clone());
+            if name == "app.quit" {
+                let _ = p.send_event(Ui::Hide);
+            }
+            let _ = std::thread::Builder::new().name("call".into()).spawn(move || {
+                let a = b.call(&name, &args);
+                let _ = p.send_event(Ui::Js(js_call("reply", &json!(id), &a)));
+                if name == "app.quit" {
+                    let _ = p.send_event(Ui::Quit(0));
+                }
+            });
+        })
+        .with_navigation_handler(|url| own_page(&url))
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_download_started_handler(|_, _| false)
+        .with_devtools(cfg!(debug_assertions))
+        .with_url(format!("{ORIGIN}/index.html"));
+    #[cfg(target_os = "linux")]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(window.default_vbox().expect("tao makes a box"))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let webview = builder.build(&window);
+    let webview = match webview {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("the wallet cannot open its webview: {e}");
+            backend.close();
+            return 2;
+        }
+    };
+    // GPU science on a thread of its own, so that a slow tick never holds it
+    backend.start_science();
+    // the tick: balance, blocks, sends that landed, mining, as events for the screens
+    let (b, p) = (backend.clone(), proxy.clone());
+    let _ = std::thread::Builder::new().name("tick".into()).spawn(move || loop {
+        b.tick();
+        for (name, data) in b.take_events() {
+            if p.send_event(Ui::Js(js_call("event", &json!(name), &data))).is_err() {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    });
+    if smoke {
+        let p = proxy.clone();
+        let _ = std::thread::Builder::new().name("smoke".into()).spawn(move || {
+            for _ in 0..600 {
+                if talked.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_secs(2)); // the screens finish drawing
+                    println!("the window opened and its screens talk to the wallet");
+                    // quit the way the Quit button does (app.quit through the page): the window must close
+                    let _ = p.send_event(Ui::Js("window.goose.call('app.quit')".into()));
+                    std::thread::sleep(Duration::from_secs(20));
+                    eprintln!("app.quit from the page did not close the wallet within 20 s");
+                    let _ = p.send_event(Ui::Quit(4));
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            eprintln!("the window's screens did not talk to the wallet within a minute");
+            let _ = p.send_event(Ui::Quit(3));
+        });
+    }
+    event_loop.run(move |event, _, flow| {
+        let _ = &web_ctx; // lives as long as the web view
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(Ui::Js(js)) => {
+                let _ = webview.evaluate_script(&js);
+            }
+            Event::UserEvent(Ui::Hide) => window.set_visible(false),
+            // app.quit (the wallet is closed already; closing twice is harmless) or the smoke test
+            Event::UserEvent(Ui::Quit(code)) => {
+                *flow = ControlFlow::ExitWithCode(code);
+                leave(&window, &backend, code);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *flow = ControlFlow::Exit;
+                leave(&window, &backend, 0);
+            }
+            // Windows log-off, sign-out, shutdown and restart: a window program gets no console event for
+            // them. Windows sends WM_ENDSESSION, tao hands it on as LoopDestroyed and ends the program as soon
+            // as this returns, so science is stopped here, on this thread, before that (`Backend::close` is
+            // done within a few seconds).
+            Event::LoopDestroyed => backend.close(),
+            _ => {}
+        }
+    })
+}
