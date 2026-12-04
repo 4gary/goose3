@@ -16,8 +16,8 @@ pub mod words;
 
 use goose_rules::params::Params;
 
-/// The parameters of a network this wallet knows. goosecoin-3 opens only once its constants are pinned
-/// (06 §2, at launch); until then only the test and rehearsal networks open.
+/// The parameters of a network this wallet knows. goosecoin-3 opens only in a build that has its constants
+/// pinned (06 §2); a build without them opens only the test and rehearsal networks.
 pub fn params(net: &str) -> Result<Params, String> {
     params_for(net, &[], None)
 }
@@ -26,7 +26,7 @@ pub fn params(net: &str) -> Result<Params, String> {
 /// only), so that the wallet signs for the chain that node runs.
 pub fn params_for(net: &str, test_params: &[String], genesis_time: Option<i128>) -> Result<Params, String> {
     if net == "goosecoin-3" && goose_rules::pinned::pin_of(net) == Some(goose_rules::pinned::Pinned::NotYet) {
-        return Err("goosecoin-3 has not launched: use goosecoin-3-test or goosecoin-3-rehearsal".into());
+        return Err("this build does not have the goosecoin-3 values pinned: use goosecoin-3-test or goosecoin-3-rehearsal".into());
     }
     let v = goose_node::testnet::test_values(net, test_params, genesis_time)?;
     Params::new(v).map_err(|e| e.to_string())
