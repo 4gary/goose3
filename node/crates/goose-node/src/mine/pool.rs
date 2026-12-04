@@ -20,7 +20,7 @@ use goose_rules::hash::{address_of, is_reserved, Addr, Hash};
 use goose_rules::params::Params;
 use goose_rules::pow::work_of_target;
 
-use super::poolstore::PoolStore;
+use super::poolstore::{MinerTotals, PoolStore};
 use super::rx::Checker;
 use crate::core::Core;
 use crate::net::guard::log;
@@ -141,6 +141,26 @@ pub struct Work {
     pub height: u64,
 }
 
+/// A gap between two shares of a session longer than this is not counted as time at work.
+pub const ACTIVE_GAP: u64 = 120;
+
+pub const STATS_CACHE: u64 = 15;
+
+/// The most miners `/pool/stats` lists (those with the most shares).
+pub const STATS_MINERS: usize = 200;
+
+pub struct PoolStats {
+    pub members: usize,
+    pub shares: [u64; 3], // pool totals: day, week, all
+    pub blocks: [u64; 3],
+    pub hashrate: f64,
+    pub miners_all: u64,
+    pub blocks_found: u64,
+    pub sessions: usize,
+    pub window_shares: usize,
+    pub miners: Vec<MinerTotals>,
+}
+
 pub struct Status {
     pub members: usize,
     pub shares: usize,
@@ -235,6 +255,8 @@ pub struct Pool {
     pub template_faults: u64,
     pub hashes: u64,
     heard: bool,
+    /// The last answer of `/pool/stats` and its time: asked again within STATS_CACHE seconds, it is reused.
+    pub stats_cache: Option<(u64, Value)>,
 }
 
 fn random_bits(n: usize) -> Vec<u8> {
@@ -299,6 +321,7 @@ impl Pool {
             template_faults: 0,
             hashes: 0,
             heard: false,
+            stats_cache: None,
             params,
             operator,
             name: name.to_string(),
@@ -796,7 +819,13 @@ impl Pool {
         // in again. A block the core has taken is still announced, as it is on the chain whatever the
         // pool's file says; its share is then not in the window, and the block count on disk stays one
         // behind the count of this run
-        let seq = match self.store.add_share(&addr, now, taken) {
+        // time at work for `/pool/stats`: the gap since this session's last share (or its sign-in) when it is at most ACTIVE_GAP, else none
+        let active = self.sessions.get(&sid).map_or(0, |s| {
+            Some(now.saturating_sub(s.last_ok))
+                .filter(|g| *g <= ACTIVE_GAP)
+                .unwrap_or(0)
+        });
+        let seq = match self.store.add_share(&addr, now, taken, active) {
             Ok(s) => Some(s),
             Err(e) => {
                 log::error(&format!("the pool could not write a share: {}", e.0));
@@ -834,7 +863,6 @@ impl Pool {
         }
         Ok(Ok(taken))
     }
-
 
     /// A checker for one share's hash off the core thread: at most `check_vms` of them are out at
     /// once (07 §5: a fixed number of VMs, whatever the number of sessions); None means busy.
@@ -967,6 +995,23 @@ impl Pool {
             faults: self.faults,
             window,
         }
+    }
+
+    /// What `GET /pool/stats` answers: the pool's totals and its miners' (read-only).
+    pub fn stats(&mut self, now: u64) -> Result<PoolStats, Fault> {
+        let s = self.status(now);
+        let (shares, blocks) = self.store.pool_totals(now)?;
+        Ok(PoolStats {
+            members: s.members,
+            shares,
+            blocks,
+            hashrate: s.hashrate,
+            miners_all: self.store.miner_count()?,
+            blocks_found: s.blocks_found,
+            sessions: s.sessions,
+            window_shares: s.shares,
+            miners: self.store.miner_totals(now, STATS_MINERS)?,
+        })
     }
 
     pub fn store_ok(&self) -> bool {

@@ -674,3 +674,62 @@ fn a_full_pool_does_not_end_a_session_whose_share_is_being_checked() {
     );
     assert!(e.work(&c, T0 + 700).is_ok());
 }
+
+// ---------------------------------------------------------------- /pool/stats numbers
+
+#[test]
+fn the_stats_count_shares_blocks_and_time_at_work_by_utc_day_and_survive_a_restart() {
+    const DAY: u64 = 86_400;
+    let long = PoolLimits {
+        signin_ahead: 30 * DAY,
+        session_idle: 30 * DAY,
+        ..lim()
+    };
+    let mut e = env("stats", long.clone(), &[]);
+    let a = e.hello_until(1, "p1", T0, T0 + 20 * DAY).unwrap();
+    let b = e.hello_until(2, "p2", T0, T0 + 20 * DAY).unwrap();
+    // miner 1: three shares 30 s apart (the first costs no time: the session just began)
+    for k in 0..3u64 {
+        let w = e.work(&a, T0 + 30 * k).unwrap();
+        let n = nonce(&e.p, &w, Kind::Share, 0);
+        assert_eq!(e.share(&a, &w.job, n, T0 + 30 * k), Ok(false));
+    }
+    // miner 2 finds a block
+    assert_eq!(e.mine(&b, Kind::Block, T0 + 15).0, Ok(true));
+    let s = e.pool.stats(T0 + 60).unwrap();
+    let one = s.miners.iter().find(|m| m.addr == addr(1)).unwrap();
+    assert_eq!(
+        (one.shares, one.blocks, one.active),
+        ([3, 3, 3], [0, 0, 0], [60, 60, 60])
+    );
+    assert_eq!(one.last, T0 + 60);
+    let two = s.miners.iter().find(|m| m.addr == addr(2)).unwrap();
+    assert_eq!((two.shares, two.blocks), ([1, 1, 1], [1, 1, 1]));
+    assert_eq!(
+        (s.shares, s.blocks, s.miners_all, s.blocks_found),
+        ([4, 4, 4], [1, 1, 1], 2, 1)
+    );
+    // three days later: today has one share, the week and all time keep the rest
+    let t = T0 + 3 * DAY;
+    let w = e.work(&a, t).unwrap();
+    let n = nonce(&e.p, &w, Kind::Share, 0);
+    assert_eq!(e.share(&a, &w.job, n, t), Ok(false));
+    let s = e.pool.stats(t).unwrap();
+    let one = s.miners.iter().find(|m| m.addr == addr(1)).unwrap();
+    assert_eq!(
+        (one.shares, one.active),
+        ([1, 4, 4], [0, 60, 60]),
+        "a long gap is no time at work"
+    );
+    // ten days later the old days are out of the week but not out of all time
+    let t = T0 + 10 * DAY;
+    let w = e.work(&a, t).unwrap();
+    let n = nonce(&e.p, &w, Kind::Share, 0);
+    assert_eq!(e.share(&a, &w.job, n, t), Ok(false));
+    e.restart(long);
+    let s = e.pool.stats(t).unwrap();
+    let one = s.miners.iter().find(|m| m.addr == addr(1)).unwrap();
+    assert_eq!(one.shares, [1, 1, 5], "the same after a restart");
+    assert_eq!(s.miners[0].addr, addr(1), "the miner with most shares first");
+    assert_eq!((s.shares, s.blocks), ([1, 1, 6], [0, 0, 1]));
+}
