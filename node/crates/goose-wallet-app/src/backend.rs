@@ -193,9 +193,13 @@ struct Inner {
 
 /// Sends on their way at once: a node keeps at most 16 waiting per sender (07 §4).
 pub const ON_ITS_WAY_MAX: usize = 16;
-/// A whole number from a pool's answer; anything else reads 0.
+/// `pool.stats` lists this many miners at most (and always this wallet's own line).
+pub const POOL_LIST_MAX: usize = 200;
+/// `pool.team` hands on this many of the newest daily samples.
+pub const POOL_DAYS_MAX: usize = 60;
+/// A whole number from a pool's answer, no larger than a screen can show exactly; anything else reads 0.
 fn count(v: &Value) -> u64 {
-    v.as_u64().unwrap_or(0)
+    v.as_u64().unwrap_or(0).min((1 << 53) - 1)
 }
 
 /// `{day, week, all}` of whole numbers from a pool's answer.
@@ -1277,7 +1281,8 @@ impl Backend {
         let mine = lock(&self.inner).keys.as_ref().map(|k| k.address());
         let list: Vec<Value> = o["miners"]
             .as_array()
-            .map(|a| a.iter().take(200).filter_map(|m| pool_miner(m, mine.as_deref())).collect())
+            .map(|a| a.iter().filter_map(|m| pool_miner(m, mine.as_deref())).enumerate())
+            .map(|a| a.filter(|(i, m)| *i < POOL_LIST_MAX || m["you"] == json!(true)).map(|(_, m)| m).collect())
             .unwrap_or_default();
         let p = &o["pool"];
         Ok(json!({"time": count(&o["time"]), "hashrate": count(&p["hashrate"]), "miners": count(&p["miners"]),
@@ -1292,11 +1297,17 @@ impl Backend {
         let Some(o) = self.pool_page("/pool/team")?.filter(|o| o["ready"] == json!(true)) else {
             return Ok(json!({"ready": false}));
         };
-        let day = |d: &Value| json!({"day": count(&d["day"]), "rank": count(&d["rank"]), "teams": count(&d["teams"]), "credit": count(&d["credit"])});
-        let history: Vec<Value> = o["history"].as_array().map(|a| a.iter().take(60).map(day).collect()).unwrap_or_default();
+        // a day's sample; one with no day or no place is left out
+        let day = |d: &Value| {
+            let (day, rank) = (count(&d["day"]), count(&d["rank"]));
+            (day > 0 && rank > 0).then(|| json!({"day": day, "rank": rank, "teams": count(&d["teams"]), "credit": count(&d["credit"])}))
+        };
+        let all: Vec<Value> = o["history"].as_array().map(|a| a.iter().filter_map(day).collect()).unwrap_or_default();
+        let history = &all[all.len().saturating_sub(POOL_DAYS_MAX)..];
         Ok(json!({"ready": true, "team": crate::kessler::TEAM, "rank": count(&o["rank"]), "rank_recent": count(&o["rank_recent"]),
             "teams": count(&o["teams"]), "credit": count(&o["credit"]), "recent_credit": count(&o["recent_credit"]),
-            "gap_ahead": o["gap_ahead"].as_u64(), "created": o["created"].as_u64(), "updated": count(&o["updated"]),
+            "gap_ahead": o["gap_ahead"].as_u64().map(|_| count(&o["gap_ahead"])), "created": o["created"].as_u64().map(|_| count(&o["created"])),
+            "updated": count(&o["updated"]),
             "first": day(&o["first"]), "history": history}))
     }
 

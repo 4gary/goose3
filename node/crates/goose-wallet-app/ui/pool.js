@@ -45,7 +45,7 @@ const GOOSE_POOL = (() => {
     const x = P.x, s = P.stats, t = P.team, sci = x.S.sci, $ = x.$, set = (id, html) => { const e = $(id); if (e && e.dataset.h !== html) { e.dataset.h = html; e.innerHTML = html; } };
     if (!$('#pStrip')) return;
     const hp = s ? x.hashParts(s.hashrate) : ['–', ''], m = me(), mine = x.S.mining || {}, myHp = x.hashParts(mine.on ? mine.hashrate : 0);
-    set('#pMine', `<span class="k">MINING · GOOSE POOL</span><span class="pbig">${hp[0]}<small>${hp[1]}</small></span>` + (s ? `<span class="pt">${x.num(s.miners)} miner${s.miners === 1 ? '' : 's'} · ${x.num(s.blocks.day)} block${s.blocks.day === 1 ? '' : 's'} today</span><span class="ps">${x.num(s.window_shares)} shares in the pay window</span>`
+    set('#pMine', `<span class="k">MINING · GOOSE POOL</span><span class="pbig">${hp[0]}<small>${hp[1]}</small></span>` + (s ? `<span class="pt">${x.num(s.miners)} miner${s.miners === 1 ? '' : 's'} · ${x.num(s.blocks.day)} block${s.blocks.day === 1 ? '' : 's'} today</span><span class="ps">${P.err ? 'The goose pool is not answering: these are its last numbers.' : x.num(s.window_shares) + ' shares in the pay window'}</span>`
       : `<span class="pt">${P.err ? 'The goose pool is not answering. Trying again.' : 'Asking the goose pool…'}</span>`));
     const run = !!sci && sci.running, prog = run && sci.progress != null ? sci.progress : null;
     set('#pSci', `<span class="k">SCIENCE · KESSLER TEAM 79</span>` + (t && t.ready ? `<span class="pbig">#${x.num(t.rank)}<small>of ${x.num(t.teams)} teams</small></span><span class="pt">${big(t.recent_credit)} credit a day, lately</span>` : `<span class="pbig ghost">#–</span><span class="pt">The pool has not read the team's place yet</span>`)
@@ -68,21 +68,21 @@ const GOOSE_POOL = (() => {
   function teamCard(t) {
     const x = P.x;
     if (!t || !t.ready) return `<div class="k">TEAM 79 · GOOSECOIN</div><p class="pnote">The goose pool has not read the team's place on Kessler@Home yet. It asks about once an hour; the wallet never asks the statistics site itself.</p>`;
-    const h = t.history || [], f = t.first || {}, up = (f.rank || t.rank) - t.rank, wk = h.length > 1 ? h[Math.max(0, h.length - 8)].rank - t.rank : 0;
+    const h = t.history || [], f = t.first, last = h[h.length - 1], old = last && h.find(d => last.day - d.day <= 7), week = last && last.day - h[0].day >= 7;
     const move = n => n > 0 ? `<span class="up">▲ ${x.num(n)} place${n === 1 ? '' : 's'}</span>` : n < 0 ? `<span class="dn">▼ ${x.num(-n)} place${n === -1 ? '' : 's'}</span>` : 'same place';
     return `<div class="k">TEAM 79 · GOOSECOIN</div><div class="tm"><div><div class="tr">#${x.num(t.rank)}<small>of ${x.num(t.teams)} teams</small></div>
       <div class="sd">Ahead of <b>${x.num(Math.max(0, t.teams - t.rank))}</b> teams${t.created ? ', started ' + dayText(t.created) : ''}.</div>
-      <div class="sd">${h.length > 1 ? `${move(up)} since ${dayText(f.day * 86400)}${h.length > 8 ? ` · ${move(wk)} this week` : ''}` : 'The pool began counting today: places gained show from tomorrow.'}</div>
-      <div class="sd"><b>${big(t.credit)}</b> total credit${t.gap_ahead != null ? ` · #${x.num(t.rank - 1)} is ${big(t.gap_ahead)} ahead` : ' · first place'}</div></div><div class="fig" id="pRank"></div></div>
+      <div class="sd">${f && h.length > 1 ? `${move(f.rank - t.rank)} since ${dayText(f.day * 86400)}${week ? ` · ${move(old.rank - t.rank)} this week` : ''}` : 'The pool has just begun counting: places gained show from tomorrow.'}</div>
+      <div class="sd"><b>${big(t.credit)}</b> total credit${t.rank === 1 ? ' · first place' : t.gap_ahead != null ? ` · the next team up is ${big(t.gap_ahead)} ahead` : ''}</div></div><div class="fig" id="pRank"></div></div>
       <div class="sd asof">Read by the goose pool ${x.ago(t.updated)}.</div>`;
   }
   // the team's place day by day (up is better), newest 14 samples
   function drawRank(t) {
-    const a = P.x.$('#pRank'), rk = t && t.ready ? (t.history || []).slice(-14).map(d => d.rank).filter(r => r > 0) : []; if (!a) return;
+    const a = P.x.$('#pRank'), hs = t && t.ready ? (t.history || []).slice(-14) : [], rk = hs.map(d => d.rank), days = hs.length ? hs[hs.length - 1].day - hs[0].day + 1 : 0; if (!a) return;
     const W = a.clientWidth, H = a.clientHeight, key = rk.join() + '|' + W + '|' + H; if (a.dataset.k === key) return; a.dataset.k = key;
     if (rk.length < 2 || W < 40) { a.innerHTML = rk.length < 2 ? '<p class="pnote">A line of the team\'s place grows here, one point a day.</p>' : ''; return; }
     const lo = Math.min(...rk), hi = Math.max(...rk), X = i => 6 + i * (W - 12) / (rk.length - 1), Y = v => 8 + (hi === lo ? 0.5 : (v - lo) / (hi - lo)) * (H - 30);
-    a.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${rk.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join('')}" fill="none" stroke="#2F7F6C" stroke-width="3" stroke-linejoin="round"/>${rk.map((v, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${i === rk.length - 1 ? 5 : 2.5}" fill="${i === rk.length - 1 ? '#E07A4F' : '#2F7F6C'}"/>`).join('')}<text x="6" y="${H - 4}">place, ${rk.length} days</text><text x="${W - 6}" y="${H - 4}" text-anchor="end">today #${rk[rk.length - 1]}</text></svg>`;
+    a.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${rk.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join('')}" fill="none" stroke="#2F7F6C" stroke-width="3" stroke-linejoin="round"/>${rk.map((v, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${i === rk.length - 1 ? 5 : 2.5}" fill="${i === rk.length - 1 ? '#E07A4F' : '#2F7F6C'}"/>`).join('')}<text x="6" y="${H - 4}">place, ${days} days</text><text x="${W - 6}" y="${H - 4}" text-anchor="end">today #${rk[rk.length - 1]}</text></svg>`;
   }
   function minerSheet(t) {
     const x = P.x, r = P.stats && P.stats.list.find(m => m.address === t.dataset.a); if (!r) return;
