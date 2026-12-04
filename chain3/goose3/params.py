@@ -327,6 +327,25 @@ def check_constraints(p):
         # (g, 2026-12-02). Checked here as well, so that no keyword, override or replace() gets past it.
         need(p.GENESIS_HEIGHT == 0 and p.FIRST_STATE is None,
              "goosecoin-3 starts from the empty first state at height 0 (05 §5)")
+        # 06 §1: GENESIS_TIME is set at launch; 0 is refused (the Rust rules build goosecoin-3 with 0 until then)
+        need(p.GENESIS_TIME != 0, "goosecoin-3 needs GENESIS_TIME (set at launch)")
+
+
+# goosecoin-3's GENESIS_TIME (06 §1, set at launch); None until the launch pin (node/tools/pin_launch.py)
+LAUNCH_GENESIS_TIME = None
+
+
+def launch_keys():
+    """goosecoin-3's launch keys (06 §1, set at launch) from spec/launch-keys.json, public keys only:
+    (ADMIN_PK, DEV_ADDR, ORACLE_KEYS). The Rust rules hold the same values (node/tools/launch_keys.py)."""
+    import json
+    import os
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                        "spec", "launch-keys.json")
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    return (bytes.fromhex(d["admin_pk"]), bytes.fromhex(d["dev_addr_hex"]),
+            tuple(bytes.fromhex(k) for k in d["oracle_keys"]))
 
 
 _COMMON = dict(
@@ -348,8 +367,9 @@ def get_params(net_id, *, admin_pk=None, genesis_time=None, start_target=None,
                genesis_height=None, oracle_keys=None, first_state=None, dev_addr=None, **overrides):
     """The parameters of one network (06 §1).
 
-    goosecoin-3 has launch values that are 'set at launch' (ADMIN_PK, DEV_ADDR, GENESIS_TIME and the three
-    ORACLE_KEYS): they must be given, and the public test keys are refused. goosecoin-3 starts with
+    goosecoin-3 has launch values that are 'set at launch': its ADMIN_PK, DEV_ADDR and three ORACLE_KEYS
+    are built in (spec/launch-keys.json; tests may give others), GENESIS_TIME must be given, and the
+    public test keys are refused. goosecoin-3 starts with
     fresh balances, from the empty first state at height 0 (05 §5), so it takes no GENESIS_HEIGHT
     and no first state. goosecoin-3-test and goosecoin-3-rehearsal use the public test keys; any
     other value may be overridden by keyword (tests do this)."""
@@ -371,12 +391,14 @@ def get_params(net_id, *, admin_pk=None, genesis_time=None, start_target=None,
         v["GENESIS_TIME"] = 1_800_000_000 if net_id == "goosecoin-3-rehearsal" else None
     v["GENESIS_HEIGHT"] = 0
     if net_id == "goosecoin-3":
-        if admin_pk is None or genesis_time is None or oracle_keys is None or dev_addr is None:
-            raise ParamError("goosecoin-3 needs ADMIN_PK, DEV_ADDR, GENESIS_TIME and ORACLE_KEYS (set at launch)")
+        # the launch keys are built in (spec/launch-keys.json); GENESIS_TIME is set at launch
+        if genesis_time is None:
+            genesis_time = LAUNCH_GENESIS_TIME
+        if genesis_time is None:
+            raise ParamError("goosecoin-3 needs GENESIS_TIME (set at launch)")
         if genesis_height not in (None, 0) or first_state is not None:
             raise ParamError("goosecoin-3 starts from the empty first state at height 0 (05 §5)")
-        v["ORACLE_KEYS"] = ()
-        v["DEV_ADDR"] = None
+        v["ADMIN_PK"], v["DEV_ADDR"], v["ORACLE_KEYS"] = launch_keys()
     else:
         pk, _, _ = public_test_keys()
         v["ADMIN_PK"] = pk

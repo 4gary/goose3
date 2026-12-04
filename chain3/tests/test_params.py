@@ -39,8 +39,9 @@ def test_public_oracle_keys_are_the_secrets_2_3_4_in_ascending_order():
 
 
 def test_goosecoin3_launch_values_are_required_and_the_test_keys_are_refused():
-    with pytest.raises(ParamError):
-        P.get_params("goosecoin-3")
+    if P.LAUNCH_GENESIS_TIME is None:
+        with pytest.raises(ParamError):
+            P.get_params("goosecoin-3")
     pk, _, addr = P.public_test_keys()
     other = bytes([5]) * 1312
     okeys = [bytes([i]) * 1312 for i in (7, 8, 9)]
@@ -60,9 +61,15 @@ def test_goosecoin3_launch_values_are_required_and_the_test_keys_are_refused():
         P.get_params("goosecoin-3", **launch, GENESIS_HEIGHT=5, VERSION_SCHEDULE=((5, 1),))
     with pytest.raises(ParamError):
         ok.replace(GENESIS_HEIGHT=5, VERSION_SCHEDULE=((5, 1),))
-    for missing in launch:
+    # GENESIS_TIME must be given (and is not 0); the launch keys are built in (spec/launch-keys.json)
+    if P.LAUNCH_GENESIS_TIME is None:
         with pytest.raises(ParamError):
-            P.get_params("goosecoin-3", **{k: v for k, v in launch.items() if k != missing})
+            P.get_params("goosecoin-3", **{k: v for k, v in launch.items() if k != "genesis_time"})
+    with pytest.raises(ParamError):
+        P.get_params("goosecoin-3", **{**launch, "genesis_time": 0})
+    built_in = P.get_params("goosecoin-3", genesis_time=5)
+    admin, dev, oracles = P.launch_keys()
+    assert (built_in.ADMIN_PK, built_in.DEV_ADDR, built_in.ORACLE_KEYS) == (admin, dev, oracles)
     with pytest.raises(ParamError):
         P.get_params("goosecoin-3", **{**launch, "admin_pk": pk})
     # the public dev address and the public test key's address are refused as the dev wallet (06 §1)
@@ -254,7 +261,8 @@ def test_the_reference_computes_the_constants_published_in_06_section_2():
     """The Rust program pins the same tables (goose-rules `pinned`); both are compared with the rulebook
     so the twins cannot drift apart. goosecoin-3 is published at launch, not before."""
     tables = _spec_06_section_2_tables()
-    assert sorted(tables) == ["goosecoin-3-rehearsal", "goosecoin-3-test"]
+    launched = ["goosecoin-3"] if P.LAUNCH_GENESIS_TIME is not None else []
+    assert sorted(tables) == launched + ["goosecoin-3-rehearsal", "goosecoin-3-test"]
     for net, t in tables.items():
         p = P.get_params(net)
         assert p.PARAMS_HASH.hex() == t["params_hash"], net
@@ -285,3 +293,32 @@ def test_genesis_state_root_from_the_text_alone():
 PINNED_CHAIN_ID = "7d272681a63705b1763e437010fb3d9c351d1689f5e3af48a7fca60927110bf6"
 PINNED_PARAMS_HASH = "8e637d1a305871ee886ec4ccc7e210d81e8b4ab9a31a318b8b126e1ea1006a4b"
 PINNED_GENESIS_STATE_ROOT = "c19224b413fce6474237f0339733d4722361a4aa96bb5f204cbfeca2e8c5ea59"
+
+
+def test_the_launch_keys_file_is_public_and_well_formed():
+    import json
+    import os
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                        "spec", "launch-keys.json")
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    # public keys only: no field may hold a secret or a seed
+    assert not any(w in k for k in d for w in ("secret", "seed", "sk", "private"))
+    admin, dev, oracles = P.launch_keys()
+    assert len(admin) == 1312 and len(dev) == 32 and [len(k) for k in oracles] == [1312] * 3
+    assert list(oracles) == sorted(oracles) and len(set(oracles)) == 3
+    assert len({admin, *oracles}) == 4                      # no key in two roles
+    assert not P.is_reserved(dev) and dev not in {address_of(k) for k in (admin, *oracles)}
+    pks, addrs = P.public_test_keys_and_addresses()
+    assert admin not in pks and dev not in addrs and not set(oracles) & set(pks)
+
+
+def test_the_rust_launch_keys_match_the_file():
+    # node/crates/goose-rules/src/launch.rs is written from spec/launch-keys.json; they must agree
+    import subprocess
+    import sys
+    import os
+    tool = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                        "node", "tools", "launch_keys.py")
+    r = subprocess.run([sys.executable, "-I", tool, "--check"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr

@@ -23,7 +23,8 @@ use goose_node::testnet::{decimal_u512, start_params};
 use goose_rules::params::Params;
 
 const DEFAULT_PORT: u16 = 8470;
-const NETS: [&str; 2] = ["goosecoin-3-test", "goosecoin-3-rehearsal"];
+/// The networks this node starts; goosecoin-3 too once it is pinned (see `build`).
+const NETS: [&str; 3] = ["goosecoin-3", "goosecoin-3-test", "goosecoin-3-rehearsal"];
 
 const USAGE: &str = "usage: goosenode --net NAME --data FOLDER [--listen HOST:PORT] [--public] [--peer ADDRESS]...
   [--first-state FILE] [--checkpoint HEIGHT:ID]... [--min-work N] [--proxy ADDRESS_OR_RANGE]...
@@ -191,9 +192,10 @@ fn build(a: &Args) -> Result<Plan, Usage> {
     if a.data.is_none() {
         return usage(format!("--data is required\n{USAGE}"));
     }
-    if net == "goosecoin-3" {
+    // goosecoin-3 starts once its constants are pinned (06 §2); until then this program refuses it
+    if net == "goosecoin-3" && goose_rules::pinned::pin_of(net) == Some(goose_rules::pinned::Pinned::NotYet) {
         return usage(
-            "goosecoin-3 has launch values that do not exist yet (06 §1: oracle keys and first time are set at launch), \
+            "goosecoin-3 has launch values that do not exist yet (06 §1: its first time is set at launch), \
              so this node does not start on it. Use goosecoin-3-test or goosecoin-3-rehearsal.",
         );
     }

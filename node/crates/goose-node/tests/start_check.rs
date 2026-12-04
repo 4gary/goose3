@@ -147,10 +147,18 @@ fn a_rehearsal_from_a_state_file_starts() {
 }
 
 #[test]
-fn goosecoin_3_does_not_start() {
-    let (code, _, err) = goosenode(&["--net", "goosecoin-3", "--data", &data(), "--chain-id"]);
-    assert_eq!(code, 1);
-    assert!(err.contains("goosecoin-3"), "{err}");
+fn goosecoin_3_starts_only_once_pinned() {
+    let (code, out, err) = goosenode(&["--net", "goosecoin-3", "--data", &data(), "--chain-id"]);
+    match pin_of("goosecoin-3") {
+        Some(Pinned::Yes(p)) => {
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(out.trim(), p.chain_id);
+        }
+        _ => {
+            assert_eq!(code, 1);
+            assert!(err.contains("goosecoin-3"), "{err}");
+        }
+    }
 }
 
 fn pin(net: &str) -> goose_rules::pinned::Pin {
@@ -168,10 +176,18 @@ fn start_params_gives_the_pinned_ids() {
     }
     let p = start_params("goosecoin-3-test", &[], Some(1_790_000_000), None).unwrap();
     assert_ne!(to_hex(&p.chain_id()), pinned_id("goosecoin-3-test"));
-    assert!(start_params("goosecoin-3", &[], None, None)
-        .err()
-        .expect("refused")
-        .contains("refused at start"));
+    match pin_of("goosecoin-3") {
+        Some(Pinned::Yes(p)) => {
+            let g = start_params("goosecoin-3", &[], None, None).unwrap();
+            assert_eq!(to_hex(&g.chain_id()), p.chain_id);
+            // and nothing may be changed on purpose on it
+            assert!(start_params("goosecoin-3", &[], Some(1_790_000_000), None).is_err());
+        }
+        _ => assert!(start_params("goosecoin-3", &[], None, None)
+            .err()
+            .expect("refused")
+            .contains("refused at start")),
+    }
 }
 
 #[test]

@@ -63,10 +63,10 @@ file and no other `GENESIS_HEIGHT`.
 | `START_TARGET` | `MAX // 60,000` | `MAX >> 11` | to be chosen | target of the first block and of the two blocks after it |
 | `POW_LIMIT` | `MAX >> 8` | `MAX >> 8` | to be chosen | easiest target allowed |
 | `VERSION_SCHEDULE` | `[(GENESIS_HEIGHT, 1)]` | same | same | 01 §9 |
-| `ADMIN_PK` | set at launch | fixed test key | open (ISSUES A1) | admin public key, 1,312 bytes; its only power is the oracle set (01 §7.4), a temporary stopgap (g, 2026-12-02, 08 §3.3) |
-| `DEV_ADDR` | set at launch | fixed test address | open | the dev wallet, 32 bytes: 1% of every block reward and 30% of every fee (03 §3.1, §4.1; g, 2026-12-02) |
+| `ADMIN_PK` | set at launch: `admin_pk` of [launch-keys.json](launch-keys.json) | fixed test key | open (ISSUES A1) | admin public key, 1,312 bytes; its only power is the oracle set (01 §7.4), a temporary stopgap (g, 2026-12-02, 08 §3.3) |
+| `DEV_ADDR` | set at launch: `dev_addr_hex` of [launch-keys.json](launch-keys.json) | fixed test address | open | the dev wallet, 32 bytes: 1% of every block reward and 30% of every fee (03 §3.1, §4.1; g, 2026-12-02) |
 | `ORACLE_K` | 2 | same | 2 under the current rules; open (ISSUES O1) | how many oracle keys must sign a snapshot; fixed in the rules at 2 (01 §7.4) |
-| `ORACLE_KEYS` | set at launch, 3 keys | 3 fixed test keys | 3 keys under the current rules; open (ISSUES O1) | the launch oracle set, exactly 3 keys in ascending byte order (08 §2) |
+| `ORACLE_KEYS` | set at launch: the 3 `oracle_keys` of [launch-keys.json](launch-keys.json) | 3 fixed test keys | 3 keys under the current rules; open (ISSUES O1) | the launch oracle set, exactly 3 keys in ascending byte order (08 §2) |
 | `GENESIS_TIME` | set at launch | 1,800,000,000 | set at launch | time of the first block |
 
 `MAX = 2^256 - 1`. `START_TARGET` for goosecoin-3 assumes 2,000 hashes per second at launch (60,000 hashes for one block in 30 seconds).
@@ -267,6 +267,10 @@ and `CHAIN_ID`:
 | `PARAMS_HASH` | `9abd55d36edb06df137042201bb0d296243a307029abe33aed20e35b57e1c498` |
 | root of the first state | `08502cd14bd95f6a7b1ccc76d7e18bc7a7a9f62f3e8b09d7eb86164141af402b` |
 | `CHAIN_ID` | `ec6848b87248d236d1925837850fc9305dfcf9175134bfdf7544a01a86946370` |
+
+<!-- launch pin: node/tools/pin_launch.py writes goosecoin-3's constants here -->
+goosecoin-3's constants are published here when g sets its `GENESIS_TIME` (§1, set at launch).
+<!-- end launch pin -->
 
 ## 3. Parameter hash
 

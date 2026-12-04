@@ -52,6 +52,21 @@ pub const STATE_CHANGES: &[(u64, StateChange)] = &[];
 
 pub const NETWORKS: [&str; 3] = ["goosecoin-3", "goosecoin-3-test", "goosecoin-3-rehearsal"];
 
+/// goosecoin-3's admin key (06 §1, set at launch), from [`crate::launch`].
+pub fn launch_admin_pk() -> Vec<u8> {
+    crate::codec::from_hex(crate::launch::ADMIN_PK_HEX).expect("launch.rs holds hex")
+}
+
+/// goosecoin-3's dev wallet (06 §1, set at launch), from [`crate::launch`].
+pub fn launch_dev_addr() -> Addr {
+    crate::codec::from_hex(crate::launch::DEV_ADDR_HEX).expect("launch.rs holds hex").try_into().expect("32 bytes")
+}
+
+/// goosecoin-3's launch oracle set (06 §1, set at launch), in ascending byte order.
+pub fn launch_oracle_keys() -> Vec<Vec<u8>> {
+    crate::launch::ORACLE_KEYS_HEX.iter().map(|k| crate::codec::from_hex(k).expect("launch.rs holds hex")).collect()
+}
+
 pub fn public_test_pk() -> &'static [u8] {
     static K: OnceLock<Vec<u8>> = OnceLock::new();
     K.get_or_init(|| crypto::wallet_keys(&TEST_SECRET).0)
@@ -242,8 +257,9 @@ impl Values {
 
     /// The common values of 06 §1 (g, 2026-12-02: 10,000,000 GOOSE, 30-second blocks, 3-year half-life,
     /// 1-day hold and 3 days of drip, fee 0.01 GOOSE, 48-hour credit window) for `net_id`, with the
-    /// test keys where the network uses them. goosecoin-3's launch values (ADMIN_PK, DEV_ADDR,
-    /// GENESIS_TIME, ORACLE_KEYS) are left empty: [`Values::launch`] sets them.
+    /// test keys where the network uses them. goosecoin-3 has its launch keys built in (ADMIN_PK,
+    /// DEV_ADDR, ORACLE_KEYS from [`crate::launch`]); its GENESIS_TIME is 0 until the launch pin, and
+    /// `Params::new` refuses goosecoin-3 at time 0. [`Values::launch`] sets all four (tests).
     pub fn network(net_id: &str) -> Result<Values, ParamError> {
         if !NETWORKS.contains(&net_id) {
             return Err(ParamError(format!("unknown network {net_id}")));
@@ -289,17 +305,17 @@ impl Values {
             },
             pow_limit: max.divrem_u64(1 << 8).0,
             version_schedule: vec![(0, 1)],
-            admin_pk: if launch { Vec::new() } else { public_test_pk().to_vec() },
+            admin_pk: if launch { launch_admin_pk() } else { public_test_pk().to_vec() },
             dev_addr: if launch {
-                Vec::new()
+                launch_dev_addr().to_vec()
             } else {
                 public_dev_address().to_vec()
             },
-            genesis_time: if launch { 0 } else { 1_800_000_000 },
+            genesis_time: if launch { crate::pinned::LAUNCH_GENESIS_TIME } else { 1_800_000_000 },
             genesis_height: 0,
             oracle_k: 2,
             oracle_keys: if launch {
-                Vec::new()
+                launch_oracle_keys()
             } else {
                 public_oracle_pks().to_vec()
             },
@@ -551,6 +567,8 @@ pub fn check_constraints(v: &Values, has_first_state: bool) -> Result<(), ParamE
             v.genesis_height == 0 && !has_first_state,
             "goosecoin-3 starts from the empty first state at height 0 (05 §5)",
         )?;
+        // 06 §1: GENESIS_TIME is set at launch; until then the built-in value is 0 and is refused.
+        need(v.genesis_time != 0, "goosecoin-3 needs GENESIS_TIME (set at launch)")?;
     }
     Ok(())
 }

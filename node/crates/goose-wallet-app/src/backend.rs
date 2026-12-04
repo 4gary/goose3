@@ -59,6 +59,16 @@ pub const TEST_NET_FETCHERS: [&str; 3] = [
     "https://fetcher-c.goose3.invalid",
 ];
 
+/// goosecoin-3's public services (g, 2026-12-04: names on plzgib.info, never a hosting provider's own
+/// hostname). A wallet started on goosecoin-3 uses this goose pool unless the person set another, and
+/// these three fetchers for the Kessler link unless the person set others.
+pub const LAUNCH_POOL: &str = "https://pool.goose3.plzgib.info";
+pub const LAUNCH_FETCHERS: [&str; 3] = [
+    "https://fetcher-a.goose3.plzgib.info",
+    "https://fetcher-b.goose3.plzgib.info",
+    "https://fetcher-c.goose3.plzgib.info",
+];
+
 pub struct Config {
     /// The way to start: None takes the saved `own_node` setting (one app, switched in Settings).
     pub edition: Option<Edition>,
@@ -279,6 +289,10 @@ impl Backend {
             && cfg.genesis_time == Some(TEST_NET_GENESIS)
         {
             settings.fetchers = TEST_NET_FETCHERS.iter().map(|s| s.to_string()).collect();
+        }
+        // goosecoin-3: its fetchers, unless the person set others
+        if settings.fetchers.is_empty() && cfg.net == "goosecoin-3" {
+            settings.fetchers = LAUNCH_FETCHERS.iter().map(|s| s.to_string()).collect();
         }
         let edition = if settings.own_node { Edition::Full } else { Edition::Mini };
         if edition == Edition::Mini && settings.pool_url.is_empty() {

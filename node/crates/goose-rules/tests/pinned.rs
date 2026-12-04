@@ -132,11 +132,16 @@ fn the_built_in_values_rebuild_the_pinned_constants() {
 }
 
 #[test]
-fn goosecoin_3_is_not_pinned_yet_and_is_refused() {
-    // When g sets the launch values, 06 §2 publishes the constants, PINNED gets them and this test
-    // changes with it. Until then nothing may start goosecoin-3.
-    assert_eq!(pin_of("goosecoin-3"), Some(Pinned::NotYet));
+fn goosecoin_3_is_refused_until_pinned_and_then_matches_its_pin() {
+    // When g sets the first time, 06 §2 publishes the constants and PINNED gets them: from then on the
+    // built-in goosecoin-3 values must rebuild exactly those constants. Until then nothing may start it.
     assert!(NETWORKS.contains(&"goosecoin-3"));
+    if let Some(Pinned::Yes(_)) = pin_of("goosecoin-3") {
+        let p = Params::new(Values::network("goosecoin-3").unwrap()).unwrap();
+        check_built_in(&p, Deliberate::default()).unwrap();
+        return;
+    }
+    assert_eq!(pin_of("goosecoin-3"), Some(Pinned::NotYet));
     // even with launch-shaped values (fresh keys, not the public test keys)
     let mut v = Values::network("goosecoin-3-test").unwrap();
     v.net_id = "goosecoin-3".into();

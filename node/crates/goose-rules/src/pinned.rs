@@ -8,7 +8,7 @@
 //! `VERSION_SCHEDULE` is in none of the three constants (06 §2), so the pin cannot catch a changed
 //! default schedule.
 //!
-//! goosecoin-3 itself is **not pinned yet**: its launch keys and first time are set by g at launch.
+//! goosecoin-3 itself is **not pinned yet**: its launch keys are built in, and its first time is set by g at launch.
 //! Until its row holds the published constants, [`check_built_in`] refuses it, and it refuses any
 //! value changed on purpose on goosecoin-3 for good.
 //!
@@ -16,8 +16,9 @@
 //!
 //! All of these, in one change, once g has made the launch keys and picked the first time:
 //!
-//! 1. Build the launch values into [`Values::network`]`("goosecoin-3")`: `ADMIN_PK`, `DEV_ADDR`,
-//!    `ORACLE_KEYS` and `GENESIS_TIME` (today empty keys and time 0, so `Params::new` refuses them).
+//! 1. Build `GENESIS_TIME` into [`Values::network`]`("goosecoin-3")` (today 0, which `Params::new`
+//!    refuses). `ADMIN_PK`, `DEV_ADDR` and `ORACLE_KEYS` are built in already (`crate::launch`, from
+//!    `spec/launch-keys.json`).
 //! 2. Publish the three constants those values rebuild in 06 §2 ("The constants of goosecoin-3, ..."
 //!    and its table), and put the same hex in goosecoin-3's row of [`PINNED`] as `Pinned::Yes`.
 //! 3. Remove the hard refusals that stand in front of this check today: the `goosecoin-3` refusal in
@@ -47,6 +48,10 @@ pub enum Pinned {
     /// The launch values do not exist yet (06 §1 "set at launch"). Pin before launch.
     NotYet,
 }
+
+/// goosecoin-3's GENESIS_TIME (06 §1, set at launch), seconds since 1970; 0 until the launch pin.
+/// `node/tools/pin_launch.py` sets it together with goosecoin-3's row of [`PINNED`].
+pub const LAUNCH_GENESIS_TIME: u64 = 0;
 
 /// One row for every name in [`crate::params::NETWORKS`], in the same order (a test keeps them in step).
 pub const PINNED: [(&str, Pinned); 3] = [
