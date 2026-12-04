@@ -61,7 +61,8 @@ plans in the session folder until g creates it.
 
 1. Find the issue (`gh issue list -R 4gary/goose3 --search "<words>"`). None? Create it from the task template:
    title in plain words, labels `type:*` + `area:*` (+ `risk:*` if it applies). Plan-builder cards: one issue per
-   card, card ID in the title (`[F3] ...`), PR group = milestone.
+   card, PR group = milestone. Never put plan codes (F3, N4) in a title: the title is plain words, the target
+   version is the milestone, and the card code goes only in the body (`Plan card: F3 in plan <slug>`).
 2. Branch from fresh `main`, named `<type>/<issue>-<2-4-words>`:
    `fix/42-self-send`, `feat/57-linux-boinc`, `docs/60-linux-guide`, `ci/61-rust-cache`, `chore/63-bump-clap`,
    `release/wallet-3.1.0`. Never `claude/<random-name>`: if the tool picks one, rename it before the first push
@@ -97,6 +98,7 @@ plans in the session folder until g creates it.
 - Squash merge only. Branch is deleted on merge. Issue closes from `Closes #N`.
 - Fix review and CI comments in the same PR; never open a "fix the fix" PR.
 - After merging say which services the merge redeploys.
+- Then cross the task off on the project grind board (the `goosecoin-task-router` skill says how).
 
 ## End of a task
 
@@ -142,6 +144,8 @@ The PR and issue templates in `templates/` go into the repo's `.github/` in a no
 ## Using this with plan-builder
 
 - Card -> issue. Lane -> one branch at a time per lane. PR group -> one PR (or a milestone if it needs several).
+- One lane by default, at most 3, one open PR per lane (the watchdog warns at 4 open PRs). Each card's model comes from
+  `goosecoin-task-router`; progress goes on the project grind board, not a board per plan.
 - Release mode "integration branch" is **not** used here: lanes merge small PRs into `main`; the release is one
   release PR at the end that bumps the version and the changelog.
 - Plan files go to `goosecoin-ops/plans/<slug>/`, never into the code repo.
