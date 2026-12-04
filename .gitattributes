@@ -1,0 +1,8 @@
+# The test vectors are checked by SHA-256 (spec/vectors/README.md): keep their bytes, LF line ends,
+# on every platform (a Windows checkout with core.autocrlf would otherwise turn them into CRLF).
+spec/vectors/** text eol=lf
+spec/vectors-2proj/** text eol=lf
+# Shell scripts keep LF line endings on every checkout (a CRLF install-linux.sh breaks bash)
+*.sh text eol=lf
+# goose-update test files: the exact bytes that were signed, never line-end converted
+node/crates/goose-update/tests/vectors/** -text
