@@ -69,7 +69,8 @@ impl Settings {
         let v = read(&dir.join("settings.json")).unwrap_or(Value::Null);
         // a wallet with no settings file yet is new: mining stays off until the person turns it on. A settings
         // file from before this setting existed keeps what it always had (on).
-        let mining_default = !v.is_null();
+        // (a file that cannot be read is not a new wallet: it keeps the old default)
+        let mining_default = dir.join("settings.json").exists();
         Settings {
             threads: v.get("threads").and_then(Value::as_u64).unwrap_or(1) as usize,
             proxy: v.get("proxy").and_then(Value::as_str).unwrap_or("").to_string(),
