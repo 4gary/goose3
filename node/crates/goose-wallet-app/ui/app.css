@@ -1047,12 +1047,19 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .ex-head h2{margin:0;font:700 21px/1.15 var(--display);letter-spacing:-.025em}
 .ex-head h2:focus,.ex-big:focus{outline:none}
 .ex-head .ex-big{font:800 38px/1 var(--display);letter-spacing:-.035em}
-#ex-b-sub{margin:2px 0 8px;font-size:15px}
-#ex-b-rec .kv{align-items:baseline;padding:10px 0}
-#ex-b-rec .kv>span:first-child{flex:none;color:var(--mute)}
-#ex-b-rec .mono,#ex-b-sends .mono{font:400 13px/1.45 var(--mono);overflow-wrap:anywhere}
+#ex-b-sub,#ex-x-sub{margin:2px 0 8px;font-size:15px;max-width:none}
+.ex-amt{margin:4px 0 8px;font:800 44px/1 var(--display);letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+.ex-amt .f{color:var(--mute)}
+.ex-amt small{margin-left:10px;padding:5px 10px;border-radius:9px;background:var(--ink);color:var(--paper);font:500 12px/1 var(--mono);letter-spacing:.1em;vertical-align:.5em}
+#ex-x-k .chip,#ex-x-sub .chip{margin:0 4px 0 6px;color:var(--ink);text-transform:none;letter-spacing:.04em}
+#ex-x-sub .chip{margin-left:0}
+#ex-x-sub a,#ex-x-rec .kv a{color:var(--ink);font-weight:600}
+.ex-acts{margin-top:12px}
+#ex-b-rec .kv,#ex-x-rec .kv{align-items:baseline;padding:10px 0}
+#ex-b-rec .kv>span:first-child,#ex-x-rec .kv>span:first-child{flex:none;color:var(--mute)}
+#ex-b-rec .mono,#ex-x-rec .mono,#ex-b-sends .mono{font:400 13px/1.45 var(--mono);overflow-wrap:anywhere}
 #ex-b-rec a.mono{color:var(--ink)}
-#ex-b-rec .link{margin-left:6px}
+#ex-b-rec .link,#ex-x-rec .link{margin-left:6px}
 #ex-b-sends .ex-t td:last-child{color:var(--mute)}
 @media (max-width:1000px){
   .ex-ill{width:240px;height:96px}
@@ -1075,8 +1082,9 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .ex-find{flex:1 0 100%;margin-left:0}
   .ex-bar .hint{text-align:left}
   .ex-head .ex-big{font-size:30px}
-  #ex-b-rec .kv.long{flex-direction:column;align-items:flex-start;gap:2px}
-  #ex-b-rec .kv.long .v{text-align:left}
+  #ex-b-rec .kv.long,#ex-x-rec .kv.long{flex-direction:column;align-items:flex-start;gap:2px}
+  #ex-b-rec .kv.long .v,#ex-x-rec .kv.long .v{text-align:left}
+  .ex-amt{font-size:34px}
   #ex-b-sends td:nth-child(-n+2){width:50%;max-width:0;overflow:hidden;text-overflow:ellipsis}
 }
 

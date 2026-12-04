@@ -90,7 +90,7 @@
   const hexOf = h => (h >>> 0).toString(16).padStart(8, '0').repeat(8);
   // made-up blocks: a few miners take turns (this wallet among them), and the blocks are not exactly 30 seconds apart
   const mockBlock = h => ({ id: hexOf(h), height: h, time: st.tip - (st.height - h) * 30 + (h === st.height ? 0 : h * 7 % 13 - 6), miner: h === 0 ? null : h % 4 === 0 && st.address ? st.address : others[h % 3], tx_count: h === 0 ? 0 : h % 3 });
-  const mockTx = (h, i) => ({ id: hexOf(h).slice(0, 62) + '0' + i, kind: 'send', from: 'goose1' + 'p'.repeat(38), to: 'goose1' + 'z'.repeat(38), amount_goose: '1.5', fee_goose: '0.01', height: h, block: hexOf(h) });
+  const mockTx = (h, i) => ({ id: hexOf(h).slice(0, 62) + '0' + i, kind: 'send', from: (h + i) % 5 === 0 && st.address ? st.address : others[(h + i) % 3], to: others[(h + i + 1) % 3], amount_goose: ((h % 7 + 1) * 1.25 + i).toString(), fee_goose: '0.01', height: h, block: hexOf(h) });
   const st = {
     wallet: O.wallet, protected: fresh ? false : O.protected, passphrase: false, password: 'goose', words: null, address: fresh ? null : fakeAddr(3),
     height: 48212, balance: fresh ? 0n : toBase('2173.2494'), held: fresh ? 0n : toBase('131.82'), drip: fresh ? 0n : toBase('204.37'), nonce: fresh ? 0 : 14,
@@ -258,9 +258,11 @@
       if (!Number.isInteger(h) || h < 0 || h > st.height) throw err('No such block on the chain.');
       const b = mockBlock(h); return Object.assign(b, { prev: hexOf(h - 1), confirmations: st.height - h + 1, size_bytes: 600 + 330 * b.tx_count,
         txs: Array.from({ length: b.tx_count }, (_, i) => mockTx(h, i)) }); },
+    // a send is "mined" when its id is one of a made-up block's sends, "waiting" when the id ends in ee, else "unknown"
     'chain.tx': a => { if (!/^[0-9a-f]{64}$/i.test(String(a.id || ''))) throw err('An id is 64 letters and digits (0 to 9, a to f).');
-      const h = parseInt(a.id.slice(0, 8), 16); if (!Number.isInteger(h) || h > st.height || h < 1) return { id: a.id.toLowerCase(), status: 'unknown' };
-      return Object.assign(mockTx(h, 0), { status: 'mined', time: mockBlock(h).time, confirmations: st.height - h + 1 }); },
+      const id = a.id.toLowerCase(), h = parseInt(id.slice(0, 8), 16), i = parseInt(id.slice(63), 16), b = Number.isInteger(h) && h >= 1 && h <= st.height ? mockBlock(h) : null;
+      if (!b || i >= b.tx_count || mockTx(h, i).id !== id) return { id, status: id.endsWith('ee') ? 'waiting' : 'unknown' };
+      return Object.assign(mockTx(h, i), { status: 'mined', time: b.time, confirmations: st.height - h + 1 }); },
     'settings.get': () => settings(),
     'settings.set': a => { if (a.threads != null) st.mining.threads = Math.max(1, Math.min(st.mining.max_threads, a.threads | 0));
       if (a.proxy != null) { const p = String(a.proxy).trim(); if (p && !/^(socks5|http):\/\/[^\s:/]+:\d{1,5}$/.test(p)) throw err('A proxy looks like socks5://host:port or http://host:port.'); st.settings.proxy = p; }
