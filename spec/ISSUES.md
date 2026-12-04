@@ -24,7 +24,8 @@ number from before, it says so.
   chain, `RETARGET_WINDOW` 60, `REORG_LIMIT` 2,880, `ORACLE_DELAY_BLOCKS` and `REBIND_BLOCKS`
   20,160, `SNAP_AGE_BLOCKS` 240, a sign-up request's life 40,320 blocks. `EPOCH_BLOCKS` 4,096.
 - **Vault: 1-day hold, then a 3-day drip** (`HOLD_BLOCKS` 2,880, `VAULT_DRIP_BLOCKS` 8,640), the
-  same for everyone.
+  same for everyone. **Changed 2026-12-04 (g, before launch, from block 0): a 12-hour hold, then a
+  24-hour drip** (`HOLD_BLOCKS` 1,440, `VAULT_DRIP_BLOCKS` 2,880).
 - **1% of every block reward to a dev wallet**, off the top; the rest splits 20/30/50 to the
   miners, the goose pool and the science vault (g 08:11 UTC). This partly reverses F1.
 - **Minimum fee 0.01 GOOSE**, split 40% goose pool, 30% burned, 30% dev wallet (g 08:14 UTC).

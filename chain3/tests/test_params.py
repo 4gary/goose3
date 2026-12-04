@@ -19,7 +19,7 @@ def test_goosecoin3_test_values():
     # g, 2026-12-02: 10,000,000 GOOSE, 30-second blocks, a 3-year half-life, and the block counts doubled
     assert (p.MAX_SUPPLY, p.EMISSION_K, p.BLOCK_TIME) == (10 ** 15, 4_549_684, 30)
     assert (p.RETARGET_WINDOW, p.DAY_BLOCKS, p.EPOCH_BLOCKS, P.REORG_LIMIT) == (60, 120, 4_096, 2_880)
-    assert (p.HOLD_BLOCKS, p.VAULT_DRIP_BLOCKS) == (2_880, 8_640)                  # 1 day hold, 3 days of drip
+    assert (p.HOLD_BLOCKS, p.VAULT_DRIP_BLOCKS) == (1_440, 2_880)                  # 12-hour hold, 24 hours of drip (g, 2026-12-04)
     for gone in ("TREASURY", "DEV_FUND_PCT", "MATURE_BLOCKS", "TAX_MAX_PPM", "LOT_BUCKET"):     # removed on 2026-12-01
         assert not hasattr(p, gone), gone
 
@@ -282,6 +282,6 @@ def test_genesis_state_root_from_the_text_alone():
     assert p.genesis_state_root == root
 
 
-PINNED_CHAIN_ID = "66445664eff32e2e108fbfd821957a97e86be1175fddfe17b7f8a29ea35fae47"
-PINNED_PARAMS_HASH = "28aa76292c6b527b81d5cc6ae216a9f9506c4a04f3e4581d94e09382567d0790"
+PINNED_CHAIN_ID = "7d272681a63705b1763e437010fb3d9c351d1689f5e3af48a7fca60927110bf6"
+PINNED_PARAMS_HASH = "8e637d1a305871ee886ec4ccc7e210d81e8b4ab9a31a318b8b126e1ea1006a4b"
 PINNED_GENESIS_STATE_ROOT = "c19224b413fce6474237f0339733d4722361a4aa96bb5f204cbfeca2e8c5ea59"

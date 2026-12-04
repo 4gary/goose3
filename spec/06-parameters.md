@@ -43,8 +43,8 @@ file and no other `GENESIS_HEIGHT`.
 | `SPREAD_DAYS` | 24 | same | same | payout days with gains over which the first payout's pile is paid (08 §6.1; g, 2026-11-30) |
 | `CAP_MILLI_PER_SEC` | 40,000 | same | same | most credit counted, in thousandths per second (40 credit per second) |
 | `FLOOR_MILLI` | 1,000 | same | same | least credit gain that counts (1 credit) |
-| `HOLD_BLOCKS` | 2,880 | same | same | vault hold, 1 day, the same for everyone (g, 2026-12-02) |
-| `VAULT_DRIP_BLOCKS` | 8,640 | same | same | vault drip, 3 more days (g, 2026-12-02) |
+| `HOLD_BLOCKS` | 1,440 | same | same | vault hold, 12 hours, the same for everyone (g, 2026-12-04; was 1 day) |
+| `VAULT_DRIP_BLOCKS` | 2,880 | same | same | vault drip, 24 more hours (g, 2026-12-04; was 3 days) |
 | `MIN_FEE` | 1,000,000 | same | same | 0.01 GOOSE (g, 2026-12-02); a fee is split 40% goose pool, 30% dev wallet, 30% burned (03 §3.1) |
 | `MAX_TXS` | 80 | same | same | transactions per block |
 | `MAX_SPLIT` | 1,024 | same | same | pool members paid per block (ISSUES L1) |
@@ -252,9 +252,9 @@ also changes the root. A test of the rules library compares all three with this 
 
 | constant | value |
 |---|---|
-| `PARAMS_HASH` | `28aa76292c6b527b81d5cc6ae216a9f9506c4a04f3e4581d94e09382567d0790` |
+| `PARAMS_HASH` | `8e637d1a305871ee886ec4ccc7e210d81e8b4ab9a31a318b8b126e1ea1006a4b` |
 | root of the first state | `c19224b413fce6474237f0339733d4722361a4aa96bb5f204cbfeca2e8c5ea59` |
-| `CHAIN_ID` | `66445664eff32e2e108fbfd821957a97e86be1175fddfe17b7f8a29ea35fae47` |
+| `CHAIN_ID` | `7d272681a63705b1763e437010fb3d9c351d1689f5e3af48a7fca60927110bf6` |
 
 The constants of goosecoin-3-rehearsal, for the values a program has built in for it: those of
 §1 with the public test keys, `GENESIS_TIME` 1,800,000,000, `GENESIS_HEIGHT` 0 and the empty
@@ -264,9 +264,9 @@ and `CHAIN_ID`:
 
 | constant | value |
 |---|---|
-| `PARAMS_HASH` | `29a7cd86f492f424def4f2b85da3ffe2360b84a6c850c6b0e832daca9e433641` |
+| `PARAMS_HASH` | `9abd55d36edb06df137042201bb0d296243a307029abe33aed20e35b57e1c498` |
 | root of the first state | `08502cd14bd95f6a7b1ccc76d7e18bc7a7a9f62f3e8b09d7eb86164141af402b` |
-| `CHAIN_ID` | `9baadd68ac7bd703ea04e9e9358d426e869789b2206a0a9a61ec4642f5b821ad` |
+| `CHAIN_ID` | `ec6848b87248d236d1925837850fc9305dfcf9175134bfdf7544a01a86946370` |
 
 ## 3. Parameter hash
 
