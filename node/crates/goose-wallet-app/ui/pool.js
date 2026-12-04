@@ -1,0 +1,172 @@
+/* pool.js: the Pool tab. The whole goose pool on one page: mining on the left, science on the right, under one
+   scene of the goose in his floaty. Everything comes through the wallet (UI-CONTRACT.md): pool.stats and pool.team
+   are the pool's own read-only numbers, science.status is this PC's GPU. The tab only shows: science is switched
+   on and off on the Science tab, by the person's own click. What the pool does not serve yet is marked COMING.
+   app.js hands in its helpers (x) when it draws the tab: nothing here talks to window.goose by itself. */
+'use strict';
+const GOOSE_POOL = (() => {
+  const P = { x: null, stats: null, team: null, err: false, at: 0, teamAt: 0, found: null, sci: null, scene: null };
+  const SOON = '<span class="soon">COMING</span>';
+  // each block's reward, as the chain's rules split it (spec/03, 4.1): 1% dev, then 20% miners, 30% goose pool, 50% science vault
+  const SPLIT = [['Miners', 0.198, 'var(--clay)'], ['Goose pool', 0.297, 'var(--mint)'], ['Science vault', 0.495, 'var(--yolk)'], ['Dev', 0.01, 'var(--ink-l)']];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dayText = s => { const d = new Date(s * 1000); return d.getUTCDate() + ' ' + MON[d.getUTCMonth()]; };
+  const big = n => n >= 1e6 ? (n / 1e6).toFixed(2) + ' M' : n >= 1e4 ? Math.round(n / 1e3) + ' k' : P.x.num(n);
+  const pct = f => Math.round(Math.min(1, Math.max(0, Number(f) || 0)) * 100) + '%';
+  const hue = a => ['var(--clay)', 'var(--mint-d)', 'var(--yolk-d)', 'var(--ink-l)', 'var(--mint)', 'var(--clay-d)'][[...String(a)].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 997, 7) % 6];
+  const st = (k, v, d, c = '') => `<div class="sc ${c}"><div class="k">${k}</div><div class="sv">${v}</div><div class="sd">${d}</div></div>`;
+  const soon = (k, d) => st(k, SOON, d);
+  const later = (k, words) => `<div class="k">${k} ${SOON}</div><p class="pnote">${words}</p>`;
+  const me = () => P.stats && P.stats.list.find(m => m.you);
+
+  function view(x) {
+    P.x = x;
+    return x.head('Pool', 'The whole goose pool: mining and science, side by side.', '', '<a class="pill plink" href="#mine">This PC: Mine</a>') + `<div class="poolview">
+      <div class="psc"><canvas id="poolCanvas" role="img" aria-label="The goose floats in a striped ring in a swimming pool. Coins rain into the water when the goose pool finds a block, and a radar dish pings when this PC finishes a science task."></canvas>
+        <div class="pst l" id="pMine"></div><div class="pst r" id="pSci"></div><div class="ptoast" id="pToast" role="status"></div></div>
+      <div class="two"><div class="pcol"><h2 class="wfh">Mining <small>goose pool</small></h2>
+        <div class="card strip h1" id="pStrip"></div>
+        <div class="card c h2">${later('POOL SPEED, 24 H', 'The pool will keep its speed hour by hour and draw it here.')}</div>
+        <div class="card c h3"><div class="k">EVERY BLOCK IS SPLIT LIKE THIS</div><div class="psplit">${SPLIT.map(s => `<div style="flex:${s[1]};background:${s[2]}">${s[1] > 0.15 ? Math.round(s[1] * 100) + '%' : ''}</div>`).join('')}</div>
+          <div class="legend">${SPLIT.map(s => `<i style="background:${s[2]}"></i><span>${s[0]}</span><b>${(s[1] * 100).toFixed(1)}%</b>`).join('')}</div></div>
+        <div class="card c h4">${later('RECENT POOL BLOCKS', 'The blocks the pool found, with how much work each one took.')}</div>
+        <div class="card c h5"><div class="k"><span id="pMinersK">MINERS</span><span class="tap">tap a row</span></div><div class="lst" id="pMiners"></div></div>
+      </div><div class="pcol"><h2 class="wfh sci">Science <small>Kessler@Home · team 79</small></h2>
+        <div class="card strip h1" id="pSciStrip"></div>
+        <div class="card c h2 team" id="pTeam"></div>
+        <div class="card c h3" id="pGpu"></div>
+        <div class="card c h4">${later('RECENT FINISHED TASKS', 'The team\'s finished Kessler tasks and the credit each one earned.')}</div>
+        <div class="card c h5">${later('SCIENCE WORKERS', 'The GPUs working for team 79, with their tasks and credit.')}</div>
+      </div></div></div>`;
+  }
+
+  /* ---------- the numbers ---------- */
+  function paint() {
+    const x = P.x, s = P.stats, t = P.team, sci = x.S.sci, $ = x.$, set = (id, html) => { const e = $(id); if (e && e.dataset.h !== html) { e.dataset.h = html; e.innerHTML = html; } };
+    if (!$('#pStrip')) return;
+    const hp = s ? x.hashParts(s.hashrate) : ['–', ''], m = me(), mine = x.S.mining || {}, myHp = x.hashParts(mine.on ? mine.hashrate : 0);
+    set('#pMine', `<span class="k">MINING · GOOSE POOL</span><span class="pbig">${hp[0]}<small>${hp[1]}</small></span>` + (s ? `<span class="pt">${x.num(s.miners)} miner${s.miners === 1 ? '' : 's'} · ${x.num(s.blocks.day)} block${s.blocks.day === 1 ? '' : 's'} today</span><span class="ps">${P.err ? 'The goose pool is not answering: these are its last numbers.' : x.num(s.window_shares) + ' shares in the pay window'}</span>`
+      : `<span class="pt">${P.err ? 'The goose pool is not answering. Trying again.' : 'Asking the goose pool…'}</span>`));
+    const run = !!sci && sci.running, prog = run && sci.progress != null ? sci.progress : null;
+    set('#pSci', `<span class="k">SCIENCE · KESSLER TEAM 79</span>` + (t && t.ready ? `<span class="pbig">#${x.num(t.rank)}<small>of ${x.num(t.teams)} teams</small></span><span class="pt">${big(t.recent_credit)} credit a day, lately</span>` : `<span class="pbig ghost">#–</span><span class="pt">The pool has not read the team's place yet</span>`)
+      + (prog != null ? `<span class="pm g"><i style="width:${pct(prog)}"></i></span>` : '') + `<span class="ps">${run ? 'your GPU: task ' + (prog != null ? pct(prog) + ' done' : 'running') : 'your GPU: no science task now'}</span>`);
+    set('#pStrip', !s ? st('GOOSE POOL', '–', P.err ? 'not answering' : 'asking…') : st('MINERS ONLINE', x.num(s.miners), `${x.num(s.sessions)} connection${s.sessions === 1 ? '' : 's'}`) + st('BLOCKS TODAY', x.num(s.blocks.day), `${x.num(s.blocks_found)} all time`) + soon('LUCK, 24 H', 'found against expected')
+      + st('PAY WINDOW', x.num(s.window_shares), 'newest shares') + st('YOU', `${myHp[0]}<small>${myHp[1]}</small>`, m && s.shares.day ? (m.shares.day / s.shares.day * 100).toFixed(1) + '% of today\'s shares' : 'no shares today', 'me')
+      + soon('NEXT CUT', 'your part of a block') + st('YOUR UPTIME', m ? pct(m.uptime.day) : '–', m ? pct(m.uptime.week) + ' over 7 days' : 'today', 'me') + soon('PAID TODAY', 'to miners'));
+    const rows = s ? s.list.filter(r => r.shares.day > 0).sort((a, b) => b.shares.day - a.shares.day).slice(0, 40) : [];
+    set('#pMinersK', s ? `MINERS · ${x.num(s.miners)} ONLINE · ${x.num(s.miners_all_time)} EVER` : 'MINERS');
+    set('#pMiners', rows.length ? rows.map(r => `<button class="lr${r.you ? ' me' : ''}" data-act="pool-miner" data-a="${x.esc(r.address)}"><i class="av" style="background:${hue(r.address)}"></i><span class="ad">${r.you ? 'You' : `<i>${x.esc(r.address.slice(0, 9))}</i><u>…${x.esc(r.address.slice(-4))}</u>`}</span><span>${x.num(r.shares.day)} sh</span><span class="ut">${pct(r.uptime.day)}</span><span>${x.num(r.blocks.day)} blk</span></button>`).join('')
+      : `<p class="pnote">${s ? 'No shares yet today.' : P.err ? 'The goose pool is not answering.' : 'Asking the goose pool…'}</p>`);
+    const on = sci && sci.gpu === 'on', gpuWord = !sci ? '–' : sci.gpu === 'on' ? 'On' : sci.gpu === 'paused' ? 'Paused' : 'Off';
+    set('#pSciStrip', (t && t.ready ? st('TEAM PLACE', '#' + x.num(t.rank), `of ${x.num(t.teams)} teams`) + st('TEAM CREDIT', big(t.credit), 'all time') + st('LATELY', big(t.recent_credit), `credit a day · #${x.num(t.rank_recent)} by pace`)
+      : st('TEAM PLACE', '–', 'not read yet') + st('TEAM CREDIT', '–', 'all time') + st('LATELY', '–', 'credit a day')) + soon('TASKS / HOUR', 'whole team')
+      + st('YOUR GPU', prog != null ? pct(prog) : '–', run ? 'task done' : 'no task now', 'sci') + st('SCIENCE', gpuWord, on ? `GPU ${x.num(sci.gpu_pct)}%` : 'on this PC', 'sci') + soon('GPU WORKERS', 'online now') + soon('VAULT PAID', 'GOOSE today'));
+    set('#pTeam', teamCard(t));
+    set('#pGpu', `<div class="k">YOUR GPU NOW</div><div class="gn"><div><b>${run ? 'A Kessler task is running' : gpuWord === 'On' ? 'Waiting for a Kessler task' : 'GPU science is ' + gpuWord.toLowerCase() + ' on this PC'}</b><span class="sd">${sci && sci.temp_c != null ? x.num(sci.temp_c) + ' °C · ' : ''}${x.esc(sci && sci.note && sci.note !== sci.link_note ? sci.note : 'Science runs only while you keep it on.')}</span></div>${prog != null ? `<div class="pm g"><i style="width:${pct(prog)}"></i></div>` : ''}<div class="sd"><a class="link" href="#science">Science tab</a>: the switch, the pause and the GPU dial live there.</div></div>`);
+    drawRank(t);
+  }
+  function teamCard(t) {
+    const x = P.x;
+    if (!t || !t.ready) return `<div class="k">TEAM 79 · GOOSECOIN</div><p class="pnote">The goose pool has not read the team's place on Kessler@Home yet. It asks about once an hour; the wallet never asks the statistics site itself.</p>`;
+    const h = t.history || [], f = t.first, last = h[h.length - 1], old = last && h.find(d => last.day - d.day <= 7), week = last && last.day - h[0].day >= 7;
+    const move = n => n > 0 ? `<span class="up">▲ ${x.num(n)} place${n === 1 ? '' : 's'}</span>` : n < 0 ? `<span class="dn">▼ ${x.num(-n)} place${n === -1 ? '' : 's'}</span>` : 'same place';
+    return `<div class="k">TEAM 79 · GOOSECOIN</div><div class="tm"><div><div class="tr">#${x.num(t.rank)}<small>of ${x.num(t.teams)} teams</small></div>
+      <div class="sd">Ahead of <b>${x.num(Math.max(0, t.teams - t.rank))}</b> teams${t.created ? ', started ' + dayText(t.created) : ''}.</div>
+      <div class="sd">${f && h.length > 1 ? `${move(f.rank - t.rank)} since ${dayText(f.day * 86400)}${week ? ` · ${move(old.rank - t.rank)} this week` : ''}` : 'The pool has just begun counting: places gained show from tomorrow.'}</div>
+      <div class="sd"><b>${big(t.credit)}</b> total credit${t.rank === 1 ? ' · first place' : t.gap_ahead != null ? ` · the next team up is ${big(t.gap_ahead)} ahead` : ''}</div></div><div class="fig" id="pRank"></div></div>
+      <div class="sd asof">Read by the goose pool ${x.ago(t.updated)}.</div>`;
+  }
+  // the team's place day by day (up is better), newest 14 samples
+  function drawRank(t) {
+    const a = P.x.$('#pRank'), hs = t && t.ready ? (t.history || []).slice(-14) : [], rk = hs.map(d => d.rank), days = hs.length ? hs[hs.length - 1].day - hs[0].day + 1 : 0; if (!a) return;
+    const W = a.clientWidth, H = a.clientHeight, key = rk.join() + '|' + W + '|' + H; if (a.dataset.k === key) return; a.dataset.k = key;
+    a.classList.toggle('none', rk.length < 2); if (rk.length < 2 || W < 40) { a.innerHTML = rk.length < 2 ? '<p class="pnote">A line of the team\'s place grows here, one point a day.</p>' : ''; return; }
+    const lo = Math.min(...rk), hi = Math.max(...rk), X = i => 6 + i * (W - 12) / (rk.length - 1), Y = v => 8 + (hi === lo ? 0.5 : (v - lo) / (hi - lo)) * (H - 30);
+    a.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${rk.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join('')}" fill="none" stroke="#2F7F6C" stroke-width="3" stroke-linejoin="round"/>${rk.map((v, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${i === rk.length - 1 ? 5 : 2.5}" fill="${i === rk.length - 1 ? '#E07A4F' : '#2F7F6C'}"/>`).join('')}<text x="6" y="${H - 4}">place, ${days} days</text><text x="${W - 6}" y="${H - 4}" text-anchor="end">today #${rk[rk.length - 1]}</text></svg>`;
+  }
+  function minerSheet(t) {
+    const x = P.x, r = P.stats && P.stats.list.find(m => m.address === t.dataset.a); if (!r) return;
+    const tri = (k, o, f = x.num) => `<span class="lab">${k}</span><div class="tri3"><div><span>today</span><b>${f(o.day)}</b></div><div><span>7 days</span><b>${f(o.week)}</b></div>${o.all != null ? `<div><span>all time</span><b>${f(o.all)}</b></div>` : ''}</div>`;
+    x.openSheet(r.you ? 'You, in the goose pool' : 'A miner in the goose pool', `<div class="addr">${x.esc(r.address)}</div>${tri('Shares', r.shares)}${tri('Blocks found', r.blocks)}${tri('Time at work', r.uptime, pct)}<p class="hint">Last share ${r.last_share ? x.ago(r.last_share) : 'never'}. What each miner was paid is coming.</p>`);
+  }
+
+  /* ---------- asking: the pool's numbers every 15 s (and at each new block), the team's place every 5 minutes ---------- */
+  async function pull(force) {
+    const x = P.x, now = Date.now();
+    if (force || now - P.at > 14000) { P.at = now;
+      try { const s = await x.call('pool.stats'); s.list = Array.isArray(s.list) ? s.list : []; if (P.found != null && s.blocks_found > P.found && P.scene) P.scene.block(); P.found = s.blocks_found; P.stats = s; P.err = false; }
+      catch (e) { P.err = true; } }
+    if (now - P.teamAt > (P.team && P.team.ready ? 300000 : 20000)) { P.teamAt = now; try { P.team = await x.call('pool.team'); } catch (e) {} }
+    paint();
+  }
+  // a science task of this PC ended: it ran, and now none runs or a fresh one started
+  function watchScience() {
+    const sci = P.x.S.sci, now = sci && sci.running ? (sci.progress == null ? 0 : sci.progress) : null, was = P.sci; P.sci = now;
+    if (was != null && was > 0.5 && (now == null || now < was - 0.3) && P.scene) P.scene.task();
+  }
+  function wire(x) {
+    P.x = x; P.scene = scene(x.$('#poolCanvas'), x.$('#pToast'), x.RM); P.sci = null;
+    paint(); pull(); x.pullScience();
+    const ro = new ResizeObserver(() => { drawRank(P.team); P.scene.draw(); }); ro.observe(x.$('.poolview'));
+    x.every(() => pull(), 5000); x.every(() => { x.pullScience(); }, 15000); x.every(() => { watchScience(); paint(); }, 3000);
+    x.onLeave(() => { ro.disconnect(); P.scene.stop(); P.scene = null; });
+  }
+
+  /* ---------- the scene: he bobs in his floaty. A pool block: coins and notes rain and splash, he honks (his mouth
+     opens to 0.28 at most: mascot.js shows teeth above 0.3, and here he has none). A finished science task: the dish
+     pings, one piece of debris bursts, a satellite crosses. Under reduced motion it is one still picture. ---------- */
+  function scene(cv, toast, still) {
+    const g = cv.getContext('2d'), TAU = Math.PI * 2, t0 = performance.now();
+    let raf = 0, last = t0, tick = 0, gap = [0, 0], coins = [], rip = [], sparks = [], sat = null, honkT = -9, zapT = -9, sayT = 0;
+    const debris = Array.from({ length: 9 }, (_, i) => ({ x: 0.52 + i * 0.05 + Math.random() * 0.03, y: 0.08 + Math.random() * 0.28, r: 2 + Math.random() * 2.5, a: Math.random() * 6, v: 0.004 + Math.random() * 0.006, on: 1, back: 0 }));
+    const COL = { ink: '#2B2A3A', white: '#FFFDF7', shade: '#E6DCC8', mint: '#7FC8B2', mintDk: '#2F7F6C', yolk: '#F4B728', clay: '#E07A4F', ground: 'rgba(0,0,0,0)' };
+    const T = () => (performance.now() - t0) / 1000;
+    const say = t => { toast.textContent = t; toast.classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => toast.classList.remove('on'), 2600); };
+    const ell = (x, y, rx, ry, c, a0 = 0, a1 = TAU) => { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, rx, ry, 0, a0, a1); g.fill(); };
+    function block() { say('HONK! The goose pool found a block'); if (still) return; honkT = T(); const W = cv.clientWidth;
+      for (let i = 0; i < 46; i++) coins.push({ x: W * 0.2 + Math.random() * W * 0.6, y: -20 - Math.random() * 220, vy: 120 + Math.random() * 120, vx: (Math.random() - 0.5) * 30, s: Math.random() * 6, r: 6 + Math.random() * 4, note: Math.random() < 0.18 }); }
+    function task() { say('Your GPU finished a science task'); if (still) return; const now = T(), W = cv.clientWidth, H = cv.clientHeight, live = debris.filter(d => d.on), d = live[Math.floor(Math.random() * live.length)] || debris[0];
+      zapT = now; d.on = 0; d.back = now + 6; sat = { x: -0.1 };
+      for (let i = 0; i < 18; i++) { const a = Math.random() * TAU, v = 40 + Math.random() * 90; sparks.push({ x: d.x * W, y: d.y * H, vx: Math.cos(a) * v, vy: Math.sin(a) * v, l: 1, c: i % 3 ? '#7FC8B2' : '#F4B728' }); } }
+    function draw() {
+      const now = performance.now(), t = still ? 0 : (now - t0) / 1000, dt = Math.min(0.05, (now - last) / 1000); last = now;
+      const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W || !H) return;
+      if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); const ph = W < 520, wy = H * (ph ? 0.66 : 0.6), cx = W * 0.5;
+      // where the two boxes end and begin, so the umbrella and the dish stand in the open between them
+      if (!(tick++ % 60)) { const l = cv.parentNode.querySelector('.pst.l'), r = cv.parentNode.querySelector('.pst.r'); gap = [l ? l.offsetLeft + l.offsetWidth : 0, r ? r.offsetLeft : W]; }
+      // sky and sun, the debris the science tracks, two paper hills
+      g.fillStyle = '#F1E3CB'; g.fillRect(0, 0, W, H); ell(cx, H * 0.2, 46, 46, '#F7CF6A'); ell(cx, H * 0.2, 34, 34, '#F4B728');
+      for (const d of debris) { if (!d.on && t > d.back) d.on = 1; if (!d.on) continue; d.a += d.v * dt * 60; g.save(); g.translate((d.x + 0.01 * Math.sin(d.a)) * W, (d.y + 0.006 * Math.cos(d.a)) * H); g.rotate(d.a); g.fillStyle = '#5E5A66'; g.fillRect(-d.r, -d.r * 0.6, d.r * 2, d.r * 1.2); g.fillStyle = '#7FC8B2'; g.fillRect(d.r, -d.r * 0.3, d.r * 1.3, d.r * 0.6); g.restore(); }
+      for (const [c, up, amp, wl] of [['#E6D3B3', 58, 18, 120], ['#D9C6A8', 30, 10, 80]]) { g.fillStyle = c; g.beginPath(); g.moveTo(0, wy - up); for (let x = 0; x <= W + 30; x += 30) g.lineTo(x, wy - up - amp * Math.sin(x / wl + 1)); g.lineTo(W, wy); g.lineTo(0, wy); g.fill(); }
+      // the deck, with an umbrella and the radar dish (wide windows only)
+      const deck = wy - 14; g.fillStyle = '#FFFDF7'; g.fillRect(0, deck, W, 14); g.fillStyle = '#E6DCC8'; for (let x = 0; x < W; x += 28) g.fillRect(x, deck, 2, 14);
+      if (!ph) { const ux = Math.max(W * 0.3, gap[0] + 58), dx = Math.min(W * 0.7, gap[1] - 34), zap = t - zapT, um = ux + 64 < cx - 36, dish = dx - 30 > cx + 76;
+        if (um) { g.strokeStyle = '#2B2A3A'; g.lineWidth = 3; g.beginPath(); g.moveTo(ux, deck); g.lineTo(ux + 6, deck - 74); g.stroke(); }
+        for (let k = 0; um && k < 6; k++) { g.fillStyle = k % 2 ? '#FFFDF7' : '#E07A4F'; g.beginPath(); g.moveTo(ux + 6, deck - 80); g.arc(ux + 6, deck - 74, 58, Math.PI + k * Math.PI / 6, Math.PI + (k + 1) * Math.PI / 6); g.closePath(); g.fill(); }
+        if (dish) { g.fillStyle = '#44435A'; g.fillRect(dx - 4, deck - 40, 8, 40); g.save(); g.translate(dx, deck - 44); g.rotate(-0.6 + 0.15 * Math.sin(t * 0.7) + (zap < 0.6 ? 0.2 : 0)); ell(0, 0, 26, 12, '#FFFDF7', Math.PI, TAU); ell(0, 0, 26, 5, '#E6DCC8'); g.strokeStyle = '#2B2A3A'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -22); g.stroke(); ell(0, -24, 3.5, 3.5, '#E07A4F'); g.restore(); }
+        if (dish && zap < 0.6) { g.strokeStyle = `rgba(47,127,108,${0.6 - zap})`; g.lineWidth = 3; for (let k = 1; k < 4; k++) { g.beginPath(); g.arc(dx, deck - 68, k * 18 + zap * 80, -2.6, -1.2); g.stroke(); } } }
+      // the water, its wave lines and a lane rope
+      g.fillStyle = '#8FD3C4'; g.fillRect(0, wy, W, H - wy); g.fillStyle = '#7CC6B6'; g.fillRect(0, wy + (H - wy) * 0.55, W, H);
+      g.strokeStyle = 'rgba(255,253,247,.75)'; g.lineWidth = 2.5; for (let r = 0; r < 4; r++) { const y = wy + 12 + r * ((H - wy) / 4); g.beginPath(); for (let x = -20; x <= W + 20; x += 8) g.lineTo(x, y + 3 * Math.sin(x / 26 + t * (1.4 + r * 0.3) + r)); g.stroke(); }
+      if (!ph) for (let k = 0; k * 14 < W + 14; k++) ell(k * 14 + (t * 8) % 14 - 14, wy + (H - wy) * 0.78 + 2 * Math.sin(k + t * 2), 5, 3, k % 2 ? '#E07A4F' : '#FFFDF7');
+      rip = rip.filter(r => { r.a += dt; g.strokeStyle = `rgba(255,253,247,${Math.max(0, 0.9 - r.a)})`; g.lineWidth = 2; g.beginPath(); g.ellipse(r.x, r.y, 8 + r.a * 40, 3 + r.a * 12, 0, 0, TAU); g.stroke(); return r.a < 0.9; });
+      // the goose in his floaty: the back of the ring, him (cut off at the water), then the striped front
+      const bob = Math.sin(t * 1.8) * 4, gx = cx + (ph ? 0 : Math.sin(t * 0.25) * W * 0.05), S = ph ? 0.78 : 1, gy = wy + 40 * S + bob, hk = Math.max(0, 1 - (t - honkT) / 1.3), ry = wy + 6 + bob;
+      ell(gx, ry, 62 * S, 20 * S, '#B9532B', Math.PI, TAU);
+      g.save(); g.beginPath(); g.rect(0, 0, W, ry + 4); g.clip();
+      GOOSE_MASCOT.drawMascot(g, gx, gy, { run: 0, T: t, stride: 0, face: 1, dir: 1, rear: 0, honk: hk, open: hk > 0 ? Math.min(0.28, hk * 0.6) : 0.15 * Math.max(0, Math.sin(t * 3)) ** 8, squat: 0, size: S, loot: -1 }, COL);
+      g.restore();
+      for (let k = 0; k < 8; k++) { g.fillStyle = k % 2 ? '#FFFDF7' : '#E07A4F'; g.beginPath(); g.ellipse(gx, ry, 64 * S, 22 * S, 0, k * Math.PI / 8, (k + 1) * Math.PI / 8); g.ellipse(gx, ry, 40 * S, 10 * S, 0, (k + 1) * Math.PI / 8, k * Math.PI / 8, true); g.closePath(); g.fill(); }
+      g.strokeStyle = 'rgba(255,253,247,.8)'; g.lineWidth = 2; g.beginPath(); g.ellipse(gx, ry + 20 * S, 70 * S, 6, 0, 0.2, Math.PI - 0.2); g.stroke();
+      if (sat) { sat.x += dt * 0.22; g.save(); g.translate(sat.x * W, H * 0.12 + Math.sin(sat.x * 6) * 10); g.rotate(0.2); g.fillStyle = '#2F7F6C'; g.fillRect(-22, -4, 14, 8); g.fillRect(8, -4, 14, 8); g.fillStyle = '#FFFDF7'; g.fillRect(-7, -6, 14, 12); g.fillStyle = '#E07A4F'; g.fillRect(-2, -9, 4, 3); g.restore(); if (sat.x > 1.15) sat = null; }
+      sparks = sparks.filter(s => { s.l -= dt * 1.4; s.x += s.vx * dt; s.y += s.vy * dt; g.globalAlpha = Math.max(0, s.l); g.fillStyle = s.c; g.fillRect(s.x - 2, s.y - 2, 4, 4); g.globalAlpha = 1; return s.l > 0; });
+      coins = coins.filter(c => { c.vy += 200 * dt; c.y += c.vy * dt; c.x += c.vx * dt; c.s += dt * 8; if (c.y > wy + 4) { rip.push({ x: c.x, y: wy + 8 + Math.random() * 20, a: 0 }); return false; }
+        g.save(); g.translate(c.x, c.y); if (c.note) { g.rotate(Math.sin(c.s) * 0.5); g.fillStyle = '#7FC8B2'; g.fillRect(-12, -6, 24, 12); ell(0, 0, 3.5, 3.5, '#2F7F6C'); } else { const w = Math.abs(Math.cos(c.s)) * c.r + 1; ell(0, 0, w, c.r, '#C98A0C'); ell(0, 0, Math.max(0.5, w - 2), c.r - 2, '#F4B728'); } g.restore(); return true; });
+    }
+    const loop = () => { draw(); raf = requestAnimationFrame(loop); };
+    if (still) draw(); else raf = requestAnimationFrame(loop);
+    return { block, task, draw: () => { if (still) draw(); }, stop: () => { cancelAnimationFrame(raf); clearTimeout(sayT); } };
+  }
+  return { view, wire, minerSheet, block: () => { if (P.x && P.scene) pull(true); } };
+})();

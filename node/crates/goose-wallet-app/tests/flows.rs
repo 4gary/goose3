@@ -179,6 +179,14 @@ fn mini_and_full_wallets_mine_and_send() {
         ok(mini.call("wallet.balance", &json!({})))["source"],
         "reported by the pool"
     );
+    // the Pool tab's numbers come from the pool: this wallet is in the list under its goose1 address
+    let ps = ok(mini.call("pool.stats", &json!({})));
+    assert!(ps["miners"].as_u64().unwrap() >= 1 && ps["shares"]["all"].as_u64().unwrap() >= 1, "{ps}");
+    let me = ps["list"].as_array().unwrap().iter().find(|m| m["you"] == json!(true)).expect("this wallet is listed");
+    assert_eq!(me["address"], made["address"], "{ps}");
+    assert!(me["shares"]["day"].as_u64().unwrap() >= 1, "{ps}");
+    // a pool that has not read where team 79 stands (a test chain's pool never asks) says so
+    assert_eq!(ok(mini.call("pool.team", &json!({}))), json!({"ok": true, "ready": false}));
 
     // the Kessler link: the signed request goes to the fetcher, which says the code is not seen yet
     let st = ok(mini.call("science.link", &json!({"user_id": 4242})));

@@ -80,6 +80,16 @@ for "none".
 | `chain.block` | `height` or `id` (64 hex digits) | the block `{id, height, time, miner, tx_count, prev, confirmations, size_bytes, txs}`; each of `txs` is `{id, kind ("send" or "admin"), from, to, amount_goose, fee_goose, height, block}` (`from` and `to` are null for "admin"). Error "No such block on the chain." |
 | `chain.tx` | `id` (64 hex digits) | `{id, status}` with `status` "mined" (then also the send's fields as in `chain.block`, `time` and `confirmations`), "waiting" (the node has it, no block yet) or "unknown" |
 
+### The goose pool (its own numbers, read only)
+
+Both are asked of the goose pool (`pool_url`), in light mode and with the wallet's own node; a wallet without a pool
+answers an error in words. Only numbers reach the screens. Days are UTC days; "week" is the last 7 with today.
+
+| name | args | answer |
+|---|---|---|
+| `pool.stats` | | the pool's `GET /pool/stats`: `time`, `hashrate` (hashes a second), `miners` (addresses with shares in the pay window), `sessions`, `miners_all_time`, `window_shares`, `blocks_found`, `shares` and `blocks` as `{day, week, all}`, and `list`: up to 200 miners (this wallet's own line is always among them when the pool lists it), each `{address (goose1...), you (bool: this wallet), shares, blocks (both {day, week, all}), uptime ({day, week}, each 0 to 1), last_share (time, 0 for none)}` |
+| `pool.team` | | the pool's `GET /pool/team`, where Kessler@Home team 79 stands: `ready` (false while the pool has not read the numbers, or has no such call; then nothing else), `team` (79), `rank` (by total credit, 1 is the most), `rank_recent` (by recent average credit), `teams` (how many there are), `credit`, `recent_credit`, `gap_ahead` (credit the team one place up has more, or null), `created` (when the team was made, or null), `updated` (when the pool read them), `first` (the pool's first daily sample, or null) and `history` (its newest daily samples, 60 at most, oldest first), each `{day (UTC day number), rank, teams, credit}`. The pool reads the project's public statistics itself, about once an hour: the wallet never asks the statistics site for this |
+
 ### Settings (mining intensity, the proxy, mining at start, and the wallet's own node)
 
 | name | args | answer |
@@ -188,6 +198,8 @@ screen shows `note` plainly and offers nothing to click.
 ## Rules for the screens
 
 - Every tab has the goose on it. Words: "mining" (never "pecking"), "science vault", "goose pool".
+- The Pool tab only shows: it never switches science or mining. What the pool does not serve yet is marked COMING.
+  Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.
 - Never show a full secret anywhere but the words screen; never put a password or the words in a URL,
   `localStorage` or a log.

@@ -193,6 +193,31 @@ struct Inner {
 
 /// Sends on their way at once: a node keeps at most 16 waiting per sender (07 §4).
 pub const ON_ITS_WAY_MAX: usize = 16;
+/// `pool.stats` lists this many miners at most (and always this wallet's own line).
+pub const POOL_LIST_MAX: usize = 200;
+/// `pool.team` hands on this many of the newest daily samples.
+pub const POOL_DAYS_MAX: usize = 60;
+/// A whole number from a pool's answer, no larger than a screen can show exactly; anything else reads 0.
+fn count(v: &Value) -> u64 {
+    v.as_u64().unwrap_or(0).min((1 << 53) - 1)
+}
+
+/// `{day, week, all}` of whole numbers from a pool's answer.
+fn three(v: &Value) -> Value {
+    json!({"day": count(&v["day"]), "week": count(&v["week"]), "all": count(&v["all"])})
+}
+
+/// One miner of the pool's list: its address as goose1 text, `you` for this wallet's own. None when the pool's
+/// line has no address that reads.
+fn pool_miner(m: &Value, mine: Option<&str>) -> Option<Value> {
+    let a: goose_rules::hash::Addr = goose_rules::codec::from_hex(m["addr"].as_str()?).ok()?.try_into().ok()?;
+    let address = goose_wallet::addr::encode(&a);
+    let part = |v: &Value| v.as_f64().filter(|x| (0.0..=1.0).contains(x)).unwrap_or(0.0);
+    Some(json!({"you": mine == Some(address.as_str()), "address": address, "shares": three(&m["shares"]),
+        "blocks": three(&m["blocks"]), "uptime": {"day": part(&m["uptime"]["day"]), "week": part(&m["uptime"]["week"])},
+        "last_share": count(&m["last_share"])}))
+}
+
 /// Why a send to the wallet's own address is not quoted or sent.
 const OWN_ADDRESS: &str = "that is this wallet's own address: you cannot send GOOSE to yourself";
 /// A fee over this many times the smallest fee needs `fee_high_ok` (a typo guard).
@@ -466,6 +491,8 @@ impl Backend {
             "chain.blocks" => self.chain_blocks(args),
             "chain.block" => self.chain_block(args),
             "chain.tx" => self.chain_tx(args),
+            "pool.stats" => self.pool_stats(),
+            "pool.team" => self.pool_team(),
             "settings.get" => self.settings_get(),
             "settings.set" => self.settings_set(args),
             "science.status" => self.science_status(),
@@ -1225,6 +1252,63 @@ impl Backend {
             Some("waiting") => Ok(json!({"id": id, "status": "waiting"})),
             _ => Ok(json!({"id": id, "status": "unknown"})),
         }
+    }
+
+    // ------------------------------------------------------------------ the goose pool's own numbers (read only)
+    /// One of the pool's read-only pages, asked of the goose pool whichever node the wallet uses. These pages
+    /// are made for web pages too and carry fractions, which the node's own strict reader refuses, so the
+    /// answer (at most 1 MiB) is read as plain JSON. None when the pool has no such page (404).
+    fn pool_page(&self, path: &str) -> Result<Option<Value>, String> {
+        let url = lock(&self.inner).settings.pool_url.clone();
+        if url.is_empty() {
+            return Err("this wallet has no goose pool".into());
+        }
+        self.pool_url_ok(&url)?;
+        let (scheme, host, port) = goose_node::net::wire::peer_address(&url).ok_or("the pool's address does not read")?;
+        let lim = goose_node::net::limits::NetLimits::default();
+        let (status, body, _) = goose_node::net::client::fetch_bytes(&scheme, &host, port, path, 1 << 20, &lim)
+            .map_err(|e| format!("the goose pool did not answer: {e}"))?;
+        match (status, serde_json::from_slice::<Value>(&body)) {
+            (200, Ok(v)) if v.is_object() => Ok(Some(v)),
+            (404, _) => Ok(None),
+            _ => Err("the goose pool's answer does not read".into()),
+        }
+    }
+
+    /// `pool.stats`: the pool's `GET /pool/stats`, as numbers only (nothing else the pool says reaches a screen).
+    fn pool_stats(&self) -> R {
+        let o = self.pool_page("/pool/stats")?.ok_or("this goose pool does not serve its numbers")?;
+        let mine = lock(&self.inner).keys.as_ref().map(|k| k.address());
+        let list: Vec<Value> = o["miners"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|m| pool_miner(m, mine.as_deref())).enumerate())
+            .map(|a| a.filter(|(i, m)| *i < POOL_LIST_MAX || m["you"] == json!(true)).map(|(_, m)| m).collect())
+            .unwrap_or_default();
+        let p = &o["pool"];
+        Ok(json!({"time": count(&o["time"]), "hashrate": count(&p["hashrate"]), "miners": count(&p["miners"]),
+            "sessions": count(&p["sessions"]), "miners_all_time": count(&p["miners_all_time"]),
+            "window_shares": count(&p["window_shares"]), "blocks_found": count(&p["blocks_found"]),
+            "shares": three(&p["shares"]), "blocks": three(&p["blocks"]), "list": list}))
+    }
+
+    /// `pool.team`: the pool's `GET /pool/team` (where Kessler@Home team 79 stands), as numbers only. A pool
+    /// that has no such call yet, or has not read the numbers, reads `ready` false.
+    fn pool_team(&self) -> R {
+        let Some(o) = self.pool_page("/pool/team")?.filter(|o| o["ready"] == json!(true)) else {
+            return Ok(json!({"ready": false}));
+        };
+        // a day's sample; one with no day or no place is left out
+        let day = |d: &Value| {
+            let (day, rank) = (count(&d["day"]), count(&d["rank"]));
+            (day > 0 && rank > 0).then(|| json!({"day": day, "rank": rank, "teams": count(&d["teams"]), "credit": count(&d["credit"])}))
+        };
+        let all: Vec<Value> = o["history"].as_array().map(|a| a.iter().filter_map(day).collect()).unwrap_or_default();
+        let history = &all[all.len().saturating_sub(POOL_DAYS_MAX)..];
+        Ok(json!({"ready": true, "team": crate::kessler::TEAM, "rank": count(&o["rank"]), "rank_recent": count(&o["rank_recent"]),
+            "teams": count(&o["teams"]), "credit": count(&o["credit"]), "recent_credit": count(&o["recent_credit"]),
+            "gap_ahead": o["gap_ahead"].as_u64().map(|_| count(&o["gap_ahead"])), "created": o["created"].as_u64().map(|_| count(&o["created"])),
+            "updated": count(&o["updated"]),
+            "first": day(&o["first"]), "history": history}))
     }
 
     // ------------------------------------------------------------------ settings
