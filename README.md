@@ -4,9 +4,9 @@ Goose3 is a small proof-of-work coin with a light, private wallet. It is mined o
 work for every miner) and also pays for GPU science done for Kessler@Home. Sends are signed with ML-DSA-44
 (post-quantum signatures). The wallet is one small app: light mode by default, with a "Run my own node" switch.
 
-**Status: test network. Goose3 has not launched.** The launch values (first block time, chain id, launch keys) are
-not in this repository yet; a release will say so when they are. Until then every network here is a test network and
-its coins have no value.
+**Status: Goose3 is live as a test network.** Its first block time was 2026-12-04 09:30:00 UTC (pinned in
+`node/crates/goose-rules/src/pinned.rs`) and wallet 1.0.0 is released and signed. It is still a test network: its coins
+have no value, and nothing here is a mainnet.
 
 ## What is here
 
@@ -34,7 +34,7 @@ pinned source in `node/vendor` (git submodules, checked against `node/vendor/PIN
     node/target/release/goosenode --net goosecoin-3 --data ./goose3-data --peer https://seed.goose3.plzgib.info
 
 `--mine ADDRESS --threads N` mines to an address; `goosenode --help` lists every option. goosecoin-3 starts only in
-a build that has its first time pinned (spec 06 §2, set at launch); before that, use `--net goosecoin-3-test`.
+a build that has its first time pinned (spec 06 §2); for local testing without it, use `--net goosecoin-3-test`.
 
 Public services of goosecoin-3:
 
@@ -47,8 +47,8 @@ Public services of goosecoin-3:
 
     node/target/release/goosecoin-wallet
 
-There are no signed Goose3 releases yet. When there are, every release is in a public, signed, append-only log and a
-wallet waits 20 minutes before it installs one, so testers have it within the hour ([node/docs/RELEASES.md](node/docs/RELEASES.md)).
+Wallet 1.0.0 is the first signed release: see [Releases](https://github.com/4gary/goose3/releases). Every release is in
+a public, signed, append-only log and a wallet waits 20 minutes before it installs one, so testers have it within the hour ([node/docs/RELEASES.md](node/docs/RELEASES.md)).
 
 ## The wallet's promises
 
