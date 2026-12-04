@@ -1,8 +1,9 @@
 //! The wallet's own updates (g's release key hardening, card 08:46 UTC 12-02), with the rules of
-//! [`goose_update`]: every release must be in the public release log, an automatic install waits a day
+//! [`goose_update`]: every release must be in the public release log, an automatic install waits 20 minutes
 //! from when this wallet first saw it (the person can click "Update now"), and what is installed is
-//! exactly the signed file. The new program is put in place and starts next time: the wallet never
-//! restarts itself.
+//! exactly the signed file. The new program is put in place, and the wallet restarts into it once it is
+//! idle: no send on its way, and not a password wallet that is open (a restart would lock it). Mining and
+//! science carry on as they were; science that was off stays off (crate::backend, `restart.json`).
 //!
 //! Only release builds update themselves (built with `GOOSE_UPDATES=on`). A build from source makes no
 //! update request at all. Requests go through the proxy setting like everything else (docs/RELEASES.md).
@@ -16,8 +17,10 @@ use goose_node::net::limits::NetLimits;
 use goose_update::{official, Checkpoint, Decision, Installed, Key, Log, Seen, Version};
 use serde_json::{json, Value};
 
-/// How often the wallet looks at the log (and the first look, this long after start).
-pub const CHECK_SECONDS: u64 = 6 * 3600;
+/// How often the wallet looks at the log (and the first look, this long after start). With the 20-minute wait,
+/// a published release is installed within the hour: the log append and GitHub's 5-minute cache (about 10
+/// minutes), one look to see it, the wait, one more look to install it.
+pub const CHECK_SECONDS: u64 = 10 * 60;
 pub const FIRST_CHECK_SECONDS: u64 = 120;
 /// "Check now" at most this often.
 pub const MANUAL_GAP_SECONDS: u64 = 60;
@@ -228,6 +231,17 @@ impl Updater {
                "update_now": s.state == "waiting" && s.hand_ok})
     }
 
+    /// A new version was put in place by this run: the wallet restarts into it when it is idle
+    /// ([`crate::backend::Backend::restart_due`]).
+    pub fn restart_wanted(&self) -> bool {
+        self.on && lock(&self.installed).is_some()
+    }
+
+    /// The program this run started from, where an update is put: what a restart starts.
+    pub fn program(&self) -> Option<PathBuf> {
+        self.exe.clone()
+    }
+
     /// True once after the status changed (the backend sends the `update` event).
     pub fn take_changed(&self) -> bool {
         self.changed.swap(false, Ordering::AcqRel)
@@ -242,7 +256,7 @@ impl Updater {
         }
     }
 
-    /// From the backend's tick: a look at the log every 6 hours, in the background.
+    /// From the backend's tick: a look at the log every 10 minutes, in the background.
     pub fn tick(self: &Arc<Self>) {
         if self.on && now() >= self.last.load(Ordering::Acquire) + CHECK_SECONDS {
             self.start(false);
@@ -257,7 +271,7 @@ impl Updater {
         self.status()
     }
 
-    /// `update.now`: the person clicked "Update now": install the newest release without the day's wait.
+    /// `update.now`: the person clicked "Update now": install the newest release without the 20-minute wait.
     pub fn install_now(self: &Arc<Self>) -> Result<Value, String> {
         if !self.on {
             return Err(lock(&self.st).note.clone());
@@ -276,7 +290,7 @@ impl Updater {
             );
         }
         if latest.is_some() && latest == lock(&self.installed).map(|v| v.to_string()) {
-            return Err("that version is already installed: it starts the next time you open the wallet".into());
+            return Err("that version is already installed: the wallet restarts into it when no send is on its way".into());
         }
         match latest {
             Some(v) => *lock(&self.by_hand) = Some(v),
@@ -394,7 +408,7 @@ impl Updater {
             } => {
                 let v = release.version.to_string();
                 let note = if hand_ok {
-                    format!("Version {v} is in the public release log. It installs by itself a day after this wallet first saw it, or now if you click Update now.")
+                    format!("Version {v} is in the public release log. It installs by itself 20 minutes after this wallet first saw it, or now if you click Update now.")
                 } else {
                     format!("Version {v} is signed by a new release key. After a key move every wallet waits a week before installing, so people have time to check the move was real.")
                 };
@@ -419,7 +433,7 @@ impl Updater {
                 s.state = "installed";
                 s.latest = Some(v.clone());
                 s.ready_at = None;
-                s.note = format!("Version {v} is installed and checked. It starts the next time you open the wallet.");
+                s.note = format!("Version {v} is installed and checked. The wallet restarts into it when no send is on its way (mining and science carry on as they were).");
             });
             return Ok(());
         }
@@ -462,7 +476,7 @@ impl Updater {
         self.set(|s| {
             s.state = "installed";
             s.ready_at = None;
-            s.note = format!("Version {v} is installed and checked. It starts the next time you open the wallet.");
+            s.note = format!("Version {v} is installed and checked. The wallet restarts into it when no send is on its way (mining and science carry on as they were).");
         });
         Ok(())
     }

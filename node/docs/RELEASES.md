@@ -1,8 +1,10 @@
-# Releases of the Goose3 wallet: the public log and the one-day wait
+# Releases of the Goose3 wallet: the public log and the wait
 
 g's decision (card, 2026-12-02 08:46 UTC): the release key moves to a hardware key or an offline device,
-**every release goes in a public log**, and **wallets wait one day before installing an update by
-themselves** unless the person clicks "Update now". This page is the format and the rules. The key move is
+**every release goes in a public log**, and **wallets wait before installing an update by
+themselves** unless the person clicks "Update now". The wait was one day; for the launch the maintainer
+set it to **20 minutes, with a look at the log every 10 minutes**, so testers have a new release within the
+hour (2026-12-04). A release key move still waits a week. This page is the format and the rules. The key move is
 [RELEASE-KEY.md](RELEASE-KEY.md).
 
 ## Why
@@ -18,8 +20,10 @@ only some of them. The log and the wait change that:
   log, measured on its own clock (the time written in the log is not trusted, so it cannot be backdated).
   In that day g, anyone watching the log, or the community can raise the alarm, and g can publish a
   `withdraw` line: no wallet then installs that release, even by clicking.
-- **The person stays in charge.** "Update now" skips the wait, never the checks. The wallet never restarts
-  itself: a new version starts the next time the person opens it.
+- **The person stays in charge.** "Update now" skips the wait, never the checks. Once a new version is in
+  place, the wallet restarts into it only when it is idle (no send on its way or being made, and not an open
+  password wallet, which a restart would lock), and mining and science carry on as they were: science that
+  was off or paused stays that way (maintainer, 2026-12-04; it used to wait for the next open).
 - **A key move waits a week, and needs the recovery key.** A `key` line may be signed only by a separate
   recovery key (kept offline, used for nothing else) once g has made one, so a stolen release key cannot
   move the log to its thief's key. And a release signed by a newly moved key waits a week from when the
@@ -66,7 +70,7 @@ Anyone can check the whole log with standard tools or with:
 
 ## What a wallet checks (node/crates/goose-update)
 
-At most every 6 hours (first 2 minutes after it starts), through the proxy setting like every other
+Every 10 minutes (first 2 minutes after it starts), through the proxy setting like every other
 request, and only in release builds (a build from source makes no update request at all):
 
 1. Reads the log and checks every line from 0: its signature by the key in force (the recovery key for
@@ -80,9 +84,9 @@ request, and only in release builds (a build from source makes no update request
    The log must also hold the lines the running version was made after (its checkpoint, below), and a key
    move inside them is already trusted: a fresh install does not wait a week for an old move.
 3. Picks the newest release above the running version that is not withdrawn. If this wallet first saw it
-   less than a day ago, it waits (the screen shows when it will install, and an "Update now" button).
+   less than 20 minutes ago, it waits (the screen shows when it will install, and an "Update now" button).
    "First saw" is never earlier than the line's own time, so a computer whose clock is far behind cannot
-   start the day in the past. A clock pushed far ahead can still shorten the wait: that is a limit.
+   start the wait in the past. A clock pushed far ahead can still shorten the wait: that is a limit.
 4. Fetches the release's `goosecoin-wallet-manifest.json` and its `.sig` from
    `https://github.com/4gary/goose3/releases/download/<tag>/`: the manifest must hash to the log line's
    `manifest_sha256`, carry the signature of the key that signed that line, name the same version and tag,
@@ -90,8 +94,8 @@ request, and only in release builds (a build from source makes no update request
 5. Downloads the program (`goosecoin-wallet-linux-x86_64` or `goosecoin-wallet-windows-x86_64`, the bare
    program, so no unpacking code is needed), checks its size and SHA-256 against the manifest, writes it
    beside the running program under a new random name (never through a file or link already there, so two
-   wallets run from one program never meet), syncs it, reads it back, and renames it into place. It starts
-   next time.
+   wallets run from one program never meet), syncs it, reads it back, and renames it into place. The wallet
+   then restarts into it when it is idle (above).
    A folder the wallet cannot write (a system install) is found before anything is downloaded.
 6. At the first look after the next start, the program put in place must say it is (at least) the version
    it was installed as. If it says an older one while the file is still exactly what was written, the
@@ -158,7 +162,7 @@ versions make two different programs. It runs on every PR that touches it; a tag
 
    Then the append job checks the line and every file once more and appends it. The checking tool comes
    from the default branch, not from the tagged commit. From that moment wallets see it, and install it by
-   themselves a day later. If a check fails, nothing is appended: fix the release (or withdraw it) and run
+   themselves 20 minutes later (within the hour, counting the log append, GitHub's cache and the 10-minute looks). If a check fails, nothing is appended: fix the release (or withdraw it) and run
    the workflow by hand with the tag.
 
 **Pulling a release back** during its day: `prepare withdraw --version 3.0.1 --why "..."`, sign the line,
@@ -169,8 +173,8 @@ then run the `release-log` workflow by hand (Actions, release-log, Run workflow)
 ## Limits (said plainly)
 
 - A thief with the release key could still publish a bad release, in the open, and wallets would install
-  it a day later unless someone notices and g withdraws it (g still has the key too, so g can). The log
-  makes that loud; it cannot make it impossible. Watching the log is part of the chain-watch work (anyone
+  it 20 minutes later (the launch setting; it was a day) unless someone notices and g withdraws it in that
+  time (g still has the key too, so g can). The log makes that loud; it cannot make it impossible. Watching the log is part of the chain-watch work (anyone
   can: `verify` prints every line).
 - The log lives on GitHub. Someone who controls GitHub could show one wallet a log nobody else sees; that
   wallet only notices if it had seen the real log before. A second copy of the log elsewhere, which

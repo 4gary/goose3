@@ -35,7 +35,7 @@ be unlocked first), "no_wallet" (there is none yet), or null.
 
 | name | args | answer |
 |---|---|---|
-| `app.info` | | `edition` ("mini": light mode, no node; "full": the wallet's own node. One app: it changes when `own_node` is switched, so read it again after a switch), `version`, `net` ("goosecoin-3-test" until launch), `wallet` ("none", "locked" or "open"), `protected` (bool, the key file has a password), `passphrase` (bool), `address` (or null when there is no wallet), `links` (`{kessler_team, source, explorer}`: the only links `app.open_link` opens) |
+| `app.info` | | `edition` ("mini": light mode, no node; "full": the wallet's own node. One app: it changes when `own_node` is switched, so read it again after a switch), `version`, `net` ("goosecoin-3" by default; "goosecoin-3-test" in a build without the launch pin), `wallet` ("none", "locked" or "open"), `protected` (bool, the key file has a password), `passphrase` (bool), `address` (or null when there is no wallet), `links` (`{kessler_team, source, explorer}`: the only links `app.open_link` opens) |
 | `app.open_link` | `url` | opens one of `app.info`'s `links` in the person's own browser |
 
 ### The wallet
@@ -147,10 +147,14 @@ turn science on. The wallet never makes or changes a Kessler account.
 
 ### Updates (the public release log, node/docs/RELEASES.md)
 
-The wallet installs only releases that are in the public release log, and by itself only a day after it
-first saw one there. The person can install sooner with "Update now"; every check still applies. A new
-version starts the next time the wallet opens: the wallet never restarts itself. A build from source
-does not update itself (`state` "off") and makes no update request.
+The wallet installs only releases that are in the public release log, and by itself only 20 minutes after it
+first saw one there (it looks every 10 minutes, so a new release is installed within the hour). The person
+can install sooner with "Update now"; every check still applies. Once a new version is installed (`state`
+"installed"), the wallet restarts into it by itself when it is idle: no send on its way or being made, and
+not a password wallet that is open (the restart would lock it; that one restarts when it is locked or
+closed). Mining and science carry on as they were: science resumes only if the person's switch was on
+and not paused, never science that was off (`restart.json` in the data folder, read once by the next
+start). A build from source does not update itself (`state` "off") and makes no update request.
 
 | name | args | answer |
 |---|---|---|

@@ -103,6 +103,8 @@ pub struct Backend {
     /// The person just turned science on or resumed it (`science.set`), and no look has taken that in yet: a look
     /// on the science thread in between must not read the wallet's earlier stop as still standing.
     science_resume: AtomicBool,
+    /// This start is a restart into an update and mining was on: it starts again when the wallet opens.
+    restart_mining: AtomicBool,
     /// The science thread could not be started: the tick looks at science instead.
     science_in_tick: AtomicBool,
     /// The wallet's own updates: the public release log and the day's wait (crate::update).
@@ -184,6 +186,34 @@ pub const FEE_HIGH_TIMES: u64 = 100;
 pub const RESEND_SECONDS: u64 = 60;
 /// An account nonce above this is no real account's: the answer is refused.
 pub const NONCE_BELIEVABLE: u64 = 1 << 48;
+
+/// What a restart into an update leaves in the data folder for the next start: when, and whether mining and
+/// science were on (crate::update). Read once and removed at the next start.
+pub const RESTART_FILE: &str = "restart.json";
+/// A restart note older than this is not from the restart that just happened: the start ignores it, and
+/// science stays stopped as after any quit.
+pub const RESTART_FRESH_SECONDS: u64 = 600;
+
+/// Whether a wallet whose update is in place may restart into it now: never while a send is on its way or
+/// being made, and never when it would lock an open password wallet (mining stops until the password is typed).
+pub fn restart_ok(installed: bool, sending: bool, would_lock: bool) -> bool {
+    installed && !sending && !would_lock
+}
+
+/// The restart note at the next start, then removed: `(mining, science)`, or None when there is none or it
+/// is not fresh.
+fn take_restart_note(data: &std::path::Path) -> Option<(bool, bool)> {
+    let f = data.join(RESTART_FILE);
+    let bytes = std::fs::read(&f).ok()?;
+    let _ = std::fs::remove_file(&f);
+    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    let t = v["time"].as_u64()?;
+    let n = now();
+    if t > n || n - t > RESTART_FRESH_SECONDS {
+        return None;
+    }
+    Some((v["mining"].as_bool() == Some(true), v["science"].as_bool() == Some(true)))
+}
 
 type R = Result<Value, String>;
 
@@ -330,6 +360,11 @@ impl Backend {
             crate::update::enabled(),
         );
         let watch = crate::science::Watch::with_bundle(crate::bundle::Bundle::find());
+        // a restart into an update: mining and science carry on as they were. Science resumes only if the
+        // person's own switch still says on (never a pause, never science that was off).
+        let note = take_restart_note(&cfg.data);
+        let science_again = note.is_some_and(|(_, sci)| sci) && settings.gpu_on && settings.paused_until == 0;
+        let mining_again = note.is_some_and(|(m, _)| m);
         Ok(Arc::new(Backend {
             file: cfg.data.join("wallet.key"),
             inner: Mutex::new(Inner {
@@ -352,7 +387,8 @@ impl Backend {
             science: Arc::new(Mutex::new(watch)),
             account: crate::account::Account::new(),
             closed: AtomicBool::new(false),
-            science_resume: AtomicBool::new(false),
+            science_resume: AtomicBool::new(science_again),
+            restart_mining: AtomicBool::new(mining_again),
             science_in_tick: AtomicBool::new(false),
             update,
             link: Arc::new(Mutex::new(Link::default())),
@@ -617,6 +653,8 @@ impl Backend {
             i.signin_until = 0;
             i.settings.start_mining
         };
+        // a restart into an update with mining on: mining carries on
+        let start = start | self.restart_mining.swap(false, Ordering::SeqCst);
         if start {
             let _ = self.apply_mining(true, None);
         }
@@ -1907,6 +1945,41 @@ impl Backend {
         if let Some(f) = self.full() {
             f.stop();
         }
+    }
+
+    /// The update is in place and the wallet is idle (see [`restart_ok`]): time to restart into it.
+    pub fn restart_due(&self) -> bool {
+        if self.closed.load(Ordering::SeqCst) || !self.update.restart_wanted() {
+            return false;
+        }
+        let Ok(_making_one) = self.sending.try_lock() else { return false };
+        let (sending, open) = {
+            let i = lock(&self.inner);
+            (i.activity.items.iter().any(|x| x.kind == "sent" && x.status.is_pending()), i.keys.is_some())
+        };
+        let protected = open
+            && std::fs::read_to_string(&self.file)
+                .ok()
+                .and_then(|t| keyfile::read_head(&t).ok())
+                .is_none_or(|h| h.protected);
+        restart_ok(true, sending, protected)
+    }
+
+    /// The program a restart starts: where the update was put.
+    pub fn restart_program(&self) -> Option<PathBuf> {
+        self.update.program()
+    }
+
+    /// Quits for a restart into an update: notes whether mining and science were on (`restart.json`, read by
+    /// the next start), then quits as [`Backend::close`] does, science stopped first.
+    pub fn close_for_restart(&self) {
+        let (mining, science) = {
+            let i = lock(&self.inner);
+            (i.mining_on, i.settings.gpu_on && i.settings.paused_until == 0)
+        };
+        let note = json!({"time": now(), "mining": mining, "science": science});
+        let _ = goose_update::save(&self.cfg.data.join(RESTART_FILE), (note.to_string() + "\n").as_bytes());
+        self.close();
     }
 
     /// The wallet quits: science is stopped first and for good, then the settings are saved, then the engines

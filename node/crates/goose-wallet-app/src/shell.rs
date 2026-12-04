@@ -77,6 +77,8 @@ enum Ui {
     /// app.quit was asked: the window goes at once, while mining, science and the node stop behind it
     Hide,
     Quit(i32),
+    /// An update is in place and the wallet is idle: quit and start the new program (crate::update)
+    Restart,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -364,6 +366,11 @@ fn run(backend: Arc<Backend>, smoke: bool) -> i32 {
                 return;
             }
         }
+        // a new version is in place and no send is on its way: restart into it (never in --smoke)
+        if !smoke && b.restart_due() {
+            let _ = p.send_event(Ui::Restart);
+            return;
+        }
         std::thread::sleep(Duration::from_secs(3));
     });
     if smoke {
@@ -394,6 +401,19 @@ fn run(backend: Arc<Backend>, smoke: bool) -> i32 {
                 let _ = webview.evaluate_script(&js);
             }
             Event::UserEvent(Ui::Hide) => window.set_visible(false),
+            // the update's restart: mining and science noted (restart.json) and stopped as a quit stops them,
+            // then the new program starts with the same arguments and carries on where this one was
+            Event::UserEvent(Ui::Restart) => {
+                window.set_visible(false);
+                let program = backend.restart_program();
+                backend.close_for_restart();
+                if let Some(p) = program {
+                    if let Err(e) = std::process::Command::new(&p).args(std::env::args_os().skip(1)).spawn() {
+                        eprintln!("the new version did not start ({e}): open the wallet again");
+                    }
+                }
+                std::process::exit(0);
+            }
             // app.quit (the wallet is closed already; closing twice is harmless) or the smoke test
             Event::UserEvent(Ui::Quit(code)) => {
                 *flow = ControlFlow::ExitWithCode(code);

@@ -203,13 +203,13 @@ fn the_wait_is_one_day_from_when_this_wallet_first_saw_it() {
 
 #[test]
 fn a_clock_behind_the_log_counts_from_the_line_s_time() {
-    // a computer whose clock says 1970 (a dead clock battery) must not start the day in the past
+    // a computer whose clock says 1970 (a dead clock battery) must not start the wait in the past
     let log = first_lines(2);
     let mut seen = Seen::default();
     seen.record(&log, 5);
     let line_time = log.entries[1].time;
     assert_eq!(seen.first_seen["1.0.1"], line_time);
-    match decide(&log, &seen, v("1.0.0"), line_time + 3600, false) {
+    match decide(&log, &seen, v("1.0.0"), line_time + DELAY_SECONDS / 2, false) {
         Decision::Waiting { ready_at, .. } => assert_eq!(ready_at, line_time + DELAY_SECONDS),
         d => panic!("{d:?}"),
     }
@@ -480,7 +480,7 @@ fn after_a_thousand_releases_the_newest_still_installs_after_its_day() {
     all.record(&log, 7);
     assert_eq!(all.first_seen.len(), 1002);
     assert_eq!(Seen::from_bytes(all.to_json().to_string().as_bytes()).unwrap(), all);
-    // looks six hours apart, update.json read back between them as the app does: the day counts down
+    // looks ten minutes apart, update.json read back between them as the app does: the wait counts down
     let t0 = 2_000_000_000u64;
     let mut seen = Seen::default();
     let mut t = t0;
@@ -492,7 +492,7 @@ fn after_a_thousand_releases_the_newest_still_installs_after_its_day() {
             d => panic!("{d:?}"),
         }
         seen = Seen::from_bytes(serde_json::to_string_pretty(&seen.to_json()).unwrap().as_bytes()).unwrap();
-        t += 6 * 3600;
+        t += 10 * 60;
     }
     seen.take_in(&log, t, None).unwrap();
     assert!(matches!(
