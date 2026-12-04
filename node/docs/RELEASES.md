@@ -35,7 +35,6 @@ A text file, `goosecoin-wallet.log`, on the repository's `release-log` branch
 (<https://github.com/4gary/goose3/blob/release-log/goosecoin-wallet.log>), which wallets read from
 `https://raw.githubusercontent.com/4gary/goose3/release-log/goosecoin-wallet.log`. Only the
 `release-log` workflow writes it, one line at a time, and only lines that pass every check below.
-(The release workflows are added to this repository with the first signed release; until then there is no log.)
 
 One entry per line, each line `<signature> <entry>`:
 
