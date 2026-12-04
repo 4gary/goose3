@@ -144,7 +144,7 @@ fn work(m: &Inner, retire: &AtomicBool, marks: &Mutex<VecDeque<(f64, u64)>>) {
             hasher = None;
             hasher = Some(match &job.key {
                 None => Hasher::Test(prefix(&m.params.net_id, "pow-test").expect("the pow-test tag")),
-                Some(k) => match rx::STORE.vm(k) {
+                Some(k) => match rx::STORE.mining_vm(k) {
                     Ok(vm) => Hasher::Rx(*k, vm),
                     Err(e) => {
                         m.fault(e);

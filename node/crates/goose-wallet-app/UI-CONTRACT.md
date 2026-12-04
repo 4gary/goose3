@@ -184,6 +184,6 @@ screen shows `note` plainly and offers nothing to click.
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.
 - Never show a full secret anywhere but the words screen; never put a password or the words in a URL,
   `localStorage` or a log.
-- In light mode ("mini") every balance is labeled "reported by the pool". Settings has a plain "Run my own node" switch (`own_node`) that says what each side means: light and quick but trusting the goose pool, or checking everything itself with more disk and memory. The window title is "GOOSECOIN wallet".
+- In light mode ("mini") every balance is labeled "reported by the pool". Settings has a plain "Run my own node" switch (`own_node`) that says what each side means: light and quick but trusting the goose pool, or checking everything itself with more disk and memory. The window title is "Goose3 wallet".
 - A passphrase is an advanced choice at setup, off by default, typed twice, with the warning from
   `wallet.create` shown plainly.

@@ -1,4 +1,4 @@
-use goose_ffi::randomx::{flag, recommended_flags, Cache, Error, Vm};
+use goose_ffi::randomx::{flag, recommended_flags, Cache, Dataset, Error, Vm};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -144,6 +144,46 @@ fn timing() {
         eprintln!(
             "{name:12} cache init {init:?}, one light hash {per:?} ({:.1} H/s)",
             1.0 / per.as_secs_f64()
+        );
+    }
+}
+
+// Fast mode gives the same hashes as light mode (RandomX's own known answers for key 000), and the
+// VMs of one dataset work on several threads at once.
+#[test]
+fn fast_mode_matches_light_mode() {
+    let flags = recommended_flags();
+    let cache = Cache::new(flags, b"test key 000").expect("cache");
+    let ds = match Dataset::new(&cache, flags, 4) {
+        Ok(d) => d,
+        Err(Error::Dataset) => return, // no 2 GiB here: nothing to compare
+        Err(e) => panic!("{e:?}"),
+    };
+    let known = [
+        (
+            "This is a test",
+            "639183aae1bf4c9a35884cb46b09cad9175f04efd7684e7262a0ac1c2f0b4e3f",
+        ),
+        (
+            "Lorem ipsum dolor sit amet",
+            "300a0adb47603dedb42228ccb2b211104f4da45af709cd7547cd049e9489c969",
+        ),
+    ];
+    let mut vm = Vm::new_fast(&ds).expect("fast vm");
+    for (input, want) in known {
+        assert_eq!(hex::encode(vm.hash(input.as_bytes())), want, "fast, {input}");
+    }
+    let hs: Vec<_> = (0..3)
+        .map(|i| {
+            let mut v = Vm::new_fast(&ds).expect("fast vm");
+            std::thread::spawn(move || hex::encode(v.hash(format!("thread {i}").as_bytes())))
+        })
+        .collect();
+    let mut light = Vm::new(&cache, flags).expect("light vm");
+    for (i, h) in hs.into_iter().enumerate() {
+        assert_eq!(
+            h.join().unwrap(),
+            hex::encode(light.hash(format!("thread {i}").as_bytes()))
         );
     }
 }
