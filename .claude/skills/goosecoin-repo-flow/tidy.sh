@@ -4,6 +4,9 @@
 set -euo pipefail
 PY=$(command -v python3 || command -v python)
 REPO="${1:?usage: tidy.sh owner/repo [days]}"; DAYS="${2:-3}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# Branches that are never leftovers (release-log is the signed release log wallets read).
+KEEP=$("$PY" -c "import json,sys;print(chr(10).join(set(json.load(open(sys.argv[1])).get('keep_branches',[]))|{'main'}))" "$HERE/thresholds.json" | tr -d '\r')
 CUTOFF=$("$PY" -c "import datetime as d,sys;print((d.datetime.now(d.timezone.utc)-d.timedelta(days=int(sys.argv[1]))).strftime('%Y-%m-%dT%H:%M:%SZ'))" "$DAYS")
 
 echo "== Open PRs older than $DAYS days"
@@ -13,12 +16,12 @@ gh pr list -R "$REPO" --state open --limit 200 --json number,title,createdAt,hea
 echo "== Branches with no open PR"
 OPEN=$(gh pr list -R "$REPO" --state open --limit 200 --json headRefName --jq '.[].headRefName')
 gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[].name' | while read -r b; do
-  [[ "$b" == "main" ]] && continue
+  grep -qxF "$b" <<<"$KEEP" && continue
   grep -qxF "$b" <<<"$OPEN" || echo "$b"
 done
 
 echo "== Badly named branches (not type/issue-words)"
-gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[].name' \
+gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[].name' | grep -vxF "$KEEP" \
   | grep -Ev '^(main|(feat|fix|docs|test|ci|chore|refactor)/[0-9]+-[a-z0-9-]+|release/.+)$' || true
 
 echo "== Open issues with no labels"
