@@ -17,6 +17,7 @@ const ART = (() => {
     wallet: '<path d="M17.5 7.5V6A1.500 1.500 0 0 0 16 4.500H5.500A1.500 1.500 0 0 0 4 6v12a1.500 1.500 0 0 0 1.500 1.500h13A1.500 1.500 0 0 0 20 18V9a1.500 1.500 0 0 0-1.500-1.500H6.500"/><circle cx="16" cy="13.500" r="1.300"/>',
     mine: '<path d="M5 20 15.500 9.500"/><path d="M8 5.500Q15 3.500 20 11.500"/><path d="M13.500 7.500l3 3"/>',
     science: '<path d="M2 12h3l1.600-5 2.600 11 2.600-14 2.400 12 1.800-6 1.400 2H22"/>',
+    explorer: '<rect x="3.500" y="3.500" width="8" height="8" rx="2"/><rect x="12.500" y="12.500" width="8" height="8" rx="2"/><path d="M11.500 7.500H14.500a2 2 0 0 1 2 2V12.500"/>',
     settings: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
   };
 
@@ -45,6 +46,7 @@ const ART = (() => {
     <use href="#mascot" x="-100" y="-150" width="220" height="215"/>${GPROP[prop] || ''}</svg>`;
   // small line icons, drawn on a 24 x 24 grid
   const GLYPH = { send: 'M7 17L17 7M9 7h8v8', recv: 'M17 7L7 17M7 9v8h8', x: 'M6 6l12 12M18 6L6 18',
+    back: 'M19 12H6M11 6l-6 6 6 6',
     chain: 'M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1' };
   const glyph = k => `<svg class="gl" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${GLYPH[k]}"/></svg>`;
 
@@ -87,9 +89,26 @@ const ART = (() => {
     <circle cx="179" cy="95" r="4" fill="var(--yolk)"/>
   </svg>`;
   }
+  /* ---------- EXPLORER: he reads the chain through a magnifying glass. Three paper-cut blocks, linked, the newest
+     one clay. ---------- */
+  function explorerScene() {
+    const fx = -52, fy = 113, s = 0.5, [bx, by] = at(fx, fy, s);
+    const block = (x, top, edge, bar) => `<rect x="${x + 4}" y="66" width="46" height="46" rx="10" fill="var(--${edge})"/><rect x="${x}" y="62" width="46" height="46" rx="10" fill="var(--${top})"/>
+    <rect x="${x + 9}" y="73" width="28" height="6" rx="3" fill="var(--${bar})"/><rect x="${x + 9}" y="84" width="18" height="6" rx="3" fill="var(--${bar})"/>`;
+    return `<svg class="ex-ill" viewBox="-116 0 326 130" aria-hidden="true" focusable="false">
+    <ellipse cx="-50" cy="116" rx="42" ry="6" fill="var(--line)"/>
+    <rect x="76" y="81" width="92" height="8" rx="4" fill="var(--ink)"/>
+    ${block(40, 'white', 'line', 'line')}${block(98, 'white', 'line', 'mint')}${block(156, 'clay', 'clay-d', 'white')}
+    ${goose(fx, fy, s)}
+    <g transform="translate(${(bx - 4).toFixed(1)} ${(by + 1).toFixed(1)}) rotate(-52)">
+      <rect x="-3" y="0" width="6" height="24" rx="3" fill="var(--ink)"/>
+      <circle cx="0" cy="36" r="14" fill="var(--white)" stroke="var(--ink)" stroke-width="6"/>
+    </g>
+  </svg>`;
+  }
   // the padlock: shut when the key file is sealed with a password, open when it has none
   const padlock = shut => { const arm = shut ? 'M30 42V31a15 15 0 0 1 30 0v11' : 'M30 42V31a15 15 0 0 1 30 0v3';
     return `<svg class="st-padlock" viewBox="0 0 84 84" aria-hidden="true" focusable="false"><path d="${arm}" fill="none" stroke="var(--line)" stroke-width="9" stroke-linecap="round" transform="translate(3 3)"/><rect x="14" y="40" width="56" height="40" rx="11" fill="var(--clay-d)" transform="translate(3 3)"/><path d="${arm}" fill="none" stroke="var(--ink)" stroke-width="9" stroke-linecap="round"/><rect x="14" y="40" width="56" height="40" rx="11" fill="var(--clay)"/><circle cx="42" cy="58" r="9" fill="var(--mint)"/><circle cx="42" cy="56" r="3.4" fill="var(--ink)"/><path d="M40.4 57h3.2l1 7h-5.2z" fill="var(--ink)"/></svg>`; };
 
-  return { K, RM, head, symbols, ICON, mascot, mark, homeScene, drip, vault, gateArt, glyph, settingsScene, padlock };
+  return { K, RM, head, symbols, ICON, mascot, mark, homeScene, drip, vault, gateArt, glyph, settingsScene, explorerScene, padlock };
 })();

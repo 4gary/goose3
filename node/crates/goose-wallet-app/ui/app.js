@@ -41,7 +41,7 @@
   const wordList = w => String(w || '').trim().split(/\s+/).filter(Boolean);   // the words travel as one string
 
   /* ---------- state ---------- */
-  const S = { info: null, bal: null, chain: null, mining: null, settings: null, sci: null, up: null, upKnown: null, items: [], tab: 'wallet', mode: null, started: false,
+  const S = { info: null, bal: null, chain: null, mining: null, settings: null, sci: null, up: null, upKnown: null, items: [], tab: 'wallet', path: [], mode: null, started: false,
     tip: null, seen: null, pend: new Set(), landed: new Set(), refused: new Set(), thLock: 0, miningAt: 0, moved: null };
   // one app, two ways to run it: light ("mini", the goose pool reports the balance) or with its own node ("full").
   // The edition can change while the app is open (Settings, "Run my own node"), so it is read each time, never kept.
@@ -99,7 +99,7 @@
 
   /* ---------- shell: the rail of tabs and the stage. Every tab starts with the same top: its name, one line under
      it, and the chain pills. ---------- */
-  const TABS = [['wallet', 'Wallet'], ['mine', 'Mine'], ['science', 'Science'], ['settings', 'Settings']];
+  const TABS = [['wallet', 'Wallet'], ['mine', 'Mine'], ['science', 'Science'], ['explorer', 'Explorer'], ['settings', 'Settings']];
   const V = Object.create(null), WIRE = Object.create(null);   // no inherited names: a tab is only what is listed here
   const testnet = () => !!S.info && /test/.test(S.info.net || '');
   const pills = (more = '') => `<div class="status">${more}<span class="pill" id="pill-chain"><i></i><span data-b="chain">Block …</span></span><span class="pill hide-ph" id="pill-src" style="--d:var(--clay)" hidden><i></i><span data-b="peers"></span></span></div>`;
@@ -120,9 +120,9 @@
   function show() {
     if (S.mode !== 'app') return;
     clearTimers();
-    let id = location.hash.slice(1); if (!V[id]) id = 'wallet';
+    const [tab, ...path] = location.hash.slice(1).split('/'), id = V[tab] ? tab : 'wallet';   // "#explorer/blocks": a tab and a page of it
     const came = S.tab !== id;   // false when the same tab is only drawn again
-    S.tab = id; closeSheet(); document.body.dataset.tab = id;
+    S.tab = id; S.path = V[tab] ? path : []; closeSheet(); document.body.dataset.tab = id;
     const st = $('#stage'); st.innerHTML = V[id]();
     if (WIRE[id]) WIRE[id](came);
     paintChain(); upBar(); placeToasts();
@@ -176,7 +176,7 @@
     account_name: typeof s.account_name === 'string' && s.account_name ? s.account_name.slice(0, 60) : null, team_state: ['joined', 'not joined', 'unknown'].includes(s.team_state) ? s.team_state : 'unknown',
     setup_note: String(s.setup_note == null ? '' : s.setup_note).slice(0, 400) });
   const LINKS = ['none', 'waiting for the code', 'linked', 'move waiting'];
-  async function pullChain() { try { const c = await call('chain.status'); c.height = int(c.height); c.block_seconds = int(c.block_seconds) || 30; S.chain = c; if (c.tip_time != null) S.tip = int(c.tip_time); noteBlock(c.height, S.tip); paintChain(); if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); } catch (e) {} }
+  async function pullChain() { try { const c = await call('chain.status'); c.height = int(c.height); c.block_seconds = int(c.block_seconds) || 30; S.chain = c; if (c.tip_time != null) S.tip = int(c.tip_time); noteBlock(c.height, S.tip); paintChain(); if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); else if (S.tab === 'explorer') exTick(); } catch (e) {} }
   let wPulling = false, wSeq = 0;
   async function pullWallet(force) {
     if ((wPulling && !force) || S.mode !== 'app') return; wPulling = true; const seq = ++wSeq;
@@ -227,7 +227,7 @@
     const h = int(b.height);
     if (S.chain) S.chain.height = Math.max(S.chain.height, h); else S.chain = { height: h, synced: true, peers: null };
     S.tip = b.time != null ? int(b.time) : Math.floor(Date.now() / 1000); noteBlock(h, S.tip); paintChain();
-    if (S.tab === 'mine') mineBlock(); else if (S.tab === 'settings') setUpd();
+    if (S.tab === 'mine') mineBlock(); else if (S.tab === 'settings') setUpd(); else if (S.tab === 'explorer') exTick();
     pullWallet();
   }
   function setMining(m) {
@@ -960,6 +960,106 @@
     if (S.mode !== 'app') return;
     S.moved = u; if (S.tab === 'science') sciUpd(); pullScience();
   }
+
+  /* ================= EXPLORER: the chain's blocks, read through chain.status and chain.blocks =================
+     #explorer            the overview: the height, a few numbers, the newest blocks
+     #explorer/blocks     every block, 20 a page, newest first
+     #explorer/blocks/N   the page whose top block is N
+     The overview and the first page follow the tip. The wallet asks its node for each block of a list, so a new
+     block is read alone and put on top: a page is not read again just because the chain moved (it is, every five
+     minutes, so a block the chain dropped does not stay). Back and every note lead somewhere. Every word that
+     comes from the node or the pool goes through esc(), every height and time through int(). */
+  const EX_PAGE = 20, EX_HOME = 10, HEX64 = /^[0-9a-f]{64}$/;
+  const EX = { r: { page: 'home', top: null }, key: '', seq: 0, d: null, next: null, err: '', busy: false };   // next: the height the answer gives for the page under this one
+  const exRoute = p => p[0] === 'blocks' ? { page: 'blocks', top: /^\d{1,12}$/.test(p[1] || '') ? int(p[1]) : null } : { page: 'home', top: null };
+  const exLive = () => EX.r.top == null, exSize = () => EX.r.page === 'home' ? EX_HOME : EX_PAGE;
+  const exList = d => (d && Array.isArray(d.blocks) ? d.blocks : []).filter(b => b && typeof b === 'object').map(b => ({ id: HEX64.test(b.id) ? b.id : '', height: int(b.height), time: int(b.time),
+    miner: typeof b.miner === 'string' && b.miner ? b.miner.slice(0, 90) : null, txs: int(b.tx_count) }));
+  const exWhy = e => e && e.message ? String(e.message).slice(0, 300) : 'The node did not answer.';
+  V.explorer = () => {
+    const r = EX.r = exRoute(S.path), seg = (to, name, on) => `<a href="#${to}"${on ? ' class="on" aria-current="page"' : ''}>${name}</a>`;
+    return head('Explorer', 'He has read every block. Look through them yourself.') + `<div class="page ex">
+      <nav class="ex-bar" aria-label="Explorer pages">${r.page === 'home' ? '' : `<a class="btn sm" href="#explorer">${A.glyph('back')}Back</a>`}
+        <div class="ex-seg">${seg('explorer', 'Overview', r.page === 'home')}${seg('explorer/blocks', 'Blocks', r.page === 'blocks')}</div></nav>
+      ${r.page === 'home' ? `<section class="card key ex-hero" aria-labelledby="ex-h">
+        <div class="ex-hero-top"><div class="ex-hero-txt"><p class="eyebrow">The chain now</p><h2 class="ex-big" id="ex-h" data-b="ex-tip" tabindex="-1">Block …</h2><p class="st-sub" data-b="ex-src"></p></div>${A.explorerScene()}</div>
+        <div class="ex-stats" id="ex-stats"></div></section>
+      <section class="card" aria-labelledby="ex-new-h"><h3 id="ex-new-h">Newest blocks<a class="link" href="#explorer/blocks">See all <span>→</span></a></h3><div id="ex-list"></div></section>`
+      : `<section class="card key" aria-labelledby="ex-bl-h"><div class="ex-head"><h2 id="ex-bl-h" data-b="ex-range" tabindex="-1">Blocks</h2><div class="btns" id="ex-pg1"></div></div><p class="mut" data-b="ex-of"></p>
+        <div id="ex-list"></div><div class="btns ex-pg2" id="ex-pg2" hidden></div></section>`}</div>`;
+  };
+  const setHTML = (el, h) => { if (el && el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } };
+  const exWho = m => m == null ? '<span class="ex-faint">the chain’s own rules</span>' : `${m === S.info.address ? '<span class="chip m">you</span> ' : ''}<span class="mono" title="${esc(m)}">${esc(shortA(m))}</span>`;
+  const exRow = b => `<tr><th scope="row">${num(b.height)}</th><td class="ex-age" data-ago="${b.time}" title="${esc(clock(b.time))}">${esc(ago(b.time))}</td><td>${exWho(b.miner)}</td>
+    <td class="r">${b.txs ? num(b.txs) : '<span class="ex-faint">0</span>'}</td><td class="mono ex-id" title="${b.id}">${b.id ? b.id.slice(0, 10) + '…' + b.id.slice(-6) : ''}</td></tr>`;
+  function exHead() {
+    const c = S.chain, h = tipHeight();
+    put('ex-tip', h == null ? 'Block …' : 'Block ' + num(h));
+    put('ex-src', !c ? 'Asking for the chain…' : mini() ? 'Every block of the chain, as the goose pool’s node reports it. With “Run my own node” in Settings, this wallet checks each one itself.'
+      : c.synced ? 'Every block of the chain, checked by your own node.' : 'Your node is still catching up with the chain. The list fills in as it goes.');
+  }
+  const exStat = (k, v, sub) => `<div class="ex-stat"><p class="eyebrow">${k}</p><b>${v}</b><span>${sub}</span></div>`;
+  function exStats() {
+    const bs = EX.d || [], n = bs.length, c = S.chain, secs = int(c && c.block_seconds) || 30, avg = n > 1 ? (bs[0].time - bs[n - 1].time) / (n - 1) : 0;
+    setHTML($('#ex-stats'), exStat('Newest block', n ? esc(ago(bs[0].time)) : '…', n ? 'at ' + esc(clock(bs[0].time)) : '&nbsp;')
+      + exStat('Average block', avg > 0 ? avg.toFixed(1) + '<small>s</small>' : '…', `the rules aim for ${secs} s`)
+      + exStat('Sends', n ? num(bs.reduce((a, b) => a + b.txs, 0)) : '…', n ? `in the newest ${n} blocks` : '&nbsp;')
+      + exStat('Read from', mini() ? 'The goose pool' : 'Your node', !c ? '&nbsp;' : c.peers == null ? 'light mode' : num(int(c.peers)) + (int(c.peers) === 1 ? ' peer' : ' peers') + (c.synced ? '' : ', catching up')));
+  }
+  function exPager() {
+    const bs = EX.d || [], tip = tipHeight(), hi = bs.length ? bs[0].height : null, lo = bs.length ? bs[bs.length - 1].height : null;
+    const newer = !exLive() && hi != null && tip != null && hi < tip, older = bs.length > 0 && EX.next != null && EX.next > 0;
+    const btn = (on, to, label, aria) => on ? `<a class="btn sm" href="#${to}" aria-label="${aria}">${label}</a>` : `<button class="btn sm" aria-label="${aria}" disabled>${label}</button>`;
+    const h = btn(newer, newer && hi + EX_PAGE < tip ? 'explorer/blocks/' + (hi + EX_PAGE) : 'explorer/blocks', '‹ Newer', 'Newer blocks') + btn(older, 'explorer/blocks/' + (EX.next - 1), 'Older ›', 'Older blocks');
+    // a pager button that has the keyboard keeps it when the buttons are drawn again (a new block moves "Older")
+    const f = document.activeElement, box = f && f.closest('#ex-pg1,#ex-pg2'), held = box ? `#${box.id} [aria-label="${f.getAttribute('aria-label')}"]` : '';
+    setHTML($('#ex-pg1'), h); setHTML($('#ex-pg2'), h); const p2 = $('#ex-pg2'); if (p2) p2.hidden = bs.length < 10;
+    if (held && !f.isConnected && $(held)) $(held).focus({ preventScroll: true });
+    put('ex-range', bs.length ? `Blocks ${num(lo)} to ${num(hi)}` : 'Blocks');
+    put('ex-of', tip == null ? '' : `of ${num(tip + 1)}, newest first${exLive() ? ', following the tip' : ''}`);
+  }
+  function exPaint() {
+    const box = $('#ex-list'); if (!box) return;
+    const r = EX.r, bs = EX.d, tip = tipHeight();
+    setHTML(box, !bs ? (EX.err ? `<div class="ex-note"><p><b>The blocks could not be read.</b> ${esc(EX.err)}</p><button class="btn sm" data-act="ex-again">Try again</button></div>` : '<p class="ex-wait">Reading the blocks…</p>')
+      : !bs.length ? `<div class="ex-note"><p><b>No blocks here.</b> ${r.top != null && tip != null && r.top > tip ? `The chain has not reached block ${num(r.top)} yet.` : 'The node has none for this page.'}</p><a class="btn sm" href="#explorer/blocks">Newest blocks</a></div>`
+      : (EX.err ? `<p class="mut bad">The newest block could not be read just now: ${esc(EX.err)}</p>` : '') + `<table class="ex-t"><thead><tr><th scope="col">Block</th><th scope="col">Age</th><th scope="col">Found by</th><th scope="col" class="r">Sends</th><th scope="col" class="ex-id">Block id</th></tr></thead><tbody>${bs.map(exRow).join('')}</tbody></table>`);
+    exHead(); if (r.page === 'home') exStats(); else exPager();
+  }
+  const exNext = d => d && d.next_before != null && int(d.next_before) > 0 ? int(d.next_before) : null;
+  async function exPull() {
+    const seq = ++EX.seq, a = { count: exSize() }; if (EX.r.top != null) a.before = EX.r.top + 1;
+    EX.busy = true;
+    try { const d = await call('chain.blocks', a); if (seq !== EX.seq) return; EX.d = exList(d); EX.next = exNext(d); EX.err = ''; }
+    catch (e) { if (seq !== EX.seq) return; EX.err = exWhy(e); }   // a list already on show stays, under a note
+    EX.busy = false; exPaint();
+  }
+  // The chain moved while a page that follows the tip is on show: only the blocks that are missing are read, from
+  // the tip the wallet knows down to the block on top of the list. That block comes back too: when it is no longer
+  // the same one (the chain dropped it), or a height is missing, the whole page is read again.
+  async function exFollow() {
+    if (S.tab !== 'explorer' || !exLive() || EX.busy) return;
+    const bs = EX.d, tip = tipHeight(); if (!bs || !bs.length) return exPull();
+    const top = bs[0], miss = tip - top.height; if (!(miss > 0)) return; if (miss >= exSize()) return exPull();
+    const seq = ++EX.seq; EX.busy = true;
+    try { const d = exList(await call('chain.blocks', { count: miss + 1, before: tip + 1 })); if (seq !== EX.seq) return;
+      const fits = d.length === miss + 1 && d.every((b, i) => b.height === tip - i) && d[miss].id === top.id && !!top.id;
+      if (!fits) { EX.busy = false; return exPull(); }
+      const all = d.slice(0, miss).concat(bs); EX.d = all.slice(0, exSize()); if (all.length > exSize()) EX.next = EX.d[EX.d.length - 1].height; EX.err = ''; }
+    catch (e) { if (seq !== EX.seq) return; EX.err = exWhy(e); }
+    EX.busy = false; exPaint();
+  }
+  function exTick() { exPaint(); exFollow(); }   // the chain moved, or its status came in
+  const exAges = () => { $$('[data-ago]').forEach(e => { const t = ago(e.dataset.ago); if (e.textContent !== t) e.textContent = t; }); if (EX.r.page === 'home') exStats(); };
+  ACT['ex-again'] = () => { EX.err = ''; exPaint(); exPull(); };
+  WIRE.explorer = came => {
+    const key = EX.r.page + ':' + EX.r.top, moved = key !== EX.key;
+    if (moved) { EX.key = key; EX.d = null; EX.next = null; EX.err = ''; EX.seq++; EX.busy = false; }
+    exPaint();
+    // another page of this tab: the top of the page, and its heading gets the keyboard (and is read out)
+    if (moved && !came) { $('#stage').scrollTop = 0; const h = $('#ex-h, #ex-bl-h'); if (h) h.focus({ preventScroll: true }); } if (!EX.d) exPull(); else exFollow();
+    every(() => { exAges(); exFollow(); }, 10000); every(() => { if (exLive() && !EX.busy) exPull(); }, 300000);
+  };
 
   /* ================= SETTINGS (the old wallet's js/settings.js) =================
      The one thing a person should ever feel they need to set is how hard the PC works, so that comes first: two
