@@ -14,3 +14,6 @@
   and quitting the wallet stops the science client.
 - Words: "mining", "science vault", "goose pool". Keep the wallet UI minimal.
 - Every crate and the wallet app share one version; the wallet's is in `node/crates/goose-wallet-app/Cargo.toml`.
+- **GitHub flow:** follow `.claude/skills/goosecoin-repo-flow/SKILL.md` (issue first, `type/issue-words` branch, one
+  small PR on main, second-model review, squash merge, version bumped only in a release PR). Run its read-only
+  `health.py` at the start of a session and report what it finds.
