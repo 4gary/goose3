@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-04)
 
 First version of Goose3 in its own repository.
 
