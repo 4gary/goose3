@@ -968,7 +968,7 @@
      #explorer/block/Q    one block, by its height or its id: its record and the sends in it
      The overview and the first page follow the tip. The wallet asks its node for each block of a list, so a new
      block is read alone and put on top: a page is not read again just because the chain moved (it is, every five
-     minutes, so a block the chain dropped does not stay). Back leads to the page the person came from (EX.trail),
+     minutes, and so is a block's own page, so a block the chain dropped does not stay). Back leads up the trail (EX.trail),
      and every note offers a way on. Every word that comes from the node or the pool goes through esc(), every
      height and time through int(), and an id is 64 hex digits or it is nothing. */
   const EX_PAGE = 20, EX_HOME = 10, HEX64 = /^[0-9a-f]{64}$/;
@@ -978,15 +978,14 @@
   const exRoute = p => p[0] === 'blocks' ? { page: 'blocks', top: /^\d{1,12}$/.test(p[1] || '') ? int(p[1]) : null } : p[0] === 'block' ? { page: 'block', q: exQ(p[1]) } : { page: 'home', top: null };
   const exHash = r => r.page === 'blocks' ? 'explorer/blocks' + (r.top != null ? '/' + r.top : '') : r.page === 'block' ? 'explorer/block/' + (r.q == null ? '-' : r.q) : 'explorer';
   const EX_UP = { blocks: 'explorer', block: 'explorer/blocks' };   // where Back leads when the person came from nowhere in this tab
-  // The trail of pages behind this one. The overview is where it starts; a page of the same kind takes the place of
-  // the last one (Older, Next block), so Back never walks through pager steps; going to the page before pops it.
+  const EX_DEEP = { home: 0, blocks: 1, block: 2 };
+  // The trail of pages behind this one, each deeper than the one before (overview, a list page, a block). A page
+  // takes the place of every page on the trail that is as deep or deeper, so Back always leads up and never round
+  // in a circle, and it never walks through pager steps (Older, the block after).
   function exEnter(r) {
-    const t = EX.trail, hash = exHash(r);
-    if (r.page === 'home') t.length = 0;
-    if (t.length > 1 && t[t.length - 2].hash === hash) t.pop();
-    else if (t.length && t[t.length - 1].page === r.page) t[t.length - 1].hash = hash;
-    else t.push({ page: r.page, hash });
-    if (t.length > 40) t.splice(0, t.length - 40);
+    const t = EX.trail;
+    while (t.length && EX_DEEP[t[t.length - 1].page] >= EX_DEEP[r.page]) t.pop();
+    t.push({ page: r.page, hash: exHash(r) });
     return t.length > 1 ? t[t.length - 2].hash : EX_UP[r.page];
   }
   const exLive = () => EX.r.page !== 'block' && EX.r.top == null, exSize = () => EX.r.page === 'home' ? EX_HOME : EX_PAGE;
@@ -996,10 +995,10 @@
     txs: (Array.isArray(b.txs) ? b.txs : []).filter(t => t && typeof t === 'object').map(t => ({ id: exId(t.id), send: t.kind === 'send', from: exAddr(t.from), to: exAddr(t.to), amount: t.amount_goose, fee: t.fee_goose })) });
   const exWhy = e => e && e.message ? String(e.message).slice(0, 300) : 'The node did not answer.';
   V.explorer = () => {
-    const r = EX.r = exRoute(S.path), back = exEnter(r), seg = (to, name, on) => `<a href="#${to}"${on ? ' class="on" aria-current="page"' : ''}>${name}</a>`;
+    const r = EX.r = exRoute(S.path), back = exEnter(r), seg = (to, name, on, here = on) => `<a href="#${to}"${on ? ' class="on"' : ''}${here ? ' aria-current="page"' : ''}>${name}</a>`;
     return head('Explorer', 'He has read every block. Look through them yourself.') + `<div class="page ex">
       <div class="ex-bar"><nav class="ex-nav" aria-label="Explorer pages">${r.page === 'home' ? '' : `<a class="btn sm" href="#${back}">${A.glyph('back')}Back</a>`}
-        <div class="ex-seg">${seg('explorer', 'Overview', r.page === 'home')}${seg('explorer/blocks', 'Blocks', r.page !== 'home')}</div></nav>
+        <div class="ex-seg">${seg('explorer', 'Overview', r.page === 'home')}${seg('explorer/blocks', 'Blocks', r.page !== 'home', r.page === 'blocks')}</div></nav>
         <form class="ex-find" data-form="ex-find" role="search" novalidate><input class="field" id="ex-q" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Block height or block id" aria-label="Find a block by its height or its id" aria-describedby="ex-q-msg"><button class="btn sm">Find</button></form>
         <p class="hint bad" id="ex-q-msg" role="status"></p></div>
       ${r.page === 'block' ? `<section class="card key" aria-labelledby="ex-b-h"><div class="ex-head"><h2 class="ex-big" id="ex-b-h" data-b="ex-b-t" tabindex="-1">${typeof r.q === 'number' ? 'Block ' + num(r.q) : 'Block'}</h2><div class="btns" id="ex-b-nav"></div></div>
@@ -1072,8 +1071,8 @@
   async function exPullBlock() {
     const q = EX.r.q, seq = ++EX.seq; if (q == null) return exBlockPaint();
     EX.busy = true;
-    try { const b = await call('chain.block', typeof q === 'number' ? { height: q } : { id: q }); if (seq !== EX.seq) return; EX.b = exBlock(b); EX.miss = false; EX.err = ''; }
-    catch (e) { if (seq !== EX.seq) return; EX.miss = /^No such block/.test(exWhy(e)); EX.err = EX.miss ? '' : exWhy(e); }
+    try { const b = await call('chain.block', typeof q === 'number' ? { height: q } : { id: q }); if (seq !== EX.seq) return; if (!b || typeof b !== 'object') throw 0; EX.b = exBlock(b); EX.miss = false; EX.err = ''; }
+    catch (e) { if (seq !== EX.seq) return; EX.miss = /^No such block/.test(exWhy(e)); EX.err = EX.miss ? '' : exWhy(e); if (EX.miss) EX.b = null; }   // a block read before stays on show unless the chain dropped it
     EX.busy = false; exBlockPaint();
   }
   ACT['ex-copy'] = t => copyText(t.dataset.copy || '', t);
@@ -1127,7 +1126,7 @@
     // another page of this tab: the top of the page, and its heading gets the keyboard (and is read out)
     if (moved && !came) { $('#stage').scrollTop = 0; const h = $('#ex-h, #ex-bl-h, #ex-b-h'); if (h) h.focus({ preventScroll: true }); }
     if (moved || !have) exPull(); else exFollow();
-    every(() => { exAges(); exFollow(); }, 10000); every(() => { if (exLive() && !EX.busy) exPull(); }, 300000);
+    every(() => { exAges(); exFollow(); }, 10000); every(() => { if (!EX.busy && (exLive() || EX.b)) exPull(); }, 300000);
   };
 
   /* ================= SETTINGS (the old wallet's js/settings.js) =================
