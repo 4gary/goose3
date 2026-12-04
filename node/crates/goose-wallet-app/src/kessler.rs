@@ -9,6 +9,9 @@
 //!   client (over its control port, never on a command line) and to the project's own web site (the team join), and nowhere else.
 //!   The wallet keeps no copy: BOINC keeps its own, in the client's folder, as it does for any account.
 //!
+//! The key also reads the account's user ID and name (`am_get_info.php`) and sets the name through the site's own
+//! edit form, so that the wallet can put its link code in the name and take it out again (`account.rs`).
+//!
 //! Every answer the project gives is turned into fixed words: nothing the server printed is passed on.
 //! All traffic goes through the wallet's proxy setting. The wallet never makes or changes an account.
 
@@ -345,6 +348,237 @@ pub fn join_team(web: &dyn Web, key: &str) -> Result<(), String> {
     }
 }
 
+// ------------------------------------------------------------------ the account's ID and name
+
+/// The longest Kessler name the wallet writes (BOINC keeps names in a 254-character field).
+pub const NAME_MAX: usize = 254;
+
+/// What `am_get_info.php` says about an account: its user ID, and its name exactly as the project keeps it.
+#[derive(Debug, PartialEq)]
+pub struct Info {
+    pub id: u32,
+    pub name: String,
+}
+
+/// PHP's `urlencode` undone: `+` is a space, `%XX` a byte. None for broken text.
+fn url_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let h = s.get(i + 1..i + 3)?;
+                out.push(u8::from_str_radix(h, 16).ok()?);
+                i += 2;
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The project's answer to `am_get_info.php`, in fixed words when it is not one.
+pub fn parse_info(xml: &str) -> Result<Info, String> {
+    if xml.contains("<success/>") {
+        let id = tag(xml, "id").and_then(|i| i.parse::<u32>().ok()).filter(|&i| i >= 1);
+        let name = tag(xml, "name").and_then(url_decode).filter(|n| !n.trim().is_empty());
+        return match (id, name) {
+            (Some(id), Some(name)) => Ok(Info { id, name }),
+            _ => Err("Kessler@Home sent something the wallet does not understand".into()),
+        };
+    }
+    let code: i32 = tag(xml, "error_num").and_then(|c| c.parse().ok()).unwrap_or(0);
+    Err(match code {
+        -136 => "Kessler@Home no longer knows this sign-in: sign in to Kessler@Home again".into(),
+        _ => "Kessler@Home did not say which account this is".into(),
+    })
+}
+
+/// The account's user ID and name, asked of the project with the account key (BOINC's account-manager call).
+pub fn account_info(web: &dyn Web, key: &str) -> Result<Info, String> {
+    if !is_key(key) {
+        return Err("no account key".into());
+    }
+    let page = web.get(&format!("/am_get_info.php?account_key={key}"), None)?;
+    if page.status != 200 {
+        return Err("Kessler@Home did not answer".into());
+    }
+    parse_info(&page.body)
+}
+
+/// What to do with a name for this wallet's code (`[goose:...]`, brackets included).
+#[derive(Debug, PartialEq)]
+pub enum Naming {
+    /// The name already holds this wallet's code: nothing to change.
+    Has,
+    /// The name to set: the old one, a space, the code.
+    Add(String),
+    /// Why the wallet leaves the name alone (words).
+    Leave(String),
+}
+
+/// A name the site's edit form takes: no space at either end, none of `" ' < > &` or control characters
+/// (BOINC's `is_valid_user_name`), not only digits, and not too long.
+pub fn name_ok(n: &str) -> bool {
+    !n.is_empty()
+        && n.trim() == n
+        && n.chars().count() <= NAME_MAX
+        && !n.chars().any(|c| (c as u32) < 32 || "\"'<>&".contains(c))
+        && !n.bytes().all(|c| c.is_ascii_digit())
+}
+
+pub fn naming(name: &str, code: &str) -> Naming {
+    if name.contains(code) {
+        return Naming::Has;
+    }
+    if name.to_ascii_lowercase().contains("[goose:") {
+        return Naming::Leave(format!(
+            "your Kessler@Home name holds another wallet's code: to link this wallet instead, put {code} in its place"
+        ));
+    }
+    let new = format!("{} {code}", name.trim_end());
+    if name_ok(&new) {
+        Naming::Add(new)
+    } else {
+        Naming::Leave(format!(
+            "the wallet cannot add its code to your Kessler@Home name (too long, or characters the site no longer \
+             takes): put {code} in it on the web site"
+        ))
+    }
+}
+
+/// The name with this wallet's code taken out again (and the one space before it), or None when it is not there.
+pub fn without_code(name: &str, code: &str) -> Option<String> {
+    let i = name.find(code)?;
+    let out = format!("{}{}", name[..i].trim_end(), &name[i + code.len()..]);
+    let out = out.trim().to_string();
+    name_ok(&out).then_some(out)
+}
+
+/// HTML character references undone, in one pass.
+fn html_decode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let end = rest.find(';').filter(|&e| e <= 10);
+        let ent = end.map(|e| &rest[1..e]);
+        let c = match ent {
+            Some("amp") => Some('&'),
+            Some("quot") => Some('"'),
+            Some("lt") => Some('<'),
+            Some("gt") => Some('>'),
+            Some("apos") => Some('\''),
+            Some(e) if e.starts_with("#x") || e.starts_with("#X") => {
+                u32::from_str_radix(&e[2..], 16).ok().and_then(char::from_u32)
+            }
+            Some(e) if e.starts_with('#') => e[1..].parse().ok().and_then(char::from_u32),
+            _ => None,
+        };
+        match (c, end) {
+            (Some(c), Some(e)) => {
+                out.push(c);
+                rest = &rest[e + 1..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The fields a browser would send for the first form whose action names `action_has`: (action, name/value
+/// pairs) from its `<input>`s that have a name, and each `<select>`'s chosen option.
+fn form_fields(page: &str, action_has: &str) -> Option<(String, Vec<(String, String)>)> {
+    let low = page.to_ascii_lowercase(); // ASCII only: the offsets are the page's own
+    let mut at = 0;
+    while let Some(i) = low[at..].find("<form") {
+        let start = at + i;
+        let end = low[start..].find("</form>").map(|e| start + e)?;
+        at = end;
+        let (form, fl) = (&page[start..end], &low[start..end]);
+        let tag_end = fl.find('>')?;
+        let Some(action) = attr(&form[..tag_end], "action").filter(|a| a.contains(action_has)) else {
+            continue;
+        };
+        let mut fields = vec![];
+        let mut off = 0;
+        while let Some(k) = fl[off..].find('<') {
+            let s = off + k;
+            let e = fl[s..].find('>').map(|e| s + e).unwrap_or(fl.len());
+            let t = &form[s..e];
+            if fl[s..].starts_with("<input") {
+                let kind = attr(t, "type").unwrap_or_default().to_ascii_lowercase();
+                let unticked = (kind == "checkbox" || kind == "radio") && !fl[s..e].contains(" checked");
+                if let (Some(n), false) = (attr(t, "name"), kind == "submit" || unticked) {
+                    fields.push((html_decode(&n), html_decode(&attr(t, "value").unwrap_or_default())));
+                }
+            } else if fl[s..].starts_with("<select") {
+                let close = fl[e..].find("</select>").map(|c| e + c).unwrap_or(fl.len());
+                let (opts, ol) = (&form[e..close], &fl[e..close]);
+                let mut first = None;
+                let mut chosen = None;
+                let mut o = 0;
+                while let Some(k) = ol[o..].find("<option") {
+                    let os = o + k;
+                    let oe = ol[os..].find('>').map(|x| os + x).unwrap_or(ol.len());
+                    let otag = &opts[os..oe];
+                    let text_end = ol[oe..].find('<').map(|x| oe + x).unwrap_or(ol.len());
+                    let v = attr(otag, "value").unwrap_or_else(|| opts[(oe + 1).min(text_end)..text_end].trim().into());
+                    first.get_or_insert(v.clone());
+                    let ot = &ol[os..oe];
+                    if ot.contains(" selected") {
+                        chosen = Some(v);
+                    }
+                    o = oe;
+                }
+                if let (Some(n), Some(v)) = (attr(t, "name"), chosen.or(first)) {
+                    fields.push((html_decode(&n), html_decode(&v)));
+                }
+                off = close;
+                continue;
+            }
+            off = e;
+        }
+        return Some((html_decode(&action), fields));
+    }
+    None
+}
+
+/// Sets the account's Kessler name the way the site's "Edit account info" form does, logged in with the
+/// account key as the site's own cookie (`am_set_info.php` is switched off on Kessler@Home). Ok only when
+/// `am_get_info` then shows exactly that name.
+pub fn set_name(web: &dyn Web, key: &str, name: &str) -> Result<(), String> {
+    if !is_key(key) {
+        return Err("no account key".into());
+    }
+    if !name_ok(name) {
+        return Err("that is not a name Kessler@Home takes".into());
+    }
+    let sorry = "Kessler@Home did not let the wallet change your Kessler name";
+    let page = web.get("/edit_user_info_form.php", Some(key))?;
+    let (action, mut fields) = form_fields(&page.body, "edit_user_info_action").ok_or(sorry)?;
+    let target = local_target(&action).ok_or(sorry)?;
+    let slot = fields.iter_mut().find(|(n, _)| n == "user_name").ok_or(sorry)?;
+    slot.1 = name.to_string();
+    let form: Vec<String> = fields
+        .iter()
+        .map(|(n, v)| format!("{}={}", urlencode(n), urlencode(v)))
+        .collect();
+    web.post(&target, key, &form.join("&"))?;
+    if account_info(web, key)?.name == name {
+        Ok(())
+    } else {
+        Err(sorry.into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,5 +801,213 @@ mod tests {
         ] {
             assert!(!code.contains(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+    const CODE: &str = "[goose:abcdefghijklmnop]";
+
+    /// What am_get_info.php prints (BOINC's own layout), for a name as PHP's urlencode gives it.
+    fn info_xml(id: u32, name: &str) -> String {
+        let enc: String = name
+            .bytes()
+            .map(|b| match b {
+                b' ' => "+".to_string(),
+                b if b.is_ascii_alphanumeric() || b"-_.".contains(&b) => (b as char).to_string(),
+                b => format!("%{b:02X}"),
+            })
+            .collect();
+        format!(
+            "<am_get_info_reply>\n    <success/>\n    <id>{id}</id>\n<name>{enc}</name>\n<country>United+States</country>\n\
+             <weak_auth>{id}_ffff</weak_auth>\n<teamid>79</teamid>\n<venue></venue></am_get_info_reply>\n"
+        )
+    }
+
+    #[test]
+    fn the_id_and_name_are_read() {
+        let got = parse_info(&info_xml(570, "g's goose ü [x]")).unwrap();
+        assert_eq!(
+            got,
+            Info {
+                id: 570,
+                name: "g's goose ü [x]".into()
+            }
+        );
+        let none = "<error>\n<error_num>-136</error_num>\n<error_msg>Not found</error_msg>\n</error>";
+        assert!(parse_info(none).unwrap_err().contains("sign in to Kessler@Home again"));
+        let other = "<error><error_num>-1</error_num><error_msg><script>x</script></error_msg></error>";
+        let e = parse_info(other).unwrap_err();
+        assert!(!e.contains("script"), "{e}");
+        for bad in [
+            "<success/><id>0</id><name>a</name>",
+            "<success/><id>x</id><name>a</name>",
+            "<success/><id>5</id><name>%ZZ</name>",
+            "<success/><id>5</id><name>%FF</name>",
+            "<success/><id>5</id><name>+</name>",
+            "<success/><id>5</id>",
+            "",
+        ] {
+            assert!(parse_info(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_code_goes_in_once_and_comes_out_cleanly() {
+        assert_eq!(naming("goosey", CODE), Naming::Add(format!("goosey {CODE}")));
+        assert_eq!(naming(&format!("goosey {CODE}"), CODE), Naming::Has);
+        assert_eq!(naming(&format!("{CODE} goosey"), CODE), Naming::Has);
+        // another wallet's code: left alone, in words that name this wallet's code
+        match naming("goosey [goose:zzzzzzzzzzzzzzzz]", CODE) {
+            Naming::Leave(w) => assert!(w.contains(CODE) && w.contains("another wallet")),
+            n => panic!("{n:?}"),
+        }
+        assert!(matches!(naming("x [GOOSE:zzzzzzzzzzzzzzzz]", CODE), Naming::Leave(_)));
+        // too long, or characters the site now refuses
+        assert!(matches!(
+            naming(&"a".repeat(NAME_MAX - CODE.len()), CODE),
+            Naming::Leave(_)
+        ));
+        assert!(matches!(
+            naming(&"a".repeat(NAME_MAX - CODE.len() - 1), CODE),
+            Naming::Add(_)
+        ));
+        assert!(matches!(naming("Tom & Jerry", CODE), Naming::Leave(_)));
+        assert!(matches!(naming("it's me", CODE), Naming::Leave(_)));
+        // the way back
+        assert_eq!(without_code(&format!("goosey {CODE}"), CODE).as_deref(), Some("goosey"));
+        assert_eq!(
+            without_code(&format!("goose {CODE} y"), CODE).as_deref(),
+            Some("goose y")
+        );
+        assert_eq!(without_code("goosey", CODE), None);
+        assert_eq!(without_code(CODE, CODE), None, "never an empty name");
+        assert!(name_ok("goosey") && !name_ok(" goosey") && !name_ok("12345") && !name_ok("a\tb"));
+    }
+
+    #[test]
+    fn html_is_read_once() {
+        assert_eq!(html_decode("a &amp;lt; b"), "a &lt; b");
+        assert_eq!(
+            html_decode("C&#244;te d&#039;Ivoire &#x41; &bogus; &"),
+            "Côte d'Ivoire A &bogus; &"
+        );
+    }
+
+    /// The site: an edit form (BOINC's layout), am_get_info answering with the name it keeps.
+    struct Site2 {
+        name: Mutex<String>,
+        log: Mutex<Vec<String>>,
+        takes: bool,
+    }
+
+    const FORM: &str = "<h2>Edit account information</h2>\
+        <form action=\"edit_user_info_action.php\" method=\"post\">\
+        <input type=\"hidden\" name=\"tnow\" value=\"1733300000\">\n<input type=\"hidden\" name=\"ttok\" value=\"0f0f\">\
+        <input type=\"text\" name=\"user_name\" value=\"NAME\">\
+        <input type=\"text\" name=\"url\" value=\"\">\
+        <select name=\"country\" class=\"form-control\"><option value=\"None\">None</option>\
+        <option value=\"C&#244;te d&#039;Ivoire\" selected>C&#244;te d&#039;Ivoire</option></select>\
+        <input type=\"text\" name=\"postal_code\" value=\"\">\
+        <input type=\"checkbox\" name=\"nope\" value=\"1\">\
+        <input class=\"btn\" type=\"submit\" value=\"Update info\"></form>\
+        <form action=\"https://evil.example/edit_user_info_action.php\"></form>";
+
+    impl Web for Site2 {
+        fn get(&self, target: &str, cookie: Option<&str>) -> Result<Page, String> {
+            let who = if target.contains(KEY) { "key" } else { "-" };
+            self.log.lock().unwrap().push(format!(
+                "GET {} {who} cookie={}",
+                target.split('?').next().unwrap(),
+                cookie.is_some()
+            ));
+            let body = match target.split('?').next().unwrap() {
+                "/am_get_info.php" => info_xml(570, &self.name.lock().unwrap()),
+                "/edit_user_info_form.php" => FORM.replace("NAME", &self.name.lock().unwrap()),
+                _ => String::new(),
+            };
+            Ok(Page {
+                status: 200,
+                body,
+                location: None,
+            })
+        }
+        fn post(&self, target: &str, cookie: &str, form: &str) -> Result<Page, String> {
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("POST {target} {form} cookie={}", cookie == KEY));
+            if self.takes {
+                let v = form.split('&').find_map(|f| f.strip_prefix("user_name=")).unwrap();
+                *self.name.lock().unwrap() = url_decode(v).unwrap();
+            }
+            Ok(Page {
+                status: 302,
+                body: String::new(),
+                location: Some("home.php".into()),
+            })
+        }
+    }
+
+    #[test]
+    fn the_name_is_set_through_the_sites_form() {
+        let site = Site2 {
+            name: Mutex::new("goosey".into()),
+            log: Mutex::new(vec![]),
+            takes: true,
+        };
+        assert_eq!(
+            account_info(&site, KEY).unwrap(),
+            Info {
+                id: 570,
+                name: "goosey".into()
+            }
+        );
+        let new = format!("goosey {CODE}");
+        set_name(&site, KEY, &new).unwrap();
+        assert_eq!(*site.name.lock().unwrap(), new);
+        let log = site.log.lock().unwrap().join("\n");
+        assert!(
+            log.contains(
+                "POST /edit_user_info_action.php tnow=1733300000&ttok=0f0f&user_name=goosey%20%5Bgoose%3Aabcdefghijklmnop%5D\
+                 &url=&country=C%C3%B4te%20d%27Ivoire&postal_code= cookie=true"
+            ),
+            "{log}"
+        );
+        assert!(
+            log.contains("GET /am_get_info.php key cookie=false"),
+            "the key goes in the query, no cookie: {log}"
+        );
+        assert!(!log.contains("evil"), "{log}");
+        // back again
+        set_name(&site, KEY, &without_code(&new, CODE).unwrap()).unwrap();
+        assert_eq!(*site.name.lock().unwrap(), "goosey");
+    }
+
+    #[test]
+    fn a_name_the_site_did_not_take_is_an_error() {
+        let site = Site2 {
+            name: Mutex::new("goosey".into()),
+            log: Mutex::new(vec![]),
+            takes: false,
+        };
+        assert!(set_name(&site, KEY, "goosey x")
+            .unwrap_err()
+            .contains("did not let the wallet"));
+        assert!(set_name(&site, KEY, "bad <name>").is_err());
+        assert!(set_name(&site, "not a key", "goosey x").is_err());
+        assert!(account_info(&site, "not a key").is_err());
+        // a page with no edit form: nothing is posted
+        assert_eq!(
+            form_fields(
+                "<form action=\"other.php\"><input name=\"a\" value=\"b\"></form>",
+                "edit_user_info_action"
+            ),
+            None
+        );
     }
 }
