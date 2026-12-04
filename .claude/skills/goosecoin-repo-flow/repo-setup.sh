@@ -22,6 +22,8 @@ run gh api -X PATCH "repos/$REPO" \
 # 2. Security alerts.
 run gh api -X PUT "repos/$REPO/vulnerability-alerts"
 run gh api -X PUT "repos/$REPO/automated-security-fixes"
+run gh api -X PATCH "repos/$REPO" -f "security_and_analysis[secret_scanning][status]=enabled" \
+  -f "security_and_analysis[secret_scanning_push_protection][status]=enabled"
 
 # 3. Labels (create or update).
 "$PY" -c "import json,sys;[print(l['name']+'\t'+l['color']+'\t'+l['description']) for l in json.load(open(sys.argv[1]))]" \
@@ -42,6 +44,9 @@ RULESET=$(cat <<JSON
     "required_status_checks":$CHECKS_JSON}}]}
 JSON
 )
-if ((APPLY)); then echo "$RULESET" | gh api -X POST "repos/$REPO/rulesets" --input -; else echo "would create ruleset:"; echo "$RULESET"; fi
+# A re-run updates the existing "main" ruleset instead of adding a second one.
+RID=$(gh api "repos/$REPO/rulesets" --jq '.[] | select(.name=="main") | .id' 2>/dev/null | head -1)
+if [[ -n "$RID" ]]; then METHOD=PUT; URL="repos/$REPO/rulesets/$RID"; else METHOD=POST; URL="repos/$REPO/rulesets"; fi
+if ((APPLY)); then echo "$RULESET" | gh api -X "$METHOD" "$URL" --input -; else echo "would $METHOD $URL:"; echo "$RULESET"; fi
 
 echo "== done. Next (normal PR): copy templates/pull_request_template.md and templates/ISSUE_TEMPLATE/ into .github/"

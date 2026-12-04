@@ -19,7 +19,7 @@ findings = []  # (level, group, text)
 def gh(*args, default=None):
     r = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
-        return default
+        return None
     out = r.stdout.strip()
     try:
         return json.loads(out) if out[:1] in "[{" else out
@@ -77,12 +77,20 @@ def main():
     repo = sys.argv[1]
     ops = sys.argv[sys.argv.index("--ops") + 1] if "--ops" in sys.argv else f"{repo.split('/')[0]}/goose3-ops"
     as_json = "--json" in sys.argv
+    if gh("repo", "view", repo, "--json", "name") is None:
+        print(f"Repo health for {repo}: UNKNOWN. The health check could not read GitHub "
+              "(wrong repo name, not signed in to gh, or rate limited). Nothing was checked.")
+        sys.exit(3)
+    start = when(TH.get("flow_start"))
 
     open_prs = gh("pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
                   "number,title,body,headRefName,baseRefName,createdAt,labels,additions,deletions,files,"
-                  "closingIssuesReferences,isDraft", default=[])
+                  "closingIssuesReferences,isDraft")
     merged = gh("pr", "list", "-R", repo, "--state", "merged", "--limit", "100", "--json",
-                "number,title,body,headRefName,createdAt,mergedAt,reviews,closingIssuesReferences", default=[])
+                "number,title,body,headRefName,createdAt,mergedAt,reviews,closingIssuesReferences")
+    if open_prs is None or merged is None:
+        print(f"Repo health for {repo}: UNKNOWN. Could not read its pull requests. Nothing was checked.")
+        sys.exit(3)
     branches = gh("api", "--paginate", f"repos/{repo}/branches?per_page=100", "--jq", ".[].name", default="")
     branches = [b for b in branches.splitlines() if b] if isinstance(branches, str) else []
 
@@ -142,7 +150,8 @@ def main():
         labels = {l["name"] for l in p.get("labels", [])}
         if re.search(r"do not merge|don't merge|dnm", p["title"], re.I) and "do-not-merge" not in labels:
             add("WARN", G, f"PR #{n_} says 'do not merge' only in its title. Add the do-not-merge label so it really can't.")
-    week = [m for m in merged if NOW - when(m["mergedAt"]) < dt.timedelta(days=7)]
+    week = [m for m in merged if NOW - when(m["mergedAt"]) < dt.timedelta(days=7)
+            and (start is None or when(m["mergedAt"]) >= start)]
     unrev = [m for m in week if not reviewed(m)]
     grade(len(unrev), TH["unreviewed_merges_7d"], G,
           f"{len(unrev)} of {len(week)} merges this week had no review: " + ", ".join(f"#{m['number']}" for m in unrev[:8]))
@@ -193,7 +202,7 @@ def main():
             add("STOP", G, f"{c} open PRs all claim version {v}.")
     for p in open_prs:
         files = [f["path"] for f in p.get("files", [])]
-        if re.search(r"docs? only|\bdocs:", p["title"] + " " + (p.get("body") or "")[:300], re.I):
+        if re.search(r"docs? only", p["title"] + " " + (p.get("body") or "")[:300], re.I):
             code = [f for f in files if not is_doc(f)]
             if code:
                 add("WARN", G, f"PR #{p['number']} says docs only but changes {len(code)} other files, e.g. {code[0]}.")

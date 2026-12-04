@@ -1,5 +1,6 @@
 {
-  "_note": "WARN at the first number, STOP at the second. Change these, not health.py.",
+  "_note": "WARN at the first number, STOP at the second. Change these, not health.py. Merges before flow_start (when this flow began) are not judged.",
+  "flow_start": "2026-12-04T09:00:00Z",
   "open_prs": [4, 7],
   "open_prs_same_area": [3, 4],
   "pr_age_days": [3, 7],

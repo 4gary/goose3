@@ -122,15 +122,17 @@ plans in the session folder until g creates it.
 Run `python health.py <owner/repo>` and `tidy.sh <owner/repo>` (both read-only), then propose the fixes as one list:
 - open PRs older than 3 days (merge, close with a reason, or mark blocked),
 - branches with no open PR (delete after g's OK),
-- issues with no labels or no milestone,
+- issues with no labels,
 - merged PRs whose issue is still open.
 
 ## New repo (mainnet) or resetting settings
 
 `repo-setup.sh <owner/repo>` prints every setting it would apply (squash only, delete branch on merge, auto-merge
-allowed, labels, ruleset with the required checks, Dependabot alerts, secret scanning). It changes nothing unless
+allowed, labels, ruleset with the required checks, Dependabot alerts, secret scanning and push protection; a re-run
+updates the existing ruleset). It changes nothing unless
 run with `--apply`, and running it with `--apply` is a branch-protection change: **ask g first**.
-Templates in `templates/` go into the repo's `.github/` in a normal PR.
+The PR and issue templates in `templates/` go into the repo's `.github/` in a normal PR.
+`templates/workflows/do-not-merge.yml` is a CI change: it goes in its own `area:ci` PR and waits for g's explicit yes.
 
 ## Using this with plan-builder
 
