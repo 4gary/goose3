@@ -222,7 +222,9 @@ fn targets(p: &'static Params) -> Vec<Target> {
             "update Log::parse (the release log)",
             Box::new(|b: &[u8]| {
                 // the TEST root key of goose-update's vectors: lines of good.log (a seed) pass, mutations must not panic
-                let root = goose_update::unhex::<32>("bace8d91380ac58ff3e271cfd04552fca1d70adaf3f2a24c4ed4b665731d3ded").unwrap();
+                let keys: serde_json::Value =
+                    serde_json::from_str(include_str!("../../goose-update/tests/vectors/keys.json")).unwrap();
+                let root: goose_update::Key = goose_update::unhex(keys["root"].as_str().unwrap()).unwrap();
                 drop(goose_update::Log::parse(b, &root, None, "goosecoin-wallet"));
             }),
         ),

@@ -11,4 +11,5 @@ path = "src/lib.rs"
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 ring = "0.17"
+goose-ffi = { path = "../goose-ffi" }
 sha2 = "0.10"

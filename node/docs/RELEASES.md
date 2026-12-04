@@ -1,4 +1,4 @@
-# Releases of the goosecoin-3 wallet: the public log and the one-day wait
+# Releases of the Goose3 wallet: the public log and the one-day wait
 
 g's decision (card, 2026-12-02 08:46 UTC): the release key moves to a hardware key or an offline device,
 **every release goes in a public log**, and **wallets wait one day before installing an update by
@@ -28,15 +28,18 @@ only some of them. The log and the wait change that:
 ## The log
 
 A text file, `goosecoin-wallet.log`, on the repository's `release-log` branch
-(<https://github.com/4gary/goosecoin/blob/release-log/goosecoin-wallet.log>), which wallets read from
-`https://raw.githubusercontent.com/4gary/goosecoin/release-log/goosecoin-wallet.log`. Only the
+(<https://github.com/4gary/goose3/blob/release-log/goosecoin-wallet.log>), which wallets read from
+`https://raw.githubusercontent.com/4gary/goose3/release-log/goosecoin-wallet.log`. Only the
 `release-log` workflow writes it, one line at a time, and only lines that pass every check below.
+(The release workflows are added to this repository with the first signed release; until then there is no log.)
 
 One entry per line, each line `<signature> <entry>`:
 
-- `<signature>`: 128 lower-case hex digits, the Ed25519 signature by the release key of the bytes
-  `goosecoin release log v1\n` followed by `<entry>` exactly as it is in the line. (The same key also signs
-  `manifest.json` and `SHA256SUMS.txt`; the prefix makes sure a signature on one can never pass as another.)
+- `<signature>`: 4,840 lower-case hex digits, the ML-DSA-44 signature (FIPS 204, 2,420 bytes) by the release
+  key, with the context string `goosecoin|release`, of the bytes `goose3 release log v1\n` followed by
+  `<entry>` exactly as it is in the line. (The same key and context also sign the release manifest and
+  `SHA256SUMS.txt`; the prefix makes sure a signature on one can never pass as another. The context keeps
+  these signatures apart from every signature on the chain, which uses the same scheme.)
 - `<entry>`: a JSON object, written with sorted keys and no spaces:
 
 | field | what |
@@ -49,10 +52,11 @@ One entry per line, each line `<signature> <entry>`:
 | `version`, `tag` | `release`: the new version (`1.2.3`, always above every earlier release) and its GitHub release tag |
 | `manifest_sha256`, `sums_sha256` | `release`: SHA-256 of the release's signed `manifest.json` and `SHA256SUMS.txt` |
 | `version`, `why` | `withdraw`: the version no wallet may install, and why, in plain words |
-| `new_key`, `why` | `key`: the release key moves to `new_key` (hex), signed by the recovery key (or, while there is none, by the key it replaces); later lines use the new key |
+| `new_key`, `why` | `key`: the release key moves to `new_key` (2,624 hex digits, an ML-DSA-44 public key), signed by the recovery key (or, while there is none, by the key it replaces); later lines use the new key |
 
-Line 0 is signed by the release key built into the wallet (`goose_update::official::ROOT_KEY_HEX`, today
-`94568413…a6b7ec`, the key in [docs/VERIFY.md](https://github.com/4gary/goosecoin/blob/main/docs/VERIFY.md)).
+Line 0 is signed by the release key built into the wallet (`goose_update::official::ROOT_KEY_HEX`, the key
+printed in full in [RELEASE-KEY.md](RELEASE-KEY.md)). The recovery key is built in too
+(`goose_update::official::RECOVERY_KEY_HEX`), so only it can sign a `key` line from the first release on.
 The entry is written in one spelling only (sorted keys, no spaces, ASCII, whole numbers): the tool refuses
 anything else, so no line can mean one thing to one checker and another to the next.
 
@@ -80,7 +84,7 @@ request, and only in release builds (a build from source makes no update request
    "First saw" is never earlier than the line's own time, so a computer whose clock is far behind cannot
    start the day in the past. A clock pushed far ahead can still shorten the wait: that is a limit.
 4. Fetches the release's `goosecoin-wallet-manifest.json` and its `.sig` from
-   `https://github.com/4gary/goosecoin/releases/download/<tag>/`: the manifest must hash to the log line's
+   `https://github.com/4gary/goose3/releases/download/<tag>/`: the manifest must hash to the log line's
    `manifest_sha256`, carry the signature of the key that signed that line, name the same version and tag,
    and give this computer's program at exactly `<that address><tag>/<file>`.
 5. Downloads the program (`goosecoin-wallet-linux-x86_64` or `goosecoin-wallet-windows-x86_64`, the bare
@@ -125,7 +129,7 @@ versions make two different programs. It runs on every PR that touches it; a tag
    for the person only, no root or admin, and takes it out again with `--uninstall` or `/uninstall`;
    the Windows program carries the goose icon and its name and version), a GitHub build record
    for each, and these steps in its notes. Download its files into a folder `DIST`, and the current log:
-   `curl -fsSLO https://raw.githubusercontent.com/4gary/goosecoin/release-log/goosecoin-wallet.log`
+   `curl -fsSLO https://raw.githubusercontent.com/4gary/goose3/release-log/goosecoin-wallet.log`
    (for the very first release there is no log yet: skip this, a missing file is an empty log).
 2. Write the manifest (`goosecoin-wallet-manifest.json`, never `manifest.json`: goosecoin-2's wallets read
    that name from the latest release) and the log line (no key needed):
@@ -133,8 +137,8 @@ versions make two different programs. It runs on every PR that touches it; a tag
        python3 -I node/tools/release_log.py manifest --version 3.0.1 --dist DIST
        python3 -I node/tools/release_log.py prepare release --version 3.0.1 --dist DIST --log goosecoin-wallet.log
 
-3. Sign on the signing device ([RELEASE-KEY.md](RELEASE-KEY.md)): `sign` with the key file on the
-   offline PC, or `targets` then `attach` for each signature from a hardware key. Every signature is checked
+3. Sign on the signing device ([RELEASE-KEY.md](RELEASE-KEY.md)): `sign --key-file <seed file>` on the
+   offline PC (the file can live on a USB stick), or `targets` then `attach` for each signature made elsewhere. Every signature is checked
    against the key in force before it is written. Both show each program's SHA-256 first: compare them with
    the list in the draft release's notes, **read on another device** (a phone), since that list comes from
    CI and not from the PC the files passed through. `sign` signs only after you type `yes`.
@@ -171,9 +175,9 @@ then run the `release-log` workflow by hand (Actions, release-log, Run workflow)
 - The log lives on GitHub. Someone who controls GitHub could show one wallet a log nobody else sees; that
   wallet only notices if it had seen the real log before. A second copy of the log elsewhere, which
   wallets compare, is a later step.
-- Until g makes the recovery key, a thief with the release key can also sign a `key` line and lock g out
-  of the log. The move is public and wallets wait a week before installing anything it signs, but the only
-  remedy would be a new wallet build. The recovery key (RELEASE-KEY.md) closes this.
+- The recovery key is built in from 1.0.0, so a thief with the release key alone cannot sign a `key` line.
+  A thief with both keys could; the move is public and wallets wait a week before installing anything it
+  signs, but the only remedy would be a new wallet build.
 - Wallets read the log through `raw.githubusercontent.com`, which may serve a copy up to five minutes old
   (`Cache-Control: max-age=300`, measured 12-03): a `withdraw` reaches wallets up to five minutes late, and
   "Update now" in those minutes still installs.
@@ -188,4 +192,4 @@ then run the `release-log` workflow by hand (Actions, release-log, Run workflow)
   the previous version is on the release page.
 - The `release-log` branch must be protected by g (no force-push, no deletion, only the workflow pushes):
   nothing in the repository can enforce that by itself.
-- goosecoin-2's Python wallets do not read this log; their updates work as before (docs/VERIFY.md).
+- goosecoin-2's Python wallets do not read this log, and their releases live in another repository.

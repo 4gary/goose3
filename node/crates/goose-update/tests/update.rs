@@ -3,7 +3,7 @@
 //! and the Rust check agree byte for byte; then every way a log or a download can be wrong.
 
 use goose_update::*;
-use ring::signature::{Ed25519KeyPair, KeyPair};
+use goose_ffi::mldsa44;
 use serde_json::{json, Value};
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors");
@@ -13,7 +13,7 @@ fn file(n: &str) -> Vec<u8> {
     std::fs::read(format!("{DIR}/{n}")).unwrap()
 }
 
-fn keys() -> (Hash, Hash) {
+fn keys() -> (Key, Key) {
     let v: Value = serde_json::from_slice(&file("keys.json")).unwrap();
     (
         unhex(v["root"].as_str().unwrap()).unwrap(),
@@ -29,20 +29,24 @@ fn v(s: &str) -> Version {
     Version::parse(s).unwrap()
 }
 
-/// A test signer, for logs this test writes itself.
-struct Signer(Ed25519KeyPair);
+/// A test signer, for logs this test writes itself: an ML-DSA-44 key from a fixed seed, signing with zero
+/// hedging randomness (the same signature every run).
+struct Signer(mldsa44::PublicKey, mldsa44::SecretKey);
 
 impl Signer {
     fn new(tag: &[u8]) -> Signer {
-        let seed = sha256(tag);
-        Signer(Ed25519KeyPair::from_seed_unchecked(&seed).unwrap())
+        let (pk, sk) = mldsa44::keypair_from_seed(&sha256(tag));
+        Signer(pk, sk)
     }
-    fn key(&self) -> Hash {
-        self.0.public_key().as_ref().try_into().unwrap()
+    fn key(&self) -> Key {
+        self.0 .0
+    }
+    fn sign(&self, msg: &[u8]) -> Vec<u8> {
+        mldsa44::sign(&self.1, msg, CONTEXT, &[0; 32]).0.to_vec()
     }
     fn line(&self, e: &Value) -> String {
         let body = serde_json::to_string(e).unwrap();
-        format!("{} {body}", hex(self.0.sign(&signed_bytes(&body)).as_ref()))
+        format!("{} {body}", hex(&self.sign(&signed_bytes(&body))))
     }
 }
 
@@ -68,9 +72,9 @@ fn the_python_log_checks_out() {
     let (root, second) = keys();
     let log = good();
     assert_eq!(log.entries.len(), 5);
-    assert_eq!(log.key, second, "the key entry moved the log to the second key");
-    assert_eq!(log.entries[4].key, second);
-    assert_eq!(log.entries[0].key, root);
+    assert_eq!(*log.key, second, "the key entry moved the log to the second key");
+    assert_eq!(*log.entries[4].key, second);
+    assert_eq!(*log.entries[0].key, root);
     assert_eq!(log.withdrawn(v("1.0.1")), Some("found a bug during the wait"));
     // the newest above 1.0.0 is 1.0.2 (1.0.1 was withdrawn); nothing above 1.0.2
     assert!(
@@ -259,7 +263,7 @@ fn with_a_recovery_key_only_it_can_move_the_release_key() {
     );
     let text = format!("{l0}\n{l1}\n{l2}\n");
     let log = Log::parse(text.as_bytes(), &rel.key(), Some(&rec.key()), "goosecoin-wallet").unwrap();
-    assert_eq!(log.key, new.key());
+    assert_eq!(*log.key, new.key());
     // the same move signed by the release key itself is refused
     let bad = rel.line(
         &json!({"log": "goosecoin-wallet", "n": 1, "prev": hex(&sha256(l0.as_bytes())), "time": 2,
@@ -349,7 +353,7 @@ fn the_manifest_and_the_download_must_be_the_signed_ones() {
     };
     let man = file("manifest.json");
     let sig = file("manifest.json.sig");
-    let url = "https://github.com/4gary/goosecoin/releases/download/";
+    let url = official::RELEASES_URL;
     let p = check_manifest(&man, &sig, &release, PKG, url).unwrap();
     assert_eq!(p.url, format!("{url}goosecoin-wallet-1.0.2/{PKG}"));
     let prog = file(PKG);
@@ -372,7 +376,7 @@ fn the_manifest_and_the_download_must_be_the_signed_ones() {
         .unwrap_err()
         .contains("not signed"));
     let mut r_old = release.clone();
-    r_old.key = keys().0;
+    *r_old.key = keys().0;
     assert!(check_manifest(&man, &sig, &r_old, PKG, url).is_err());
     // another platform, another release page
     assert!(check_manifest(&man, &sig, &release, "goosecoin-wallet-plan9", url)

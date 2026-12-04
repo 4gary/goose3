@@ -17,7 +17,6 @@ its coins have no value.
 | `chain3/` | The Python reference of the rules, used only to check the Rust code (it never runs a public node). |
 | `fetchers/` | The three science fetchers: they read Kessler@Home's public statistics and sign them, two of three must agree. |
 | `tools/` | Repository checks run by CI. |
-| `wallet/testnet/` | A small pure-Python Ed25519 used by the release tools. |
 
 ## Build
 

@@ -991,6 +991,7 @@ dependencies = [
 name = "goose-update"
 version = "1.0.0"
 dependencies = [
+ "goose-ffi",
  "ring",
  "serde_json",
  "sha2 0.10.9",
@@ -1026,11 +1027,11 @@ dependencies = [
 name = "goose-wallet-app"
 version = "1.0.0"
 dependencies = [
+ "goose-ffi",
  "goose-node",
  "goose-rules",
  "goose-update",
  "goose-wallet",
- "ring",
  "serde_json",
  "tao",
  "wry",

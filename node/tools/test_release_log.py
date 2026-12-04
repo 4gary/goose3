@@ -17,7 +17,23 @@ TOOL = os.path.join(HERE, "release_log.py")
 _spec = importlib.util.spec_from_file_location("release_log", TOOL)
 rl = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rl)
-ed = rl.ed25519
+
+
+class ed:
+    """The release signatures the tool makes: ML-DSA-44 under the release context (zero hedging randomness, so
+    test signatures are the same every run)."""
+    @staticmethod
+    def public_key(seed):
+        return rl.mldsa44.public_key(seed)
+
+    @staticmethod
+    def sign(seed, msg):
+        return rl.mldsa44.sign(seed, msg, rl.CONTEXT, bytes(32))
+
+    @staticmethod
+    def verify(pk, msg, sig):
+        return rl.mldsa44.verify(pk, msg, rl.CONTEXT, sig)
+
 
 # test keys only: made from fixed words, never used for anything real
 SEED1 = hashlib.sha256(b"goosecoin release log TEST key 1").digest()
@@ -28,7 +44,9 @@ URL = rl.RELEASES_URL
 
 
 def run(*args, ok=True):
-    p = subprocess.run([sys.executable, "-I", TOOL, "--root", PUB1, *args], capture_output=True, text=True)
+    # no recovery key unless a test gives one (the built-in one is the maintainer's)
+    p = subprocess.run([sys.executable, "-I", TOOL, "--root", PUB1, "--recovery", "", *args], capture_output=True,
+                       text=True)
     if ok and p.returncode != 0:
         raise AssertionError(p.stdout + p.stderr)
     if not ok and p.returncode == 0:
@@ -63,7 +81,7 @@ def key_file(d, seed):
 def add(log, d, kind, *extra, seed=SEED1, t=1764633600):
     run("prepare", kind, *extra, "--dist", d, "--log", log, "--time", str(t))
     kf = key_file(d, seed)
-    run("sign", "--dist", d, "--log", log, "--key-file", kf, "--yes")
+    run("sign", "--dist", d, "--log", log, "--key-file", kf, "--yes", "--deterministic")
     os.remove(kf)
     return os.path.join(d, rl.LINE_FILE)
 
@@ -93,7 +111,7 @@ def test_full_log_round_trip():
     with tempfile.TemporaryDirectory() as root:
         log = build_log(root)
         out = run("verify", log)
-        assert "OK: 5 line(s)" in out and f"key now {PUB2}" in out, out
+        assert "OK: 5 line(s)" in out and f"key now {rl.fp(PUB2)}" in out, out
 
 
 def test_refusals():
@@ -112,7 +130,7 @@ def test_refusals():
         flipped = lines[1][:-3] + ("1" if lines[1][-3] != "1" else "2") + lines[1][-2:]
         bad("\n".join([lines[0], flipped] + lines[2:]) + "\n", "signature")         # a changed byte
         bad("\n".join(lines), "new line")                                          # no final new line
-        bad("\n".join(lines[:4]) + "\n" + lines[4].replace(lines[4][:128], lines[0][:128]) + "\n", "signature")
+        bad("\n".join(lines[:4]) + "\n" + lines[4].replace(lines[4][:rl.SIG_HEX], lines[0][:rl.SIG_HEX]) + "\n", "signature")
 
         # a line signed by the old key after the key moved
         d = os.path.join(root, "late")
@@ -122,7 +140,7 @@ def test_refusals():
         run("prepare", "release", "--version", "1.0.3", "--dist", d, "--log", log)
         msg = open(os.path.join(d, rl.TO_SIGN), "rb").read()
         run("attach", "entry", "--dist", d, "--log", log, "--sig", ed.sign(SEED1, msg).hex(), ok=False)
-        # the right key through attach (a hardware key's signature, as a file of 64 raw bytes)
+        # the right key through attach (another signing device's signature, as a file of the raw bytes)
         sig_file = os.path.join(d, "entry.sig.bin")
         open(sig_file, "wb").write(ed.sign(SEED2, msg))
         run("attach", "entry", "--dist", d, "--log", log, "--sig-file", sig_file)
@@ -158,7 +176,7 @@ def test_manifest_and_hardware_signatures():
         assert open(os.path.join(d, "SHA256SUMS.txt")).read().count("\n") == 3
         run("prepare", "release", "--version", "3.0.0", "--dist", d, "--log", log)
         out = run("targets", "--dist", d, "--log", log)
-        assert PUB1 in out and rl.MANIFEST in out and "SHA256SUMS.txt" in out
+        assert rl.fp(PUB1) in out and rl.MANIFEST in out and "SHA256SUMS.txt" in out
         for what, target in (("entry", rl.TO_SIGN), (rl.MANIFEST, rl.MANIFEST), ("SHA256SUMS.txt", "SHA256SUMS.txt")):
             sig = ed.sign(SEED1, open(os.path.join(d, target), "rb").read()).hex()
             run("attach", what, "--dist", d, "--log", log, "--sig", sig)
@@ -193,7 +211,7 @@ def test_recovery_key_and_strict_entries():
         rec("attach", "entry", "--dist", k, "--log", log, "--sig", ed.sign(SEED1, msg).hex(), ok=False)
         rec("attach", "entry", "--dist", k, "--log", log, "--sig", ed.sign(seed_r, msg).hex())
         rec("append", log, os.path.join(k, rl.LINE_FILE))
-        assert f"key now {PUB2}" in rec("verify", log)
+        assert f"key now {rl.fp(PUB2)}" in rec("verify", log)
         # the same log without the recovery key is refused (line 2 is not signed by the release key)
         run("verify", log, ok=False)
     # one spelling only: spaces, unsorted keys or a trailing new line inside a value are refused
@@ -360,6 +378,24 @@ def test_sign_shows_the_programs_and_waits_for_yes():
             raise AssertionError("-h")
         except rl.Bad:
             pass
+
+
+def test_keygen_makes_a_seed_file_and_pubkey_reads_it():
+    """keygen: 64 hex digits for this user only, never over a file, never inside a git repository; pubkey
+    gives the same public key that signing uses (the seed is used directly, with no hashing first)."""
+    with tempfile.TemporaryDirectory() as root:
+        kf = os.path.join(root, "k.txt")
+        out = run("keygen", "--out", kf)
+        seed = bytes.fromhex(open(kf).read().strip())
+        assert len(seed) == 32 and (os.stat(kf).st_mode & 0o077) == 0
+        pk = ed.public_key(seed).hex()
+        assert pk in out and len(pk) == 2624
+        assert run("pubkey", "--key-file", kf).splitlines()[0] == pk
+        assert "REFUSED" in run("keygen", "--out", kf, ok=False)                   # never over a file
+        open(kf, "w").write("zz\n")
+        assert "64 hex digits" in run("pubkey", "--key-file", kf, ok=False)
+    assert "inside a git repository" in run("keygen", "--out", os.path.join(HERE, "k-test.txt"), ok=False)
+    assert not os.path.exists(os.path.join(HERE, "k-test.txt"))
 
 
 def test_whole_numbers_every_reader_reads():

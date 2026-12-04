@@ -167,7 +167,7 @@ fn version_info() -> Vec<u8> {
         ("FileDescription", "Goose3 wallet"),
         ("FileVersion", ver),
         ("InternalName", "goosecoin-wallet"),
-        ("LegalCopyright", "Open source: github.com/4gary/goosecoin"),
+        ("LegalCopyright", "Open source: github.com/4gary/goose3"),
         ("OriginalFilename", "goosecoin-wallet.exe"),
         ("ProductName", "Goose3 wallet"),
         ("ProductVersion", ver),
