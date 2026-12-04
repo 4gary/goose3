@@ -315,6 +315,15 @@ fn tip_time(st: &serde_json::Map<String, Value>) -> Option<u64> {
     }
 }
 
+/// A count the node gives as a decimal string or a number (0 when it gives none).
+fn num_text(v: Option<&Value>) -> u64 {
+    match v {
+        Some(Value::String(c)) => c.parse().unwrap_or(0),
+        Some(v) => v.as_u64().unwrap_or(0),
+        None => 0,
+    }
+}
+
 /// A block or send id as the screens give it: 64 hex digits (lower case after this).
 fn hex_id(v: &Value) -> Result<String, String> {
     let s = v.as_str().ok_or("an id is 64 letters and digits")?.trim().to_ascii_lowercase();
@@ -1106,18 +1115,36 @@ impl Backend {
     // ------------------------------------------------------------------ the explorer (read only)
     /// One block from the node, by a query (`height=N` or `id=hex`): `(id, bytes, confirmations)`, or None when
     /// the node has no such block on its chain.
-    fn read_block(&self, client: &NodeClient, query: &str) -> Result<Option<(String, Vec<u8>, u64)>, String> {
+    /// The node's word is checked: the id must be the hash of the block's own header, and the block must be at
+    /// the height asked for (`height`) or have the id asked for (`want_id`).
+    fn read_block(
+        &self,
+        client: &NodeClient,
+        query: &str,
+        height: Option<u64>,
+        want_id: Option<&str>,
+    ) -> Result<Option<(String, Vec<u8>, u64)>, String> {
         match client.call("GET", &format!("/api/block?{query}"), None) {
             Ok(o) => {
                 let id = o.get("id").and_then(Value::as_str).ok_or("the node's answer has no block id")?;
                 let hex = o.get("block").and_then(Value::as_str).ok_or("the node's answer has no block")?;
                 let bytes = goose_rules::codec::from_hex(hex).map_err(|_| "the node's block is not hex".to_string())?;
-                let conf = match o.get("confirmations") {
-                    Some(Value::String(c)) => c.parse().unwrap_or(0),
-                    Some(v) => v.as_u64().unwrap_or(0),
-                    None => 0,
-                };
-                Ok(Some((id.to_string(), bytes, conf)))
+                if bytes.len() < goose_rules::codec::HEADER_LEN {
+                    return Err("the node's block is too short".into());
+                }
+                let hdr = goose_rules::codec::Header::decode(&bytes[..goose_rules::codec::HEADER_LEN])
+                    .map_err(|_| "the node's block header does not read".to_string())?;
+                let own_id = goose_rules::codec::to_hex(&goose_rules::codec::block_id(
+                    &self.p,
+                    &bytes[..goose_rules::codec::HEADER_LEN],
+                ));
+                if own_id != id.to_ascii_lowercase()
+                    || height.is_some_and(|h| h != hdr.height)
+                    || want_id.is_some_and(|w| w != own_id)
+                {
+                    return Err("the node gave a block that is not the one asked for".into());
+                }
+                Ok(Some((own_id, bytes, num_text(o.get("confirmations")))))
             }
             Err(e) if e.contains("not_found") => Ok(None),
             Err(e) => Err(e),
@@ -1142,7 +1169,11 @@ impl Backend {
         };
         let mut blocks = vec![];
         for h in (top.saturating_sub(count - 1)..=top).rev() {
-            match self.read_block(&client, &format!("height={h}"))? {
+            if h == self.p.genesis_height {
+                blocks.push(crate::explorer::genesis(&self.p, false));
+                break;
+            }
+            match self.read_block(&client, &format!("height={h}"), Some(h), None)? {
                 Some((id, bytes, _)) => blocks.push(crate::explorer::summary(&self.p, &id, &bytes)?),
                 None => break,
             }
@@ -1153,15 +1184,24 @@ impl Backend {
 
     /// `chain.block`: one block with its sends, by `height` or by `id`.
     fn chain_block(&self, a: &Value) -> R {
-        let q = match (a.get("height"), a.get("id")) {
+        let (q, height, want) = match (a.get("height"), a.get("id")) {
             (Some(h), None) | (Some(h), Some(Value::Null)) if !h.is_null() => {
-                format!("height={}", h.as_u64().ok_or("height is a whole number")?)
+                let h = h.as_u64().ok_or("height is a whole number")?;
+                (format!("height={h}"), Some(h), None)
             }
-            (None, Some(i)) | (Some(Value::Null), Some(i)) => format!("id={}", hex_id(i)?),
+            (None, Some(i)) | (Some(Value::Null), Some(i)) => {
+                let i = hex_id(i)?;
+                (format!("id={i}"), None, Some(i))
+            }
             _ => return Err("give the height or the id of the block".into()),
         };
+        if height == Some(self.p.genesis_height)
+            || want.as_deref() == Some(goose_rules::codec::to_hex(&self.p.chain_id()).as_str())
+        {
+            return Ok(crate::explorer::genesis(&self.p, true));
+        }
         let client = self.client()?;
-        let (id, bytes, conf) = self.read_block(&client, &q)?.ok_or("No such block on the chain.")?;
+        let (id, bytes, conf) = self.read_block(&client, &q, height, want.as_deref())?.ok_or("No such block on the chain.")?;
         crate::explorer::detail(&self.p, &id, &bytes, conf)
     }
 
@@ -1173,9 +1213,10 @@ impl Backend {
         match o.get("status").and_then(Value::as_str) {
             Some("mined") => {
                 let bid = o.get("block").and_then(Value::as_str).ok_or("the node's answer has no block")?;
-                let conf = o.get("confirmations").and_then(Value::as_str).and_then(|c| c.parse().ok()).unwrap_or(0);
+                let conf = num_text(o.get("confirmations"));
+                let bid = hex_id(&json!(bid))?;
                 let (bid, bytes, _) = self
-                    .read_block(&client, &format!("id={}", hex_id(&json!(bid))?))?
+                    .read_block(&client, &format!("id={bid}"), None, Some(&bid))?
                     .ok_or("the block of this send is no longer on the chain")?;
                 let mut v = crate::explorer::find_tx(&self.p, &bid, &bytes, &id, conf)?;
                 v["status"] = json!("mined");

@@ -222,6 +222,8 @@ fn mini_and_full_wallets_mine_and_send() {
         let b = ok(w.call("chain.block", &json!({"height": h})));
         assert_eq!(b["id"], first["id"], "{b}");
         assert_eq!(ok(w.call("chain.block", &json!({"id": first["id"]})))["height"], b["height"]);
+        let g = ok(w.call("chain.block", &json!({"height": 0})));
+        assert_eq!((g["tx_count"].as_u64(), g["miner"].is_null()), (Some(0), true), "{g}");
         assert!(w.call("chain.block", &json!({"height": 99_999_999}))["error"].as_str().unwrap().contains("No such block"));
         assert_eq!(ok(w.call("chain.tx", &json!({"id": "0".repeat(64)})))["status"], "unknown");
         assert!(w.call("chain.tx", &json!({"id": "nope"}))["ok"] == Value::Bool(false));
