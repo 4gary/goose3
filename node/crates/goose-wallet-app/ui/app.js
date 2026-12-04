@@ -965,23 +965,47 @@
      #explorer            the overview: the height, a few numbers, the newest blocks
      #explorer/blocks     every block, 20 a page, newest first
      #explorer/blocks/N   the page whose top block is N
+     #explorer/block/Q    one block, by its height or its id: its record and the sends in it
      The overview and the first page follow the tip. The wallet asks its node for each block of a list, so a new
      block is read alone and put on top: a page is not read again just because the chain moved (it is, every five
-     minutes, so a block the chain dropped does not stay). Back and every note lead somewhere. Every word that
-     comes from the node or the pool goes through esc(), every height and time through int(). */
+     minutes, so a block the chain dropped does not stay). Back leads to the page the person came from (EX.trail),
+     and every note offers a way on. Every word that comes from the node or the pool goes through esc(), every
+     height and time through int(), and an id is 64 hex digits or it is nothing. */
   const EX_PAGE = 20, EX_HOME = 10, HEX64 = /^[0-9a-f]{64}$/;
-  const EX = { r: { page: 'home', top: null }, key: '', seq: 0, d: null, next: null, err: '', busy: false };   // next: the height the answer gives for the page under this one
-  const exRoute = p => p[0] === 'blocks' ? { page: 'blocks', top: /^\d{1,12}$/.test(p[1] || '') ? int(p[1]) : null } : { page: 'home', top: null };
-  const exLive = () => EX.r.top == null, exSize = () => EX.r.page === 'home' ? EX_HOME : EX_PAGE;
-  const exList = d => (d && Array.isArray(d.blocks) ? d.blocks : []).filter(b => b && typeof b === 'object').map(b => ({ id: HEX64.test(b.id) ? b.id : '', height: int(b.height), time: int(b.time),
-    miner: typeof b.miner === 'string' && b.miner ? b.miner.slice(0, 90) : null, txs: int(b.tx_count) }));
+  // d: the list on show, next: the height the answer gives for the page under it; b: the block on show, miss: the chain has no such block
+  const EX = { r: { page: 'home', top: null }, key: '', seq: 0, d: null, next: null, b: null, miss: false, err: '', busy: false, trail: [] };
+  const exQ = t => { t = String(t == null ? '' : t).trim().toLowerCase().replace(/^#/, '').replace(/[,\s]/g, ''); return /^\d{1,12}$/.test(t) ? int(t) : HEX64.test(t) ? t : null; };   // a height, an id, or neither
+  const exRoute = p => p[0] === 'blocks' ? { page: 'blocks', top: /^\d{1,12}$/.test(p[1] || '') ? int(p[1]) : null } : p[0] === 'block' ? { page: 'block', q: exQ(p[1]) } : { page: 'home', top: null };
+  const exHash = r => r.page === 'blocks' ? 'explorer/blocks' + (r.top != null ? '/' + r.top : '') : r.page === 'block' ? 'explorer/block/' + (r.q == null ? '-' : r.q) : 'explorer';
+  const EX_UP = { blocks: 'explorer', block: 'explorer/blocks' };   // where Back leads when the person came from nowhere in this tab
+  // The trail of pages behind this one. The overview is where it starts; a page of the same kind takes the place of
+  // the last one (Older, Next block), so Back never walks through pager steps; going to the page before pops it.
+  function exEnter(r) {
+    const t = EX.trail, hash = exHash(r);
+    if (r.page === 'home') t.length = 0;
+    if (t.length > 1 && t[t.length - 2].hash === hash) t.pop();
+    else if (t.length && t[t.length - 1].page === r.page) t[t.length - 1].hash = hash;
+    else t.push({ page: r.page, hash });
+    if (t.length > 40) t.splice(0, t.length - 40);
+    return t.length > 1 ? t[t.length - 2].hash : EX_UP[r.page];
+  }
+  const exLive = () => EX.r.page !== 'block' && EX.r.top == null, exSize = () => EX.r.page === 'home' ? EX_HOME : EX_PAGE;
+  const exAddr = a => typeof a === 'string' && a ? a.slice(0, 90) : null, exId = i => HEX64.test(i) ? i : '';
+  const exList = d => (d && Array.isArray(d.blocks) ? d.blocks : []).filter(b => b && typeof b === 'object').map(b => ({ id: exId(b.id), height: int(b.height), time: int(b.time), miner: exAddr(b.miner), txs: int(b.tx_count) }));
+  const exBlock = b => ({ id: exId(b.id), height: int(b.height), time: int(b.time), miner: exAddr(b.miner), prev: exId(b.prev), conf: int(b.confirmations), size: int(b.size_bytes),
+    txs: (Array.isArray(b.txs) ? b.txs : []).filter(t => t && typeof t === 'object').map(t => ({ id: exId(t.id), send: t.kind === 'send', from: exAddr(t.from), to: exAddr(t.to), amount: t.amount_goose, fee: t.fee_goose })) });
   const exWhy = e => e && e.message ? String(e.message).slice(0, 300) : 'The node did not answer.';
   V.explorer = () => {
-    const r = EX.r = exRoute(S.path), seg = (to, name, on) => `<a href="#${to}"${on ? ' class="on" aria-current="page"' : ''}>${name}</a>`;
+    const r = EX.r = exRoute(S.path), back = exEnter(r), seg = (to, name, on) => `<a href="#${to}"${on ? ' class="on" aria-current="page"' : ''}>${name}</a>`;
     return head('Explorer', 'He has read every block. Look through them yourself.') + `<div class="page ex">
-      <nav class="ex-bar" aria-label="Explorer pages">${r.page === 'home' ? '' : `<a class="btn sm" href="#explorer">${A.glyph('back')}Back</a>`}
-        <div class="ex-seg">${seg('explorer', 'Overview', r.page === 'home')}${seg('explorer/blocks', 'Blocks', r.page === 'blocks')}</div></nav>
-      ${r.page === 'home' ? `<section class="card key ex-hero" aria-labelledby="ex-h">
+      <div class="ex-bar"><nav class="ex-nav" aria-label="Explorer pages">${r.page === 'home' ? '' : `<a class="btn sm" href="#${back}">${A.glyph('back')}Back</a>`}
+        <div class="ex-seg">${seg('explorer', 'Overview', r.page === 'home')}${seg('explorer/blocks', 'Blocks', r.page !== 'home')}</div></nav>
+        <form class="ex-find" data-form="ex-find" role="search" novalidate><input class="field" id="ex-q" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Block height or block id" aria-label="Find a block by its height or its id" aria-describedby="ex-q-msg"><button class="btn sm">Find</button></form>
+        <p class="hint bad" id="ex-q-msg" role="status"></p></div>
+      ${r.page === 'block' ? `<section class="card key" aria-labelledby="ex-b-h"><div class="ex-head"><h2 class="ex-big" id="ex-b-h" data-b="ex-b-t" tabindex="-1">${typeof r.q === 'number' ? 'Block ' + num(r.q) : 'Block'}</h2><div class="btns" id="ex-b-nav"></div></div>
+        <p class="st-sub" id="ex-b-sub"></p><div id="ex-b-rec"></div></section>
+      <section class="card" id="ex-b-sc" aria-labelledby="ex-b-sh" hidden><h3 id="ex-b-sh" data-b="ex-b-sh">Sends in this block</h3><div id="ex-b-sends"></div></section>`
+      : r.page === 'home' ? `<section class="card key ex-hero" aria-labelledby="ex-h">
         <div class="ex-hero-top"><div class="ex-hero-txt"><p class="eyebrow">The chain now</p><h2 class="ex-big" id="ex-h" data-b="ex-tip" tabindex="-1">Block …</h2><p class="st-sub" data-b="ex-src"></p></div>${A.explorerScene()}</div>
         <div class="ex-stats" id="ex-stats"></div></section>
       <section class="card" aria-labelledby="ex-new-h"><h3 id="ex-new-h">Newest blocks<a class="link" href="#explorer/blocks">See all <span>→</span></a></h3><div id="ex-list"></div></section>`
@@ -990,7 +1014,7 @@
   };
   const setHTML = (el, h) => { if (el && el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } };
   const exWho = m => m == null ? '<span class="ex-faint">the chain’s own rules</span>' : `${m === S.info.address ? '<span class="chip m">you</span> ' : ''}<span class="mono" title="${esc(m)}">${esc(shortA(m))}</span>`;
-  const exRow = b => `<tr><th scope="row">${num(b.height)}</th><td class="ex-age" data-ago="${b.time}" title="${esc(clock(b.time))}">${esc(ago(b.time))}</td><td>${exWho(b.miner)}</td>
+  const exRow = b => `<tr class="click" data-act="ex-open" data-to="explorer/block/${b.height}"><th scope="row"><a href="#explorer/block/${b.height}">${num(b.height)}</a></th><td class="ex-age" data-ago="${b.time}" title="${esc(clock(b.time))}">${esc(ago(b.time))}</td><td>${exWho(b.miner)}</td>
     <td class="r">${b.txs ? num(b.txs) : '<span class="ex-faint">0</span>'}</td><td class="mono ex-id" title="${b.id}">${b.id ? b.id.slice(0, 10) + '…' + b.id.slice(-6) : ''}</td></tr>`;
   function exHead() {
     const c = S.chain, h = tipHeight();
@@ -1018,7 +1042,49 @@
     put('ex-range', bs.length ? `Blocks ${num(lo)} to ${num(hi)}` : 'Blocks');
     put('ex-of', tip == null ? '' : `of ${num(tip + 1)}, newest first${exLive() ? ', following the tip' : ''}`);
   }
+  /* ---- one block ---- */
+  const exNote = (title, words, btn) => `<div class="ex-note"><p><b>${title}</b> ${words}</p>${btn}</div>`, EX_NEWEST = '<a class="btn sm" href="#explorer/blocks">Newest blocks</a>';
+  const exCopy = text => `<button class="link" data-act="ex-copy" data-copy="${esc(text)}">Copy</button>`;
+  const exKv = (k, v, long = '') => `<div class="kv${long}"><span>${k}</span><span class="v">${v}</span></div>`;   // long: a value that takes a line of its own on a phone
+  const exEnd = a => a == null ? '<span class="ex-faint">–</span>' : `${a === S.info.address ? '<span class="chip m">you</span> ' : ''}<span class="mono" title="${esc(a)}">${esc(shortA(a))}</span>`;
+  function exBlockPaint() {
+    const rec = $('#ex-b-rec'); if (!rec) return;
+    const b = EX.b, q = EX.r.q, tip = tipHeight(), sub = $('#ex-b-sub'), nav = $('#ex-b-nav'), sc = $('#ex-b-sc');
+    if (!b) { setHTML(sub, ''); setHTML(nav, ''); sc.hidden = true;
+      return setHTML(rec, q == null ? exNote('That is not a block.', 'A block is found by its height (a number) or by its id (64 letters and digits).', EX_NEWEST)
+        : EX.miss ? (typeof q === 'number' ? exNote(`There is no block ${num(q)} yet.`, tip != null ? `The chain is at block ${num(tip)}.` : 'The chain has not reached that height.', EX_NEWEST) : exNote('No block has this id.', 'Check the id, or find the block by its height.', EX_NEWEST))
+        : EX.err ? exNote('The block could not be read.', esc(EX.err), '<button class="btn sm" data-act="ex-again">Try again</button>') : '<p class="ex-wait">Reading the block…</p>'); }
+    const conf = Math.max(b.conf, tip != null ? tip - b.height + 1 : 0), sends = b.txs.filter(t => t.send).length, own = b.txs.length - sends;
+    const step = (on, h, label, aria) => on ? `<a class="btn sm" href="#explorer/block/${h}" aria-label="${aria}">${label}</a>` : `<button class="btn sm" aria-label="${aria}" disabled>${label}</button>`;
+    put('ex-b-t', 'Block ' + num(b.height));
+    setHTML(nav, step(b.height > 0, b.height - 1, '‹ Before', 'The block before') + step(conf > 1, b.height + 1, 'After ›', 'The block after'));
+    setHTML(sub, `Found <span data-ago="${b.time}">${esc(ago(b.time))}</span>, with ${conf === 1 ? 'no block on top of it yet' : num(conf - 1) + (conf === 2 ? ' block' : ' blocks') + ' on top of it'}.`);
+    setHTML(rec, exKv('Found by', b.miner == null ? 'the chain’s own rules: the first block is not mined' : `${b.miner === S.info.address ? '<span class="chip m">you</span> ' : ''}<span class="mono">${esc(b.miner)}</span> ${exCopy(b.miner)}`, ' long')
+      + exKv('Time', esc(new Date(b.time * 1000).toLocaleString()))
+      + exKv('Confirmations', num(conf)) + exKv('Sends', num(sends) + (own ? ` <span class="ex-faint">and ${num(own)} of the chain’s own entries</span>` : '')) + exKv('Size', num(b.size) + ' bytes')
+      + exKv('Block id', b.id ? `<span class="mono">${b.id}</span> ${exCopy(b.id)}` : '–', ' long')
+      + exKv('The block before', b.prev && b.height > 0 ? `<a class="mono" href="#explorer/block/${b.height - 1}">${b.prev}</a>` : '<span class="ex-faint">none: this is the first block</span>', ' long'));
+    sc.hidden = !b.txs.length; put('ex-b-sh', sends === b.txs.length ? (sends === 1 ? '1 send in this block' : num(sends) + ' sends in this block') : 'In this block');
+    setHTML($('#ex-b-sends'), `<table class="ex-t"><thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col" class="r">Amount</th><th scope="col">Fee</th></tr></thead><tbody>${b.txs.map(t => t.send
+      ? `<tr title="${t.id}"><td>${exEnd(t.from)}</td><td>${exEnd(t.to)}</td><td class="r"><b>${esc(fmt(t.amount, 2, 8))}</b></td><td>${esc(fmt(t.fee, 2, 8))}</td></tr>`
+      : `<tr title="${t.id}"><td colspan="4" class="ex-faint">An entry of the chain’s own (the keys of the science fetchers). It moves no GOOSE.</td></tr>`).join('')}</tbody></table>`);
+  }
+  async function exPullBlock() {
+    const q = EX.r.q, seq = ++EX.seq; if (q == null) return exBlockPaint();
+    EX.busy = true;
+    try { const b = await call('chain.block', typeof q === 'number' ? { height: q } : { id: q }); if (seq !== EX.seq) return; EX.b = exBlock(b); EX.miss = false; EX.err = ''; }
+    catch (e) { if (seq !== EX.seq) return; EX.miss = /^No such block/.test(exWhy(e)); EX.err = EX.miss ? '' : exWhy(e); }
+    EX.busy = false; exBlockPaint();
+  }
+  ACT['ex-copy'] = t => copyText(t.dataset.copy || '', t);
+  ACT['ex-open'] = (t, e) => { if (!e.target.closest('a, button') && String(getSelection()) === '') location.hash = t.dataset.to; else if (e.target.closest('a')) location.hash = e.target.closest('a').getAttribute('href').slice(1); };
+  FORMS['ex-find'] = () => { const f = $('#ex-q'), q = exQ(f.value), m = $('#ex-q-msg');
+    if (q == null) { m.textContent = f.value.trim() ? 'Type a block height, like 1200, or a block id (64 letters and digits).' : ''; return f.focus(); }
+    m.textContent = ''; f.value = ''; location.hash = 'explorer/block/' + q; };
+  IN['ex-q'] = () => { $('#ex-q-msg').textContent = ''; };
+
   function exPaint() {
+    if (EX.r.page === 'block') return exBlockPaint();
     const box = $('#ex-list'); if (!box) return;
     const r = EX.r, bs = EX.d, tip = tipHeight();
     setHTML(box, !bs ? (EX.err ? `<div class="ex-note"><p><b>The blocks could not be read.</b> ${esc(EX.err)}</p><button class="btn sm" data-act="ex-again">Try again</button></div>` : '<p class="ex-wait">Reading the blocks…</p>')
@@ -1028,6 +1094,7 @@
   }
   const exNext = d => d && d.next_before != null && int(d.next_before) > 0 ? int(d.next_before) : null;
   async function exPull() {
+    if (EX.r.page === 'block') return exPullBlock();
     const seq = ++EX.seq, a = { count: exSize() }; if (EX.r.top != null) a.before = EX.r.top + 1;
     EX.busy = true;
     try { const d = await call('chain.blocks', a); if (seq !== EX.seq) return; EX.d = exList(d); EX.next = exNext(d); EX.err = ''; }
@@ -1049,15 +1116,17 @@
     catch (e) { if (seq !== EX.seq) return; EX.err = exWhy(e); }
     EX.busy = false; exPaint();
   }
-  function exTick() { exPaint(); exFollow(); }   // the chain moved, or its status came in
+  // the chain moved, or its status came in. A block the chain had not reached is asked for again once it has.
+  function exTick() { const r = EX.r; exPaint(); if (r.page === 'block' && EX.miss && !EX.busy && typeof r.q === 'number' && tipHeight() >= r.q) exPullBlock(); else exFollow(); }
   const exAges = () => { $$('[data-ago]').forEach(e => { const t = ago(e.dataset.ago); if (e.textContent !== t) e.textContent = t; }); if (EX.r.page === 'home') exStats(); };
   ACT['ex-again'] = () => { EX.err = ''; exPaint(); exPull(); };
   WIRE.explorer = came => {
-    const key = EX.r.page + ':' + EX.r.top, moved = key !== EX.key;
-    if (moved) { EX.key = key; EX.d = null; EX.next = null; EX.err = ''; EX.seq++; EX.busy = false; }
+    const key = exHash(EX.r), moved = key !== EX.key, have = EX.r.page === 'block' ? EX.b : EX.d;
+    if (moved) { EX.key = key; EX.d = EX.b = null; EX.next = null; EX.miss = false; EX.err = ''; EX.seq++; EX.busy = false; }
     exPaint();
     // another page of this tab: the top of the page, and its heading gets the keyboard (and is read out)
-    if (moved && !came) { $('#stage').scrollTop = 0; const h = $('#ex-h, #ex-bl-h'); if (h) h.focus({ preventScroll: true }); } if (!EX.d) exPull(); else exFollow();
+    if (moved && !came) { $('#stage').scrollTop = 0; const h = $('#ex-h, #ex-bl-h, #ex-b-h'); if (h) h.focus({ preventScroll: true }); }
+    if (moved || !have) exPull(); else exFollow();
     every(() => { exAges(); exFollow(); }, 10000); every(() => { if (exLive() && !EX.busy) exPull(); }, 300000);
   };
 

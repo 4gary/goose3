@@ -1002,9 +1002,15 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 
 /* ---- the Explorer tab: a bar (Back, and its pages), then cards. The overview's hero is the one key block: the
    height, the goose reading the chain, four numbers. Block lists are real tables. ---- */
-.ex>*{min-width:0}
-#ex-list{overflow-x:auto}
-.ex-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ex,.ex>*,.ex-bar>*{min-width:0}
+#ex-list,#ex-b-sends{overflow-x:auto}
+.ex-bar{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.ex-nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ex-find{display:flex;gap:8px;margin-left:auto;flex:0 1 330px;min-width:0}
+.ex-find .field{min-height:38px;padding:6px 14px;border-radius:12px;font-size:14px}
+.ex-find .btn{flex:none;min-height:38px}
+.ex-bar .hint{flex:1 0 100%;margin:0;min-height:0;text-align:right}
+.ex-bar .hint:empty{display:none}
 .ex-seg{display:inline-flex;gap:4px;padding:4px;border-radius:15px;background:var(--paper2)}
 .ex-seg a{padding:7px 16px;border-radius:11px;font:600 14px/1.2 var(--sans);color:var(--ink);text-decoration:none}
 .ex-seg a:hover{background:var(--line)}
@@ -1025,6 +1031,10 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .ex-t thead th{padding-top:6px;padding-bottom:6px;border-top:0;font:400 11.5px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
 .ex-t tbody th{font:700 16px/1.2 var(--display)}
 .ex-t .r{text-align:right}
+.ex-t tbody th a{color:inherit;text-decoration:none}
+.ex-t tr.click{cursor:pointer}
+.ex-t tr.click:hover th a{text-decoration:underline;text-decoration-thickness:2px}
+.ex-t tr.click:hover td,.ex-t tr.click:hover th{background:var(--paper)}
 .ex-t th:last-child,.ex-t td:last-child{padding-right:0;text-align:right}
 .ex-t .mono{font:400 13px/1.3 var(--mono)}
 .ex-t .ex-id,.ex-age{color:var(--mute)}
@@ -1036,6 +1046,14 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .ex-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px}
 .ex-head h2{margin:0;font:700 21px/1.15 var(--display);letter-spacing:-.025em}
 .ex-head h2:focus,.ex-big:focus{outline:none}
+.ex-head .ex-big{font:800 38px/1 var(--display);letter-spacing:-.035em}
+#ex-b-sub{margin:2px 0 8px;font-size:15px}
+#ex-b-rec .kv{align-items:baseline;padding:10px 0}
+#ex-b-rec .kv>span:first-child{flex:none;color:var(--mute)}
+#ex-b-rec .mono,#ex-b-sends .mono{font:400 13px/1.45 var(--mono);overflow-wrap:anywhere}
+#ex-b-rec a.mono{color:var(--ink)}
+#ex-b-rec .link{margin-left:6px}
+#ex-b-sends .ex-t td:last-child{color:var(--mute)}
 @media (max-width:1000px){
   .ex-ill{width:240px;height:96px}
   .ex-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1046,13 +1064,20 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .ex-t{font-size:14px}
   .ex-t th,.ex-t td{padding-right:10px}
   .ex-t .ex-id{display:none}
-  .ex-t td:nth-last-child(2),.ex-t th:nth-last-child(2){padding-right:0}
+  #ex-list td:nth-last-child(2),#ex-list th:nth-last-child(2){padding-right:0}
   .ex-t td:nth-child(3){width:100%;max-width:0;overflow:hidden;text-overflow:ellipsis}   /* the finder takes the room that is left and is cut there */
   .ex-t .mono{font-size:12px}
   .ex-stat{padding:11px 14px}
   .ex-stat b{font-size:21px}
+  .ex-nav{flex:1 0 100%}
   .ex-seg{flex:1}
   .ex-seg a{flex:1;text-align:center}
+  .ex-find{flex:1 0 100%;margin-left:0}
+  .ex-bar .hint{text-align:left}
+  .ex-head .ex-big{font-size:30px}
+  #ex-b-rec .kv.long{flex-direction:column;align-items:flex-start;gap:2px}
+  #ex-b-rec .kv.long .v{text-align:left}
+  #ex-b-sends td:nth-child(-n+2){width:50%;max-width:0;overflow:hidden;text-overflow:ellipsis}
 }
 
 /* ---- Windows contrast themes (forced colours). The system takes every background away there, so whatever is told
