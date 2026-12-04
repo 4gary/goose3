@@ -1262,7 +1262,12 @@ impl Watch {
         if let Some(p) = self.proc.take() {
             // it ended without being asked to: right after its start (its port taken, a crash) is given up on
             if p.quit_asked.is_none() && self.fresh {
-                self.give_up("the science client closed right after it started (is its port 31428 in use?)".into());
+                let why = if self.bundle.as_ref().is_some_and(|b| b.guarded()) {
+                    "the science client or its guard (setpriv --pdeathsig) ended right after it started (is its port 31428 in use?)"
+                } else {
+                    "the science client closed right after it started (is its port 31428 in use?)"
+                };
+                self.give_up(why.into());
             }
             self.fresh = false;
             self.silent_since = None;

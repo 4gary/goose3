@@ -114,7 +114,9 @@ fn sha_hex(path: &Path) -> Option<String> {
 fn trusted_as(path: &Path, owner: u32) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(path).map_err(|_| format!("{} cannot be read", path.display()))?;
-    if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 {
+    // the folder too: whoever can change it can swap the file (a test stands in for root only by `owner`)
+    let parent_ok = path.parent().and_then(|d| std::fs::metadata(d).ok()).is_some_and(|d| d.uid() == owner && d.mode() & 0o022 == 0);
+    if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 || !parent_ok {
         return Err(format!(
             "{} is not a program this wallet will run (it must be a plain file owned by root that nobody else can change)",
             path.display()
@@ -141,9 +143,9 @@ fn first_trusted(names: &[&str]) -> Option<PathBuf> {
 }
 
 /// Where the distribution's BOINC client may be, best first (Debian, Fedora, Arch and openSUSE put it in
-/// `/usr/bin`, as `boinc` and sometimes `boinc_client`; a local build goes to `/usr/local/bin`).
+/// `/usr/bin`, as `boinc` and sometimes `boinc_client`; `/usr/local/bin` is left out: on Debian it is not root-only).
 #[cfg(target_os = "linux")]
-const DISTRO_CLIENTS: [&str; 3] = ["/usr/bin/boinc", "/usr/bin/boinc_client", "/usr/local/bin/boinc"];
+const DISTRO_CLIENTS: [&str; 2] = ["/usr/bin/boinc", "/usr/bin/boinc_client"];
 
 /// util-linux's `setpriv` (in `/usr/bin` or `/usr/sbin`, merged `/usr` or not).
 #[cfg(target_os = "linux")]
@@ -174,6 +176,11 @@ fn with_wsl_libs(current: Option<std::ffi::OsString>, wsl: bool) -> Option<std::
 }
 
 impl Bundle {
+    /// Whether the client is started through `setpriv` (so that it ends with the wallet).
+    pub fn guarded(&self) -> bool {
+        self.guard.is_some()
+    }
+
     /// The wallet's own BOINC client, if this PC has one to give it. Windows: the `boinc` folder beside the
     /// program, holding exactly the pinned files. Linux: the distribution's client, if `setpriv` is there to tie
     /// it to the wallet. Anything else is "no bundle" (the BOINC installed on the PC is then driven instead).
@@ -192,7 +199,7 @@ impl Bundle {
 
     #[cfg(target_os = "linux")]
     fn find_here() -> Option<Bundle> {
-        let guard = first_file(&SETPRIV)?;
+        let guard = first_trusted(&SETPRIV)?;
         // a client that is there but not trusted is still the client (its start refuses it with words)
         let boinc = first_trusted(&DISTRO_CLIENTS)?;
         let boinccmd = boinc.with_file_name("boinccmd");
@@ -632,14 +639,22 @@ mod tests {
         }
         let dir = temp("pdeath");
         let pidfile = dir.join("pid");
-        let mut wallet = Command::new(std::env::current_exe().unwrap())
+        // kills and collects the wallet when the test ends in any way, so a failed assertion leaves no `sleep 300`
+        struct Reap(std::process::Child);
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut wallet = Reap(Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "bundle::tests::a_client_ends_when_the_wallet_is_killed", "--test-threads=1"])
             .env("GOOSE_TEST_LAUNCH_PIDFILE", &pidfile)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .unwrap();
+            .unwrap());
         let until = |what: &str, mut f: Box<dyn FnMut() -> bool>| {
             let end = Instant::now() + Duration::from_secs(10);
             while !f() {
@@ -657,8 +672,8 @@ mod tests {
         assert!(alive(), "the client is up");
         std::thread::sleep(Duration::from_millis(1500));
         assert!(alive(), "the thread that started the client has ended, the client has not");
-        wallet.kill().unwrap(); // SIGKILL: no handler, no destructor runs
-        let _ = wallet.wait();
+        wallet.0.kill().unwrap(); // SIGKILL: no handler, no destructor runs
+        let _ = wallet.0.wait();
         until("the client ends with the wallet", Box::new(move || !alive()));
         let _ = std::fs::remove_dir_all(&dir);
     }
