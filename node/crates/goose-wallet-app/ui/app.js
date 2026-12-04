@@ -98,7 +98,7 @@
 
   /* ---------- shell: the rail of tabs and the stage. Every tab starts with the same top: its name, one line under
      it, and the chain pills. ---------- */
-  const TABS = [['wallet', 'Wallet'], ['mine', 'Mine'], ['science', 'Science'], ['explorer', 'Explorer'], ['settings', 'Settings']];
+  const TABS = [['wallet', 'Wallet'], ['mine', 'Mine'], ['pool', 'Pool'], ['science', 'Science'], ['explorer', 'Explorer'], ['settings', 'Settings']];
   const V = Object.create(null), WIRE = Object.create(null);   // no inherited names: a tab is only what is listed here
   const testnet = () => !!S.info && /test/.test(S.info.net || '');
   const pills = (more = '') => `<div class="status">${more}<span class="pill" id="pill-chain"><i></i><span data-b="chain">Block …</span></span><span class="pill hide-ph" id="pill-src" style="--d:var(--clay)" hidden><i></i><span data-b="peers"></span></span></div>`;
@@ -226,7 +226,7 @@
     const h = int(b.height);
     if (S.chain) S.chain.height = Math.max(S.chain.height, h); else S.chain = { height: h, synced: true, peers: null };
     S.tip = b.time != null ? int(b.time) : Math.floor(Date.now() / 1000); noteBlock(h, S.tip); paintChain();
-    if (S.tab === 'mine') mineBlock(); else if (S.tab === 'settings') setUpd(); else if (S.tab === 'explorer') exTick();
+    if (S.tab === 'mine') mineBlock(); else if (S.tab === 'settings') setUpd(); else if (S.tab === 'explorer') exTick(); else if (S.tab === 'pool') GOOSE_POOL.block();
     pullWallet();
   }
   function setMining(m) {
@@ -477,7 +477,7 @@
     <div class="raid" id="raid">
       <div class="raid-scene" id="raidScene">
         <div class="raid-key">
-          <div class="key-links"><button class="link" id="mFull" data-act="mine-full" aria-pressed="false">Full view</button><button class="link" data-act="mine-real" aria-expanded="false" aria-controls="mReal">What am I looking at?</button></div>
+          <div class="key-links"><a class="link" href="#pool">The whole goose pool</a><button class="link" id="mFull" data-act="mine-full" aria-pressed="false">Full view</button><button class="link" data-act="mine-real" aria-expanded="false" aria-controls="mReal">What am I looking at?</button></div>
           <div class="real" id="mReal" tabindex="0" role="note" hidden>
             <p><b>Live from this PC:</b> your mining speed, the CPU threads that mine, your shares and blocks, every block the chain finds, and whether a Kessler@Home task is on the GPU.</p>
             <p><b>He runs</b> while this PC is mining and strolls while only Kessler is working. When the chain finds a block he stops and honks.</p>
@@ -655,6 +655,12 @@
     pullMining(); pullScience(); if (!S.bal) pullWallet();
     every(mineUpd, 5000); every(() => { if (Date.now() - S.miningAt > 5000) pullMining(); }, 4000); every(pullScience, 15000);
   };
+
+  /* ================= POOL: the whole goose pool, mining and science side by side (pool.js) ================= */
+  const PX = { S, call, esc, num, shortA, ago, hashParts, head, every, onLeave, openSheet, pullScience, $, RM };
+  V.pool = () => GOOSE_POOL.view(PX);
+  WIRE.pool = () => GOOSE_POOL.wire(PX);
+  ACT['pool-miner'] = t => GOOSE_POOL.minerSheet(t);
 
   /* ================= SCIENCE: the old wallet's Science tab, ported =================
      The setup steps, the mint band (what the GPU does now, and what the science vault holds for this wallet), the GPU

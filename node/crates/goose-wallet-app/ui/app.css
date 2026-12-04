@@ -1092,6 +1092,71 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 /* ---- Windows contrast themes (forced colours). The system takes every background away there, so whatever is told
    by a fill alone gets an edge or a system colour: cards and buttons an edge, the tab on show and the main button
    the highlight colour, and switches, sliders and meters are drawn in system colours. The art keeps its own. ---- */
+/* ---- the Pool tab (pool.js): one scene across the stage with the two headline panels on it, then two columns of
+   cards whose rows line up (mining left, science right; on a phone mining first). Everything is under .poolview. ---- */
+.poolview{display:flex;flex-direction:column;gap:12px;--pad:44px}
+.poolview .psc{position:relative;height:320px;margin:0 calc(-1 * var(--pad));overflow:hidden;box-shadow:0 6px 0 var(--line)}
+.poolview .psc canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.poolview .pst{position:absolute;top:14px;display:flex;flex-direction:column;gap:1px;background:rgba(246,234,215,.9);border-radius:18px;padding:10px 16px 12px;min-width:220px;max-width:38%;box-shadow:var(--shadow-sm)}
+.poolview .pst.l{left:var(--pad)} .poolview .pst.r{right:var(--pad);text-align:right;align-items:flex-end}
+.poolview .pbig{font:800 46px/.95 var(--display);letter-spacing:-.04em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.poolview .pbig small{font:700 15px var(--sans);letter-spacing:0;margin-left:5px}
+.poolview .pt{font-weight:600;font-size:13px} .poolview .ps{font-size:11.5px;color:var(--mute)}
+.poolview .pm{display:block;width:100%;height:7px;border-radius:4px;background:var(--line);overflow:hidden;margin:5px 0 2px}
+.poolview .pm i{display:block;height:100%;background:var(--mint-d)}
+.poolview .ptoast{position:absolute;left:50%;top:14px;transform:translate(-50%,-8px) scale(.9);opacity:0;background:var(--ink);color:var(--paper);font:700 13px var(--sans);padding:8px 14px;border-radius:12px;transition:.25s var(--bounce);white-space:nowrap;pointer-events:none}
+.poolview .ptoast.on{opacity:1;transform:translate(-50%,0) scale(1)}
+.poolview .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.poolview .pcol{display:flex;flex-direction:column;gap:10px;min-width:0}
+.poolview .wfh{margin:0;font:800 20px/1.2 var(--display);padding:4px 2px 2px;border-bottom:3px solid var(--clay)} .poolview .wfh.sci{border-color:var(--mint-d)}
+.poolview .wfh small{font:500 12.5px var(--sans);color:var(--mute);margin-left:6px}
+.poolview .card{padding:12px 14px;border-radius:18px;overflow:hidden}
+.poolview .h1{min-height:150px} .poolview .h2{height:168px} .poolview .h3{height:132px} .poolview .h4{height:112px} .poolview .h5{height:300px;display:flex;flex-direction:column}
+.poolview .k{font:500 11px var(--mono);letter-spacing:.03em;color:var(--mute);display:flex;gap:6px;align-items:center}
+.poolview .tap{margin-left:auto;color:var(--faint)}
+.poolview .soon{font:600 9.5px var(--mono);letter-spacing:.04em;background:var(--yolk);color:var(--ink);border-radius:6px;padding:2px 6px;white-space:nowrap}
+.poolview .sv .soon{display:inline-block;vertical-align:middle;font-size:10.5px;letter-spacing:.04em}
+.poolview .ghost{color:var(--faint)}
+.poolview .pnote{margin:10px 0 0;font-size:13px;color:var(--mute);max-width:46ch}
+.poolview .strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
+.poolview .sc{padding:4px 12px 6px;border-left:2px solid var(--line);min-width:0}
+.poolview .sc:nth-child(4n+1){border-left:0;padding-left:2px} .poolview .sc:nth-child(n+5){border-top:2px solid var(--line);padding-top:8px}
+.poolview .sv{font:800 19px/1.05 var(--display);letter-spacing:-.02em;white-space:nowrap;margin-top:3px;font-variant-numeric:tabular-nums}
+.poolview .sv small{font:600 12px var(--sans);color:var(--mute);margin-left:3px}
+.poolview .sc.me .sv{color:var(--clay-t)} .poolview .sc.sci .sv{color:var(--mint-t)}
+.poolview .sd{font-size:11.5px;color:var(--mute);line-height:1.35;margin-top:2px} .poolview .sd b{color:var(--ink)}
+.poolview .up{color:var(--mint-t);font-weight:600} .poolview .dn{color:var(--clay-t);font-weight:600}
+.poolview .psplit{display:flex;height:20px;border-radius:7px;overflow:hidden;margin:8px 0 6px}
+.poolview .psplit div{display:flex;align-items:center;justify-content:center;font:600 11.5px var(--mono);color:var(--ink);white-space:nowrap;overflow:hidden}
+.poolview .legend{display:grid;grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 8px;font-size:12px;align-items:center}
+.poolview .legend i{width:10px;height:10px;border-radius:3px;display:block} .poolview .legend b{font:500 12px var(--mono);text-align:right}
+.poolview .lst{margin-top:6px;overflow-y:auto;min-height:0;flex:1}
+.poolview .lr{display:grid;grid-template-columns:18px minmax(0,1.6fr) repeat(3,minmax(0,1fr));gap:8px;align-items:center;width:100%;min-height:30px;padding:5px 2px;border:0;border-top:2px solid var(--line);background:none;font:500 11.5px var(--mono);text-align:right;white-space:nowrap}
+.poolview .lr:hover{background:var(--paper)} .poolview .lr.me{background:#F7E4B4;border-radius:8px}
+.poolview .lr .ad{text-align:left;overflow:hidden;text-overflow:ellipsis} .poolview .av{width:18px;height:18px;border-radius:6px;display:block}
+.poolview .tm{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px;align-items:center}
+.poolview .tr{font:800 40px/1 var(--display);letter-spacing:-.03em;margin-top:4px} .poolview .tr small{font:600 13px var(--sans);color:var(--mute);margin-left:6px;letter-spacing:0}
+.poolview .fig{position:relative;height:104px} .poolview .fig svg{position:absolute;inset:0;width:100%;height:100%} .poolview .fig text{font:10px var(--mono);fill:var(--mute)}
+.poolview .asof{color:var(--faint)}
+.plink{color:inherit;text-decoration:none} .plink:hover{background:var(--line-d)}
+.poolview .gn .sd:first-of-type{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.poolview .gn{display:flex;flex-direction:column;gap:4px;margin-top:6px} .poolview .gn b{font:700 15px var(--display);display:block} .poolview .gn .pm{height:10px}
+.tri3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px} .tri3 div{background:var(--paper);border-radius:10px;padding:6px 8px}
+.tri3 span{display:block;font:500 10.5px var(--mono);color:var(--mute)} .tri3 b{font:700 17px var(--display)}
+@media (min-width:761px) and (max-width:1060px){.poolview{--pad:32px} .poolview .pbig{font-size:36px} .poolview .pst{min-width:180px} .poolview .sv{font-size:16px} .poolview .sc{padding-inline:8px}}
+@media (max-width:760px){
+  .poolview{--pad:max(16px,env(safe-area-inset-left,0px))}
+  .poolview .psc{height:400px} .poolview .pst{top:10px;min-width:0;max-width:none;width:calc(50% - var(--pad) - 6px);padding:8px 12px}
+  .poolview .pbig{font-size:28px} .poolview .pbig small{font-size:12px;margin-left:3px} .poolview .pt{font-size:11.5px} .poolview .ps{display:none}
+  .poolview .ptoast{top:auto;bottom:16px;white-space:normal;width:86%;text-align:center}
+  .poolview .two{grid-template-columns:1fr}
+  .poolview .h1,.poolview .h2,.poolview .h3,.poolview .h4,.poolview .h5{height:auto;min-height:0}
+  .poolview .strip{grid-template-columns:1fr 1fr} .poolview .sc:nth-child(odd){border-left:0;padding-left:2px} .poolview .sc:nth-child(even){border-left:2px solid var(--line);padding-left:12px} .poolview .sc:nth-child(n+3){border-top:2px solid var(--line);padding-top:8px}
+  .poolview .tm{grid-template-columns:1fr} .poolview .legend{grid-template-columns:auto 1fr auto}
+  .poolview .lst{max-height:340px} .poolview .lr{min-height:40px}
+}
+@media (prefers-reduced-motion:reduce){.poolview .ptoast{transition:none}}
+
 @media (forced-colors:active){
   .card,.raid-card,.sheet,.inset,.paperpad,.st-dial,.st-blk,.st-adv,.later,.sx-task,.kl-c,.tcell,.tape-none,.tape-lbl,.toast,.real,.upbar,.pill,.chip,.rtag,.adv,.callout,
   .warn,.hint.warn,.st-note,.words li,.st-now,.unit,.amt small,.sending small,.sx-goose,.numchip,.rail,.tabbar{border:1px solid CanvasText}
