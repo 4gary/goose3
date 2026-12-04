@@ -208,12 +208,18 @@
     const sc = S.tab === 'wallet' && $('#w-scene'); if (sc && !RM) { sc.classList.add('honking'); setTimeout(() => sc.classList.remove('honking'), 2400); }
     if (!item) pullWallet();
   }
+  // why a send was refused, in words (the backend's refusal_words has the same ones); an unknown code is shown as it is
+  const WHY = new Map([['E_TX_FUNDS', 'not enough GOOSE for the amount and the fee'], ['E_TX_AMOUNT', 'the amount must be more than zero'], ['E_TX_FEE', 'the fee is below the smallest fee'],
+    ['E_TX_ADDR', 'the chain does not take a send to this address'], ['E_TX_NONCE', 'its number does not fit: another send used it, or an earlier one has not landed'], ['nonce_used_elsewhere', 'another send used its number'],
+    ['E_TX_KEY', 'the node did not accept its signature'], ['E_TX_SIG', 'the node did not accept its signature']]);
+  const why = code => WHY.get(code) || String(code).slice(0, 40);
+  const refusedCode = st => (/^refused \(([^)]*)\)/.exec(String(st || '')) || [])[1];
   // a send on its way that the chain now refuses: it will not land and its GOOSE stays. Calm words, no honk.
   function onRefused(r, item) {
     if (!r || S.refused.has(r.id)) return; S.refused.add(r.id); S.pend.delete(r.id);
     const a = item || S.items.find(x => x.id === r.id);
     const t = liveToast('refused'), n = t ? t.n + 1 : 1;
-    toast(n === 1 ? 'A send was refused' : n + ' sends were refused', n > 1 ? 'They will not land. The GOOSE stays in your wallet.' : (a ? fmt(a.amount_goose) + ' GOOSE will not land. ' : 'It will not land. ') + 'The GOOSE stays in your wallet.' + (r.code ? ' Reason: ' + String(r.code).slice(0, 40) + '.' : ''), 10000, 'calm', 'refused', { n });
+    toast(n === 1 ? 'A send was refused' : n + ' sends were refused', n > 1 ? 'They will not land. The GOOSE stays in your wallet.' : (a ? fmt(a.amount_goose) + ' GOOSE will not land. ' : 'It will not land. ') + 'The GOOSE stays in your wallet.' + (r.code ? ' Reason: ' + why(r.code) + '.' : ''), 10000, 'calm', 'refused', { n });
     if (!item) pullWallet();
   }
   function onBlock(b) {
@@ -242,7 +248,7 @@
   const actLabel = a => a.kind === 'sent' ? 'Sent to ' + shortA(a.other) : a.kind === 'received' ? (a.other ? 'From ' + shortA(a.other) : 'Received') : a.kind === 'mined' ? 'Mined a block' : a.kind === 'pool' ? 'Goose pool payout' : a.kind === 'vault' ? 'Science vault release' : String(a.kind);
   // these three give markup-safe text: every word that came from the wallet, the node or a pool goes through esc()
   const actAmt = a => esc((a.kind === 'sent' ? '−' : '+') + fmt(a.amount_goose));
-  const actStatus = a => { const st = String(a.status || ''); return st === 'on its way' ? '<span class="chip y">on its way</span>' : /^refused/.test(st) ? `<span class="chip c">${esc(st)}</span>` : esc(st.replace(/\d+/, d => grp(d))); };
+  const actStatus = a => { const st = String(a.status || ''); return st === 'on its way' ? '<span class="chip y">on its way</span>' : /^refused/.test(st) ? `<span class="chip c">refused</span>${refusedCode(st) ? ' ' + esc(why(refusedCode(st))) : ''}` : esc(st.replace(/\d+/, d => grp(d))); };
   const actAgo = a => esc(ago(a.time));
   const actNo = a => /^refused/.test(String(a.status || '')) ? ' no' : '';   // a refused send: its amount never left
   const pending = () => S.items.filter(a => a.kind === 'sent' && a.status === 'on its way');
@@ -350,6 +356,7 @@
      or the goose pool's account, or when the fee is very high. ---- */
   const SEND = { to: '', addr: null, amt: '', quote: null, seq: 0, qseq: 0 };
   const TO_HINT = 'A goose address starts with goose1.', RES_HINT = 'This is not a person\'s address.';
+  const OWN_HINT = 'That is your own address. You cannot send GOOSE to yourself.';
   const RES_YES = { burn: 'Yes, send to the burn address', pool: 'Yes, send to the goose pool\'s account' };
   const amtOk = s => /^\d+(\.\d{1,8})?$/.test(s) && toBase(s) > 0n;
   const dots = n => `<div class="stepdots" role="img" aria-label="Step ${n} of 3">${[1, 2, 3].map(i => `<i${i === n ? ' class="on"' : ''}></i>`).join('')}</div>`;
@@ -371,7 +378,9 @@
   async function checkTo() {
     const seq = ++SEND.seq, to = SEND.to.trim(), f = $('#s-to'), m = $('#s-to-msg'); SEND.addr = null; SEND.quote = null; sendGate();
     if (!to) { m.textContent = TO_HINT; m.className = 'hint'; f.classList.remove('good', 'bad'); return; }
-    try { const r = await call('wallet.check_address', { to }); if (seq !== SEND.seq) return; SEND.addr = r.address; f.classList.remove('bad');
+    try { const r = await call('wallet.check_address', { to }); if (seq !== SEND.seq) return;
+      if (r.own) { m.textContent = OWN_HINT; m.className = 'hint bad'; f.classList.add('bad'); f.classList.remove('good'); return; }
+      SEND.addr = r.address; f.classList.remove('bad');
       // the burn and the pool address are real addresses the chain takes: the wallet's words say where the GOOSE goes, nothing is blocked
       if (r.reserved) { m.textContent = r.reserved_warning || RES_HINT; m.className = 'hint warn'; f.classList.remove('good'); }
       else { m.textContent = 'That is a goose address. The spelling checks out.'; m.className = 'hint ok'; f.classList.add('good'); }

@@ -22,14 +22,21 @@ use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use ring::signature::{UnparsedPublicKey, ED25519};
+use goose_ffi::mldsa44;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 /// Every log line's signature covers these bytes first, then the entry's JSON. The same key also signs
 /// `manifest.json` and `SHA256SUMS.txt` (JSON and text that never start like this), so a signature on
 /// one can never pass as the other.
-pub const DOMAIN: &[u8] = b"goosecoin release log v1\n";
+pub const DOMAIN: &[u8] = b"goose3 release log v1\n";
+/// Release signatures are ML-DSA-44 (FIPS 204) under this context string, which no other signature of the
+/// project uses (sends, pool sign-ins and signed messages have their own), so none can pass as another.
+pub const CONTEXT: &[u8] = b"goosecoin|release";
+/// A release key's public half: an ML-DSA-44 public key.
+pub type Key = [u8; mldsa44::PUBLIC_KEY_BYTES];
+/// Hex digits of a signature, in a log line and in `manifest.json.sig`.
+pub const SIG_HEX: usize = 2 * mldsa44::SIGNATURE_BYTES;
 /// How long an automatic install waits after this wallet first saw a release in the log.
 pub const DELAY_SECONDS: u64 = 86_400;
 /// After the release key moves (a `key` line), releases signed by the new key wait this long from when
@@ -37,26 +44,29 @@ pub const DELAY_SECONDS: u64 = 86_400;
 /// announced.
 pub const KEY_DELAY_SECONDS: u64 = 7 * 86_400;
 /// Bounds on what the wallet reads.
-pub const MAX_LOG_BYTES: usize = 4 << 20;
-pub const MAX_LINE_BYTES: usize = 2048;
+pub const MAX_LOG_BYTES: usize = 16 << 20;
+/// A line: the signature (4,840 hex digits) and the entry, which for a key move holds the new key (2,624).
+pub const MAX_LINE_BYTES: usize = 16_384;
 pub const MAX_MANIFEST_BYTES: usize = 64 << 10;
+/// Bound on a manifest signature file: the signature in hex with room for a line end.
+pub const MAX_SIG_FILE_BYTES: usize = SIG_HEX + 64;
 pub const MAX_PACKAGE_BYTES: u64 = 64 << 20;
 
 /// The project's own settings. A fork changes these (and nothing else) to its own.
 pub mod official {
-    /// The release key the first log line must be signed by (docs/VERIFY.md on main). A `key` entry in
-    /// the log moves to a new key (the hardware key).
-    pub const ROOT_KEY_HEX: &str = "94568413ce1bc71a8b8aea1915bbc121fc2cb896ce01145a915b13cbf2a6b7ec";
+    /// The release key the first log line must be signed by: an ML-DSA-44 public key, 2,624 hex digits
+    /// (node/docs/RELEASE-KEY.md). A `key` entry in the log moves to a new key.
+    pub const ROOT_KEY_HEX: &str = "69b5487de1c6c6dd7b98facabdbcb3b916499d116b20b385cae072cfaaef0560ec00841cf72bc900f8e5e2bf057b8d1fe8c02302fe91a8fc696a5c5afe4eed1684cf46666dbed12b88a75339059a27a4f18a06737b478bb06880aa5d372cc943ff4794e0b419843280fbe0061dc602d623f255ab373384c417f7a70d2f53ef50d4b64e54d25e7a5b62467eb704ca4bf3d78e57b4235ed5f90e8ea8984a0fa09cd0c0b212325185c8f6aa41c4f885b7c04aff153e367e6305cc0bcee630e438413c480fd70d34f50ca4e9e5998c459e7cc0cfba59a7344bed09c9224837acd859ae7f1b8295ce5bcb962c82f1e4d5163bd6b89f65670823acb343b27351d8f4c5a04a287f6951a88f0b52bd69ecf5a718f4e233da4f0498ec3ac2fd2ed2a6e2e00e3c9952dd0c22a27701d32f0c78833279c9149900ec4e71effbc5fde8b67f7f1a2ab96336f0205ab663396d45e63607ff80bf83c2a86230ca101e64c63b84dfb11c7a1bb17425348f3377883bd1d060a6b3eb8e6d5f62b20edd7ec1d41c619881f6549f7f03147d2991dafd99a2e8978467632d21afdf75e6300b16311689c1e7690d1e54d5f144943edc60dee10a9d3c3dcbce01185292f22812c72d30e4d9770083a9501e2bcea4de1b5a79ce49cacbcd8cd22a3e35eb9839ce4489f4bd1dddc654d02d58478ed7eec873fdd7501a4d57fb7f46597fdc1b5cbee4f51c31bcff4113b1b44dcd85f509c06c4625e8dbe35313fb105d6d3a3bcbe00fcfc14be5b5dc4c223584f3d2a7ce4b958bc5d9c6744bc92b65a1d2bfedc4685c9d5844f44b4a0c9fc5727d773b22bdb72290ee11f39891a10d0d6cca00e61186fbe6bb1d072b3fe14394f5348a6067ba8bbb13479cbe1e1ff21f4a3de77c5934dcdfcc339c829cf111eeed55fb9ada27e04c1f0462347a9512016f2ecebb74617f0a0b638bf0126b381437f5857865929ac990d57e367fa17cd51ffc9c06157aaa20e5e27a642823a8a8f1452331871c25dd431ad3c54fbc986d907913afb364387c7a6f3c18dc6eef05177464421917a1b47e37a633114256d7c85552df7a139f5cf46add9e630c9c81b2bf64099b4983fe7bc86996c0981fe3e1d8b970692780483ff16f14595171798e4d6fa71cff8ab2e7bb52e37bdfca9bace7f3a05899d47ea34c6ec78e8466c3d704403c35efbd5008860a79d19c91247d784d82f3c04276776bc888591a554442880bc127257c1300b83b83dfe2388dc8fdc423f5db6a7360098c4cf3e4ddc18bf02659de1097d535a6060a03811540a61369d7da0a01464c51facb6b6d8db79fe38ce83b9bbe4ee26d7c8e2fe1e86a64c8dc77f7cfe6e40cb376c01269f78a16aafb9a01726828bbe6e3890daf1696b2a154583b963d5f3e44f7b9f617d4245fa7e09171c6f68d6f40152f0c87ed425d8e20ef87616b4ac20c10ea01204a15b245ddc573ca521e49c3d138498292fb2d7bc4c36212b1d324ce451df2188f3898710486dd2425b885d810593c8c2697ef3a4d69036973c6d3e03c7e0632c771b712d49f99f436604d1474f59e7f034937f4de6870c3902e1a5403cf4e7ca06dab9c0dc1b43583797f1fccdb7c6400ce4a90113c41c77de297f0c92fc2599190b34bab536653d524f535bd3ebb0c6f611b2d9347983d5ca0dd4154ca07f1760a17ed9a476c290d48e005ecee139b223a1a4f332a02c0a0799b71e3638c826b773d65b478ec9003962646a410246863c89ff4f60de4e4c82eadd8a16dff223574d19d46056988d755ededebe2b1a44b2a147b06e16e54bd6099fcce0fcde7b532381de18f13f8547db0b8fd711135a7b3456aac1859d3da5c8843";
     /// The recovery key: the only key that may sign a `key` line, kept offline and used for nothing else,
-    /// so a stolen release key cannot move the log to its thief's key. Empty until g makes one
-    /// (node/docs/RELEASE-KEY.md); until then the release key in force signs its own move.
-    pub const RECOVERY_KEY_HEX: &str = "";
+    /// so a stolen release key cannot move the log to its thief's key. ML-DSA-44, like the release key
+    /// (node/docs/RELEASE-KEY.md). Empty would let the release key in force sign its own move.
+    pub const RECOVERY_KEY_HEX: &str = "e0003b64c738fffe73cf135ae628b9834d0b87c9add03dda50a6a9e5074fb2ef34b7d3fdae9d0303ad0dcb76b138e0b2d3c303c991b22775fd33b07f353d61bc9ee0c5589b33082d64494b0184557f28ef49773244ddf387090370902b976986b86d5ca1d536b65df9492f867599c87cbd9f6196e105a546d6d76e178f168da66adb832597c1c487b2fe0fd22784368d562068c8fba9870a0cc0a800079b7ec9f22b2a4e31492f4c6394e3fc3b512ff3756529a00a644b4a3588988bedc9c2e14853fe0a202a424bb22eb34687af2b0b1aba7cc2bcdb6b6ccf1063a8d8662540d4c88155111161a5e563bae82f39730b4df30d93517c7568fd1b3888c53c75328f15dd39e44c082c4d26b4db56a9a093564ebb66d8c37bbadb5d18127428996bd0aedebd2fc60e6e00e2ae633281fe7f0049c24b5fdc8f686e45026c58e6c2fd367e5dedc6f64acb18b0248191163de151fdec87be2b6aa9e32e9406c015d0a8df18805e076b99254f6a388d5436d3455fb6783bf7a81e6cbdaaa25f1d82cfe9f0f972ab5124d8304cfe76ba997af4e4c472be07ba9c073d5d575a453a3f927d66cbc1efe18d8406176c5ae6f064fca356731d3748249152951216ce2e90d1f2aab15455fe958b311466b3b50ed438d85d5ad595c12f22fa29b6971bb92d99bcf2ebf616ae97b59f30e706f02feb17704ce60d4c6a9d9aebeb1adc6ee300b86c99f665bec630733a7199f4517bdca1b33cab37967c994aaf24c9c187dca7547705dd6e85b47da0a14bcd27d22b04a72028892d9ea3bb370a2f2c11d676d5fda3ffd6007d9d66dbbbbd35371ecf18aade1f1e9ae72cbc1269fec241488dfe351dd22e753bc31ebb563d89712f8ef9b890ef5b3aaacf4574f89bdbab1cc57a1322f165579b5bb469226e0b33746fcfcfaeae55fd0e82021849f00dbecab622420647e942dba69144e953dd3d65fe97e74d467769f713103360a31ef6ed2d1b14a14592fd2f984ebff127ac9950190518540a9551fb31f07d7c941708dbe6918aa6f396e46e2aea680f12bf2fb140f86e4c82b0076fe3c0ee6d2bf15d586679cab492879d141cb932c34e1c170f9c9c106fbedc3e59e9d2387d1cd8403eac01647db1c49a8be48d9f017701db9a87090e488330b6dea644933b093dd38506033a32b951d619dd1ed9c060dfbb1ce495ba9288abbc2392d90722bdacfa64fcda8276a33c2739a8b820bffae849a09d7f76c386bfd8e5b4324712bf7d96d58e727b48641ead3ca7959e7f5bfe441b1656e9ee23aacb1aa17ae607b68efa2941b7d6a4439c779487ee1bbf67a17bfac3cef5cbe3d21caf35cea137ec134c987aef15b8c3e3b3ac139278d12944a896e9a4f8f6a969a41a85b1d5648675621a1c1b590ac0ea0f035d2108e4ac27e6fdc78a2bee8f1d5d3812f6a6c3440d36cce6fc9d8526ffe3260baee66e17ddb7611a3b98990f8ec276930f8f41c3ec8011887409889cb98ace028587badb2c441f66eb763c09d63dfbfdea369a3bee5630afb4e78564e1a6a290d8441548bf6e4c5f8594c5d49b9ffdbc77754750690ebbb739a948f922cfbf64596d36a12097200fb878fb4310ba654a3f52c05e3630264271cc8dc9b880bcc1f13d93831ed3ea7ac973e95b50bb6189bda45e662392095db1a732f463d7b52c28bd0c6b7425af49cc6b2113832d3338b30861970fbe2a75e144e8da0b18c13c4adc8d93a6aac36ab500b8d85666cecac616eccdceb765f957595170c483af4d29d3cf8026b99be12d588aab6a59e3e29a129b340054cc685004c1694ff9222c6b04bddb1861582b5146f38b974f1b6b0669623850f5f22d413e63";
     /// The log's name, inside every entry, so an entry of another log signed by the same key never fits.
     pub const LOG_NAME: &str = "goosecoin-wallet";
     /// Where the log is read: the `release-log` branch, written only by the release-log workflow.
-    pub const LOG_URL: &str = "https://raw.githubusercontent.com/4gary/goosecoin/release-log/goosecoin-wallet.log";
+    pub const LOG_URL: &str = "https://raw.githubusercontent.com/4gary/goose3/release-log/goosecoin-wallet.log";
     /// Every download must come from the project's release page: `<this><tag>/<file>`.
-    pub const RELEASES_URL: &str = "https://github.com/4gary/goosecoin/releases/download/";
+    pub const RELEASES_URL: &str = "https://github.com/4gary/goose3/releases/download/";
     /// The release's manifest file name. Not `manifest.json`: goosecoin-2's wallets read that one from the
     /// latest release, and must never be handed this wallet's.
     pub const MANIFEST: &str = "goosecoin-wallet-manifest.json";
@@ -67,7 +77,11 @@ pub mod official {
     /// does not wait a week for an old move, and a log shorter than this, or with other lines, is refused.
     pub const CHECKPOINT: &str = "";
 
-    pub fn recovery_key() -> Option<super::Hash> {
+    pub fn root_key() -> Option<super::Key> {
+        super::unhex(ROOT_KEY_HEX)
+    }
+
+    pub fn recovery_key() -> Option<super::Key> {
         super::unhex(RECOVERY_KEY_HEX)
     }
 
@@ -188,7 +202,7 @@ pub enum Kind {
     /// A release pulled back (found bad during the wait): wallets never install it.
     Withdraw { version: Version, why: String },
     /// The release key moves to `new_key` (signed by the key it replaces). Later lines use the new key.
-    Key { new_key: Hash, why: String },
+    Key { new_key: Box<Key>, why: String },
     /// A kind this wallet does not know: its signature and place in the chain are checked, nothing else.
     Other(String),
 }
@@ -199,7 +213,7 @@ pub struct Entry {
     pub time: u64,
     pub kind: Kind,
     /// The key that signed this line.
-    pub key: Hash,
+    pub key: Box<Key>,
     /// SHA-256 of the whole line (the next line's `prev`).
     pub line_hash: Hash,
 }
@@ -208,7 +222,7 @@ pub struct Entry {
 pub struct Log {
     pub entries: Vec<Entry>,
     /// The key in force after the last line.
-    pub key: Hash,
+    pub key: Box<Key>,
 }
 
 fn ok_text(s: &str, max: usize, extra: &[u8]) -> bool {
@@ -238,8 +252,19 @@ fn only(o: &Map<String, Value>, keys: &[&str]) -> Result<(), String> {
     }
 }
 
-fn verify_sig(key: &Hash, msg: &[u8], sig: &[u8; 64]) -> bool {
-    UnparsedPublicKey::new(&ED25519, key).verify(msg, sig).is_ok()
+fn hk(o: &Map<String, Value>, k: &str) -> Result<Box<Key>, String> {
+    unhex::<{ mldsa44::PUBLIC_KEY_BYTES }>(s(o, k)?)
+        .map(Box::new)
+        .ok_or_else(|| format!("{k} is not an ML-DSA-44 public key in lower-case hex"))
+}
+
+/// A signature in lower-case hex: exactly [`SIG_HEX`] digits.
+fn unhex_sig(t: &str) -> Option<Vec<u8>> {
+    unhex::<{ mldsa44::SIGNATURE_BYTES }>(t).map(|a| a.to_vec())
+}
+
+fn verify_sig(key: &Key, msg: &[u8], sig: &[u8]) -> bool {
+    mldsa44::verify_bytes(key, msg, CONTEXT, sig)
 }
 
 /// What a signer signs for one log line: [`DOMAIN`] then the entry's JSON, byte for byte as in the line.
@@ -252,7 +277,7 @@ impl Log {
     /// naming the SHA-256 of the line before (64 zeros for the first), signed by the key in force, the
     /// first by `root`. A `key` line is signed by `recovery` when there is one. Release versions only go
     /// up. Any fault refuses the whole log.
-    pub fn parse(text: &[u8], root: &Hash, recovery: Option<&Hash>, log_name: &str) -> Result<Log, String> {
+    pub fn parse(text: &[u8], root: &Key, recovery: Option<&Key>, log_name: &str) -> Result<Log, String> {
         if text.len() > MAX_LOG_BYTES {
             return Err("the release log is larger than its bound".into());
         }
@@ -264,7 +289,7 @@ impl Log {
         };
         let mut log = Log {
             entries: Vec::new(),
-            key: *root,
+            key: Box::new(*root),
         };
         if body.is_empty() {
             return Ok(log);
@@ -288,7 +313,7 @@ impl Log {
                     if *new_key == log.key {
                         return Err(format!("release log line {}: the new key is the same key", i + 1));
                     }
-                    log.key = *new_key;
+                    log.key = new_key.clone();
                 }
                 _ => {}
             }
@@ -302,18 +327,18 @@ impl Log {
         line: &str,
         n: u64,
         prev: &Hash,
-        key: &Hash,
-        recovery: Option<&Hash>,
+        key: &Key,
+        recovery: Option<&Key>,
         log_name: &str,
     ) -> Result<Entry, String> {
         if line.len() > MAX_LINE_BYTES {
             return Err("longer than its bound".into());
         }
-        if line.len() < 130 || line.as_bytes()[128] != b' ' {
+        if line.len() < SIG_HEX + 2 || line.as_bytes()[SIG_HEX] != b' ' {
             return Err("not <signature> <entry>".into());
         }
-        let sig = unhex::<64>(&line[..128]).ok_or("the signature is not 128 lower-case hex digits")?;
-        let json_text = &line[129..];
+        let sig = unhex_sig(&line[..SIG_HEX]).ok_or("the signature is not 4,840 lower-case hex digits")?;
+        let json_text = &line[SIG_HEX + 1..];
         let v: Value = serde_json::from_str(json_text).map_err(|_| "the entry is not JSON".to_string())?;
         let o = v.as_object().ok_or("the entry is not a JSON object")?;
         // a key move is signed by the recovery key when there is one; everything else by the key in force
@@ -379,7 +404,7 @@ impl Log {
                     return Err("why is too long or has control characters".into());
                 }
                 Kind::Key {
-                    new_key: h(o, "new_key")?,
+                    new_key: hk(o, "new_key")?,
                     why: why.to_string(),
                 }
             }
@@ -390,7 +415,7 @@ impl Log {
             n,
             time,
             kind,
-            key: *key,
+            key: Box::new(*key),
             line_hash: sha256(line.as_bytes()),
         })
     }
@@ -628,7 +653,7 @@ pub struct Release {
     pub manifest_sha256: Hash,
     pub sums_sha256: Hash,
     /// The key that signed its log line (and must have signed its manifest).
-    pub key: Hash,
+    pub key: Box<Key>,
     pub first_seen: u64,
 }
 
@@ -669,7 +694,7 @@ pub fn decide(log: &Log, seen: &Seen, current: Version, now: u64, by_hand: bool)
         tag: tag.clone(),
         manifest_sha256: *manifest_sha256,
         sums_sha256: *sums_sha256,
-        key: e.key,
+        key: e.key.clone(),
         first_seen,
     };
     let mut ready_at = first_seen.saturating_add(DELAY_SECONDS);
@@ -727,7 +752,7 @@ pub fn check_manifest(
     }
     let sig = std::str::from_utf8(sig_text)
         .ok()
-        .and_then(|t| unhex::<64>(t.trim()))
+        .and_then(|t| unhex_sig(t.trim()))
         .ok_or("manifest.json.sig is not a signature")?;
     if !verify_sig(&r.key, bytes, &sig) {
         return Err("manifest.json is not signed by the release key".into());

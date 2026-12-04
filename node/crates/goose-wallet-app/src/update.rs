@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use goose_node::net::client::fetch_bytes;
 use goose_node::net::limits::NetLimits;
-use goose_update::{official, Checkpoint, Decision, Hash, Installed, Log, Seen, Version};
+use goose_update::{official, Checkpoint, Decision, Installed, Key, Log, Seen, Version};
 use serde_json::{json, Value};
 
 /// How often the wallet looks at the log (and the first look, this long after start).
@@ -32,9 +32,9 @@ pub fn enabled() -> bool {
 pub struct Sources {
     pub log_url: String,
     pub releases_url: String,
-    pub root_key: Hash,
+    pub root_key: Box<Key>,
     /// The only key that may sign a key move, when there is one.
-    pub recovery_key: Option<Hash>,
+    pub recovery_key: Option<Box<Key>>,
     pub log_name: String,
     /// The manifest's file name on a release.
     pub manifest: String,
@@ -51,8 +51,8 @@ impl Sources {
         Sources {
             log_url: official::LOG_URL.into(),
             releases_url: official::RELEASES_URL.into(),
-            root_key: goose_update::unhex(official::ROOT_KEY_HEX).expect("the root key"),
-            recovery_key: official::recovery_key(),
+            root_key: Box::new(official::root_key().expect("the root key")),
+            recovery_key: official::recovery_key().map(Box::new),
             log_name: official::LOG_NAME.into(),
             manifest: official::MANIFEST.into(),
             package: goose_update::platform_package().map(str::to_string),
@@ -316,7 +316,7 @@ impl Updater {
         let log = Log::parse(
             &text,
             &self.src.root_key,
-            self.src.recovery_key.as_ref(),
+            self.src.recovery_key.as_deref(),
             &self.src.log_name,
         )
         .map_err(refused)?;
@@ -444,7 +444,7 @@ impl Updater {
         let base = format!("{}{}/", self.src.releases_url, release.tag);
         let m = &self.src.manifest;
         let man = get(&format!("{base}{m}"), goose_update::MAX_MANIFEST_BYTES, local).map_err(&fail)?;
-        let sig = get(&format!("{base}{m}.sig"), 1024, local).map_err(&fail)?;
+        let sig = get(&format!("{base}{m}.sig"), goose_update::MAX_SIG_FILE_BYTES, local).map_err(&fail)?;
         let pkg = self.src.package.as_deref().unwrap_or_default();
         let p = goose_update::check_manifest(&man, &sig, &release, pkg, &self.src.releases_url).map_err(refused)?;
         let bytes = get(&p.url, p.size as usize, local).map_err(&fail)?;
@@ -475,12 +475,12 @@ mod tests {
     #[test]
     fn addresses() {
         assert_eq!(
-            split("https://github.com/4gary/goosecoin/releases/download/t/f", false).unwrap(),
+            split("https://github.com/4gary/goose3/releases/download/t/f", false).unwrap(),
             (
                 "https".into(),
                 "github.com".into(),
                 443,
-                "/4gary/goosecoin/releases/download/t/f".into()
+                "/4gary/goose3/releases/download/t/f".into()
             )
         );
         assert_eq!(split("http://127.0.0.1:8080/x", true).unwrap().2, 8080);

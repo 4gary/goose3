@@ -222,3 +222,11 @@ fn a_pool_signin_verifies() {
     ));
     assert!(signin::sign_in(&p, &k, "Pool.example", 1).is_err());
 }
+
+#[test]
+fn the_launch_dev_wallet_is_the_address_written_beside_it() {
+    // spec/launch-keys.json gives the dev wallet both as hex and as an address; they must be one wallet
+    let a = goose_rules::params::launch_dev_addr();
+    assert_eq!(goose_wallet::addr::encode(&a), goose_rules::launch::DEV_ADDRESS);
+    assert_eq!(goose_wallet::addr::decode(goose_rules::launch::DEV_ADDRESS), Some(a));
+}

@@ -59,10 +59,7 @@ HINTS = {
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}\b")
 EMAIL_OK = re.compile(r"@(([a-z0-9-]+\.)*example(\.(com|org|net))?|users\.noreply\.github\.com|anthropic\.com)$", re.I)
 # Places a rule may name what it forbids, with the reason.
-ALLOW = {
-    # writes a PEM file for a hardware key from a key file the person gives it; holds no key
-    ("node/tools/release_log.py", "a private-key block"),
-}
+ALLOW: set = set()
 
 
 def files():

@@ -22,6 +22,7 @@ pub mod difficulty;
 pub mod errors;
 pub mod hash;
 pub mod invariants;
+pub mod launch;
 pub mod offer;
 pub mod params;
 pub mod pinned;

@@ -71,9 +71,9 @@
      the other addresses of that shape are refused, as the wallet does */
   const BURN_A = encode(Array(32).fill(0)), POOL_A = encode(Array(31).fill(0).concat(1));
   const RES_WORDS = { burn: 'This is the burn address: GOOSE sent there is gone for good.', pool: 'This is the goose pool\'s own account: GOOSE sent there is paid out to the pool\'s members, not to a person you name.' };
-  function checked(to) { const address = check(to), reserved = address === BURN_A ? 'burn' : address === POOL_A ? 'pool' : null;
+  function checked(to) { const address = check(to), own = address === st.address, reserved = address === BURN_A ? 'burn' : address === POOL_A ? 'pool' : null;
     if (!reserved && /^q{49}[qpzr]/.test(address.slice(6))) throw err('This is a reserved address that the chain does not take.');
-    return { address, reserved, reserved_warning: reserved ? RES_WORDS[reserved] : null }; }
+    return { address, own, reserved, reserved_warning: reserved ? RES_WORDS[reserved] : null }; }
   const fakeAddr = seed => encode(Array.from({ length: 32 }, (_, i) => (seed * 73 + i * 151 + (seed >> 2) * i) & 255));
   /* An error carries the contract's code: "locked", "no_wallet" or null. Nothing else. */
   const err = (m, code = null) => Object.assign(new Error(m), { code: code === 'locked' || code === 'no_wallet' ? code : null });

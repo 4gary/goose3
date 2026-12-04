@@ -106,7 +106,26 @@ fn default_data(net: &str) -> PathBuf {
     base.unwrap_or_else(|| PathBuf::from("goosecoin-3")).join(net)
 }
 
-pub use crate::backend::{TEST_NET_GENESIS, TEST_NET_POOL};
+pub use crate::backend::{LAUNCH_POOL, TEST_NET_GENESIS, TEST_NET_POOL};
+
+/// The network a plain start joins: goosecoin-3 once this program has its constants pinned (06 §2, at
+/// launch), the public test network before that.
+pub fn default_net() -> &'static str {
+    match goose_rules::pinned::pin_of("goosecoin-3") {
+        Some(goose_rules::pinned::Pinned::Yes(_)) => "goosecoin-3",
+        _ => "goosecoin-3-test",
+    }
+}
+
+/// Fills in goosecoin-3's goose pool for a plain start, unless one was given or chosen before.
+fn launch_defaults(cfg: &mut Config) {
+    if cfg.net != "goosecoin-3" {
+        return;
+    }
+    if cfg.pool_url.is_none() && crate::store::Settings::load(&cfg.data).pool_url.is_empty() {
+        cfg.pool_url = Some(LAUNCH_POOL.into());
+    }
+}
 
 /// Fills in the public test network for a plain start: its first block time, and its goose pool
 /// unless one was given or chosen before (a pool set in Settings is kept).
@@ -124,7 +143,7 @@ fn parse(argv: &[String]) -> Result<(Config, Start), String> {
     let mut cfg = Config {
         edition: None,
         data: PathBuf::new(),
-        net: "goosecoin-3-test".into(),
+        net: default_net().into(),
         test_params: vec![],
         genesis_time: None,
         peers: vec![],
@@ -193,6 +212,7 @@ pub fn main() -> i32 {
         }
     };
     test_net_defaults(&mut cfg);
+    launch_defaults(&mut cfg);
     let backend = match Backend::open(cfg) {
         Ok(b) => b,
         Err(e) => {

@@ -29,4 +29,4 @@ wry = { version = "0.58", optional = true, default-features = false, features = 
 tao = { version = "0.38", optional = true, default-features = false, features = ["rwh_06", "x11"] }
 
 [dev-dependencies]
-ring = "0.17"
+goose-ffi = { path = "../goose-ffi" }

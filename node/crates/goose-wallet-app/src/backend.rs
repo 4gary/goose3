@@ -19,6 +19,7 @@ use goose_wallet::keys::Keys;
 use goose_wallet::node::NodeClient;
 use goose_wallet::{addr, send, signin, words};
 
+use crate::income;
 use crate::store::{Activity, Item, Settings};
 use crate::tracker::{self, Status};
 
@@ -41,7 +42,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The only links `app.open_link` opens: nothing else leaves the app.
 pub const LINKS: [&str; 3] = [
     "https://kesslerathome.org/team_display.php?teamid=79",
-    "https://github.com/4gary/goosecoin",
+    "https://github.com/4gary/goose3",
     "https://www.plzgib.info/goosecoin/explorer/",
 ];
 /// A pool sign-in lasts this long and is signed again an hour before it ends.
@@ -57,6 +58,16 @@ pub const TEST_NET_FETCHERS: [&str; 3] = [
     "https://fetcher-a.goose3.invalid",
     "https://fetcher-b.goose3.invalid",
     "https://fetcher-c.goose3.invalid",
+];
+
+/// goosecoin-3's public services (g, 2026-12-04: names on plzgib.info, never a hosting provider's own
+/// hostname). A wallet started on goosecoin-3 uses this goose pool unless the person set another, and
+/// these three fetchers for the Kessler link unless the person set others.
+pub const LAUNCH_POOL: &str = "https://pool.goose3.plzgib.info";
+pub const LAUNCH_FETCHERS: [&str; 3] = [
+    "https://fetcher-a.goose3.plzgib.info",
+    "https://fetcher-b.goose3.plzgib.info",
+    "https://fetcher-c.goose3.plzgib.info",
 ];
 
 pub struct Config {
@@ -156,6 +167,7 @@ struct Inner {
     activity: Activity,
     mining_on: bool,
     last: Option<(u64, u64)>, // balance and nonce at the last tick
+    drips: Option<income::Snapshot>, // the account's drips at the same tick: set and kept with `last`
     height: Option<u64>,
     signin_until: u64,
     pool_name: Option<String>,
@@ -164,6 +176,8 @@ struct Inner {
 
 /// Sends on their way at once: a node keeps at most 16 waiting per sender (07 §4).
 pub const ON_ITS_WAY_MAX: usize = 16;
+/// Why a send to the wallet's own address is not quoted or sent.
+const OWN_ADDRESS: &str = "that is this wallet's own address: you cannot send GOOSE to yourself";
 /// A fee over this many times the smallest fee needs `fee_high_ok` (a typo guard).
 pub const FEE_HIGH_TIMES: u64 = 100;
 /// A send on its way is offered again this often, in case a node lost it.
@@ -232,6 +246,22 @@ fn node_word(v: Option<&Value>) -> String {
         .collect()
 }
 
+/// A node's refusal code in words for the person (the screens have the same words for a send refused later:
+/// `WHY` in ui/app.js). A code with no words here is shown as it is.
+fn refusal_words(code: &str) -> String {
+    match code {
+        "E_TX_FUNDS" => "not enough GOOSE for the amount and the fee",
+        "E_TX_AMOUNT" => "the amount must be more than zero",
+        "E_TX_FEE" => "the fee is below the smallest fee",
+        "E_TX_ADDR" => "the chain does not take a send to this address",
+        "E_TX_NONCE" => "its number does not fit: another send used it, or an earlier one has not landed",
+        "E_TX_KEY" | "E_TX_SIG" => "the node did not accept its signature",
+        "?" => "the node did not say why",
+        c => return format!("the node refused it ({c})"),
+    }
+    .to_string()
+}
+
 /// The tip block's time (seconds), from /api/status.
 fn tip_time(st: &serde_json::Map<String, Value>) -> Option<u64> {
     match st.get("time")? {
@@ -280,6 +310,10 @@ impl Backend {
         {
             settings.fetchers = TEST_NET_FETCHERS.iter().map(|s| s.to_string()).collect();
         }
+        // goosecoin-3: its fetchers, unless the person set others
+        if settings.fetchers.is_empty() && cfg.net == "goosecoin-3" {
+            settings.fetchers = LAUNCH_FETCHERS.iter().map(|s| s.to_string()).collect();
+        }
         let edition = if settings.own_node { Edition::Full } else { Edition::Mini };
         if edition == Edition::Mini && settings.pool_url.is_empty() {
             return Err("without its own node the wallet needs a goose pool: start it with --pool URL".into());
@@ -304,6 +338,7 @@ impl Backend {
                 activity: Activity::load(&cfg.data),
                 mining_on: false,
                 last: None,
+                drips: None,
                 height: None,
                 signin_until: 0,
                 pool_name: None,
@@ -628,7 +663,7 @@ impl Backend {
         };
         Ok(
             json!({"balance_base": acc.balance.to_string(), "balance_goose": send::show_amount(acc.balance, coin),
-                  "held_goose": send::show_amount(sum("held", "gross"), coin),
+                  "held_goose": send::show_amount(income::vault_held(&acc.raw, height_of(&st), self.p.vault_drip_blocks), coin),
                   "dripping_goose": send::show_amount(sum("vesting", "left"), coin),
                   "nonce": acc.nonce.to_string(), "height": json!(height_of(&st)),
                   "source": self.source()}),
@@ -674,12 +709,18 @@ impl Backend {
         if goose_rules::hash::is_reserved(&x) && reserved.is_none() {
             return Err("this is a reserved address that the chain does not take".into());
         }
-        Ok(json!({"address": addr::encode(&x), "reserved": reserved, "reserved_warning": reserved.map(reserved_warning)}))
+        // the wallet's own address: the chain refuses a send to its sender (E_TX_ADDR), so `quote` stops it
+        let own = lock(&self.inner).keys.as_ref().is_some_and(|k| k.addr == x);
+        Ok(json!({"address": addr::encode(&x), "own": own, "reserved": reserved,
+                  "reserved_warning": reserved.map(reserved_warning)}))
     }
 
     fn quote(&self, a: &Value) -> Result<(Value, [u8; 32], u64, u64), String> {
         self.keys()?;
         let checked = self.check_address(a)?;
+        if checked["own"] == true {
+            return Err(OWN_ADDRESS.into());
+        }
         let reserved = checked["reserved"].clone();
         let reserved_warning = checked["reserved_warning"].clone();
         let to = addr::decode(checked["address"].as_str().unwrap()).unwrap();
@@ -695,11 +736,7 @@ impl Backend {
         let why = if enough {
             Value::Null
         } else {
-            Value::from(match node_word(q.get("code")).as_str() {
-                "fee_low" => "the fee is below the smallest fee".to_string(),
-                "funds" | "balance" | "insufficient" => "not enough GOOSE for the amount and the fee".to_string(),
-                c => format!("the node says this send would be refused ({c})"),
-            })
+            Value::from(refusal_words(&node_word(q.get("code"))))
         };
         let total = amount.checked_add(fee).ok_or("too large")?;
         let fee_high = fee > self.p.min_fee.saturating_mul(FEE_HIGH_TIMES);
@@ -795,7 +832,7 @@ impl Backend {
                 let mut i = lock(&self.inner);
                 i.activity.items.retain(|x| x.id.as_deref() != Some(id.as_str()));
                 let _ = i.activity.save(&self.cfg.data);
-                return Err(format!("the node did not take this send ({code})"));
+                return Err(format!("the node did not take this send: {}", refusal_words(&code)));
             }
             Err(_) => warnings.push(
                 "The node did not answer. The send is saved and offered again every minute; do not send it again."
@@ -1512,6 +1549,15 @@ impl Backend {
         let Ok(st) = c.status() else { return };
         let Ok(acc) = c.account(&keys.addr) else { return };
         let height = height_of(&st);
+        // the drips are worked out from the account at a known block: when a block came between the two
+        // answers, the next tick asks again
+        let dripping = ["vesting", "held"].iter().any(|k| acc.raw.get(*k).and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
+        // the same for the blocks that are read for senders, whenever the balance changed
+        let stirred = lock(&self.inner).last.is_some_and(|l| l.0 != acc.balance);
+        if (dripping || stirred) && c.status().ok().and_then(|s| s.get("tip").cloned()) != st.get("tip").cloned() {
+            return;
+        }
+        let drips = height.map(|h| income::Snapshot::of(&acc.raw, h));
         // where the sends on their way are, by the node's own lookup by id (crate::tracker): once for each
         // new block, and again after a look that left something undecided
         if let Some(h) = height {
@@ -1587,6 +1633,17 @@ impl Backend {
                 }
             }
         }
+        // the sends to this wallet in the blocks since the last look, each with its sender (outside the lock:
+        // the node is asked). Empty when nothing changed, or when the blocks could not all be read
+        let since = {
+            let i = lock(&self.inner);
+            let looked = i.drips.as_ref().map(|d| d.height);
+            i.last.filter(|l| l.0 != acc.balance || l.1 != acc.nonce).and(looked)
+        };
+        let receipts = match (undecided, since, height) {
+            (false, Some(a), Some(b)) => income::receipts(&c, &self.p, &keys.addr, a, b).unwrap_or_default(),
+            _ => vec![],
+        };
         let landed = std::mem::take(&mut moves.landed);
         let moved = moves.changed;
         let changed;
@@ -1622,20 +1679,57 @@ impl Backend {
                 // the account's number moved and no whole look said why (another copy of this wallet sent):
                 // the change in balance is not explained, so no line is written for it
                 let unexplained = nonce_was.is_some_and(|n| n != acc.nonce) && !looked_whole;
-                if came > 0 && !undecided && !unexplained {
+                // a line for each send to this wallet, with its sender, id and block. The blocks say them,
+                // whatever the balance sums to
+                let mut named = 0u64;
+                for r in &receipts {
+                    named = named.saturating_add(r.amount);
+                    // listed already: its block was replaced and it is in a later one
+                    if i.activity.items.iter().any(|x| x.kind == "received" && x.id.as_ref() == Some(&r.id)) {
+                        continue;
+                    }
                     i.activity.push(Item {
                         kind: "received".into(),
-                        amount: came as u64,
+                        amount: r.amount,
                         fee: 0,
-                        other: None,
-                        id: None,
+                        other: Some(addr::encode(&r.from)),
+                        id: Some(r.id.clone()),
                         nonce: None,
-                        height,
+                        height: Some(r.height),
                         time: now(),
-                        status: Status::InBlock(height.unwrap_or(0)),
+                        status: Status::InBlock(r.height),
                         raw: None,
                         absorbed: false,
                     });
+                }
+                if came > 0 && !undecided && !unexplained {
+                    // what the two drips paid gets its own line each; the rest is what was received
+                    let came = u64::try_from(came).unwrap_or(u64::MAX).saturating_sub(named);
+                    let (mut pool, mut vault) = match (&i.drips, &drips) {
+                        (Some(a), Some(b)) => a.paid_until(b, self.p.vault_drip_blocks),
+                        _ => (0, 0),
+                    };
+                    if pool.saturating_add(vault) > came {
+                        (pool, vault) = (0, 0); // the answers do not add up: one line, as it is
+                    }
+                    for (kind, amount) in [("pool", pool), ("vault", vault), ("received", came - pool - vault)] {
+                        if amount == 0 {
+                            continue;
+                        }
+                        i.activity.push(Item {
+                            kind: kind.into(),
+                            amount,
+                            fee: 0,
+                            other: None,
+                            id: None,
+                            nonce: None,
+                            height,
+                            time: now(),
+                            status: Status::InBlock(height.unwrap_or(0)),
+                            raw: None,
+                            absorbed: false,
+                        });
+                    }
                 }
                 changed = bal != acc.balance;
             } else {
@@ -1653,8 +1747,9 @@ impl Backend {
                     }
                 }
                 i.last = Some((acc.balance, acc.nonce));
+                i.drips = drips;
             }
-            if moved || changed {
+            if moved || changed || !receipts.is_empty() {
                 let _ = i.activity.save(&self.cfg.data);
             }
         }
@@ -1848,3 +1943,18 @@ pub fn link_view(science: Option<&Value>, allowed: &str) -> (Option<u32>, bool) 
 
 pub const PASSPHRASE_WARNING: &str = "With a passphrase, the 24 words restore this wallet only together with the same \
 passphrase. Nobody can recover a forgotten passphrase: forgetting it means losing access for good.";
+
+#[cfg(test)]
+mod words_tests {
+    use super::refusal_words;
+    use goose_rules::errors::Code;
+
+    #[test]
+    fn a_refused_send_is_told_in_words() {
+        for c in [Code::ETxFunds, Code::ETxAmount, Code::ETxFee, Code::ETxAddr, Code::ETxNonce, Code::ETxKey, Code::ETxSig] {
+            let w = refusal_words(c.as_str());
+            assert!(!w.contains("E_"), "{w}");
+        }
+        assert_eq!(refusal_words("E_NEW_THING"), "the node refused it (E_NEW_THING)");
+    }
+}

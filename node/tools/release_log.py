@@ -1,11 +1,13 @@
-"""The public release log of the goosecoin-3 wallet: write a line, sign it, check the log, append to it.
+"""The public release log of the Goose3 wallet: write a line, sign it, check the log, append to it.
 
 g's release key hardening (card 08:46 UTC 12-02): every release goes in a public, append-only log, and
 wallets wait one day before installing an update by themselves. The format and the wallet's rules are in
 node/docs/RELEASES.md; the wallet's own check is node/crates/goose-update (same rules, in Rust).
 
-One line per entry:   <Ed25519 signature, 128 hex> <entry JSON>
-The signature covers b"goosecoin release log v1\\n" + the entry JSON, byte for byte as in the line.
+One line per entry:   <ML-DSA-44 signature, 4,840 hex> <entry JSON>
+The signature (ML-DSA-44, FIPS 204, context "goosecoin|release") covers b"goose3 release log v1\\n" + the entry
+JSON, byte for byte as in the line. The release key file is one line of 64 hex digits: the 32-byte ML-DSA-44 key
+seed, used directly (KeyGen_internal), and `keygen` makes one on the offline PC.
 
     # with the release files in DIR and the current log (the release-log branch's goosecoin-wallet.log):
     python3 release_log.py manifest --version 3.0.1 --dist DIR                 # goosecoin-wallet-manifest.json + SHA256SUMS.txt
@@ -21,10 +23,11 @@ The signature covers b"goosecoin release log v1\\n" + the entry JSON, byte for b
     python3 release_log.py append goosecoin-wallet.log DIR/release-log-entry.txt --dist DIR --tag TAG
 
 `prepare` also takes `withdraw --version V --why "..."` (pull a release back during the wait) and
-`key --new-key HEX --why "..."` (move to a new release key; signed by the old one).
+`key --new-key HEX --why "..."` (move to a new release key; signed by the recovery key).
 
 This tool never sees a key except in `sign`, which reads a key file on the signing device and nowhere else.
-Run it with python3 -I. It needs only the standard library and wallet/testnet/ed25519.py.
+Run it with python3 -I. It needs only the standard library and the ML-DSA-44 library that chain3/native/build.sh
+builds from the pinned source (loaded through node/tools/mldsa44.py).
 """
 import argparse
 import hashlib
@@ -37,28 +40,40 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-# pure-Python Ed25519, the same scheme the release key uses today; loaded by its path, so nothing else in
-# that folder can stand in for a standard module
-_spec = importlib.util.spec_from_file_location("goose_ed25519", os.path.join(REPO, "wallet", "testnet", "ed25519.py"))
-ed25519 = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(ed25519)
+# ML-DSA-44 over the project's C shim; loaded by its path, so nothing else can stand in for it
+_spec = importlib.util.spec_from_file_location("goose_mldsa44", os.path.join(HERE, "mldsa44.py"))
+mldsa44 = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(mldsa44)
 
-DOMAIN = b"goosecoin release log v1\n"
+DOMAIN = b"goose3 release log v1\n"
+CONTEXT = b"goosecoin|release"                  # goose_update::CONTEXT
 LOG_NAME = "goosecoin-wallet"
-ROOT_KEY = "94568413ce1bc71a8b8aea1915bbc121fc2cb896ce01145a915b13cbf2a6b7ec"
-# the only key that may sign a `key` line (goose_update::official::RECOVERY_KEY_HEX); empty until g makes one
-RECOVERY_KEY = ""
+# goose_update::official::ROOT_KEY_HEX (ML-DSA-44 public key)
+ROOT_KEY = "69b5487de1c6c6dd7b98facabdbcb3b916499d116b20b385cae072cfaaef0560ec00841cf72bc900f8e5e2bf057b8d1fe8c02302fe91a8fc696a5c5afe4eed1684cf46666dbed12b88a75339059a27a4f18a06737b478bb06880aa5d372cc943ff4794e0b419843280fbe0061dc602d623f255ab373384c417f7a70d2f53ef50d4b64e54d25e7a5b62467eb704ca4bf3d78e57b4235ed5f90e8ea8984a0fa09cd0c0b212325185c8f6aa41c4f885b7c04aff153e367e6305cc0bcee630e438413c480fd70d34f50ca4e9e5998c459e7cc0cfba59a7344bed09c9224837acd859ae7f1b8295ce5bcb962c82f1e4d5163bd6b89f65670823acb343b27351d8f4c5a04a287f6951a88f0b52bd69ecf5a718f4e233da4f0498ec3ac2fd2ed2a6e2e00e3c9952dd0c22a27701d32f0c78833279c9149900ec4e71effbc5fde8b67f7f1a2ab96336f0205ab663396d45e63607ff80bf83c2a86230ca101e64c63b84dfb11c7a1bb17425348f3377883bd1d060a6b3eb8e6d5f62b20edd7ec1d41c619881f6549f7f03147d2991dafd99a2e8978467632d21afdf75e6300b16311689c1e7690d1e54d5f144943edc60dee10a9d3c3dcbce01185292f22812c72d30e4d9770083a9501e2bcea4de1b5a79ce49cacbcd8cd22a3e35eb9839ce4489f4bd1dddc654d02d58478ed7eec873fdd7501a4d57fb7f46597fdc1b5cbee4f51c31bcff4113b1b44dcd85f509c06c4625e8dbe35313fb105d6d3a3bcbe00fcfc14be5b5dc4c223584f3d2a7ce4b958bc5d9c6744bc92b65a1d2bfedc4685c9d5844f44b4a0c9fc5727d773b22bdb72290ee11f39891a10d0d6cca00e61186fbe6bb1d072b3fe14394f5348a6067ba8bbb13479cbe1e1ff21f4a3de77c5934dcdfcc339c829cf111eeed55fb9ada27e04c1f0462347a9512016f2ecebb74617f0a0b638bf0126b381437f5857865929ac990d57e367fa17cd51ffc9c06157aaa20e5e27a642823a8a8f1452331871c25dd431ad3c54fbc986d907913afb364387c7a6f3c18dc6eef05177464421917a1b47e37a633114256d7c85552df7a139f5cf46add9e630c9c81b2bf64099b4983fe7bc86996c0981fe3e1d8b970692780483ff16f14595171798e4d6fa71cff8ab2e7bb52e37bdfca9bace7f3a05899d47ea34c6ec78e8466c3d704403c35efbd5008860a79d19c91247d784d82f3c04276776bc888591a554442880bc127257c1300b83b83dfe2388dc8fdc423f5db6a7360098c4cf3e4ddc18bf02659de1097d535a6060a03811540a61369d7da0a01464c51facb6b6d8db79fe38ce83b9bbe4ee26d7c8e2fe1e86a64c8dc77f7cfe6e40cb376c01269f78a16aafb9a01726828bbe6e3890daf1696b2a154583b963d5f3e44f7b9f617d4245fa7e09171c6f68d6f40152f0c87ed425d8e20ef87616b4ac20c10ea01204a15b245ddc573ca521e49c3d138498292fb2d7bc4c36212b1d324ce451df2188f3898710486dd2425b885d810593c8c2697ef3a4d69036973c6d3e03c7e0632c771b712d49f99f436604d1474f59e7f034937f4de6870c3902e1a5403cf4e7ca06dab9c0dc1b43583797f1fccdb7c6400ce4a90113c41c77de297f0c92fc2599190b34bab536653d524f535bd3ebb0c6f611b2d9347983d5ca0dd4154ca07f1760a17ed9a476c290d48e005ecee139b223a1a4f332a02c0a0799b71e3638c826b773d65b478ec9003962646a410246863c89ff4f60de4e4c82eadd8a16dff223574d19d46056988d755ededebe2b1a44b2a147b06e16e54bd6099fcce0fcde7b532381de18f13f8547db0b8fd711135a7b3456aac1859d3da5c8843"
+# the only key that may sign a `key` line (goose_update::official::RECOVERY_KEY_HEX)
+RECOVERY_KEY = "e0003b64c738fffe73cf135ae628b9834d0b87c9add03dda50a6a9e5074fb2ef34b7d3fdae9d0303ad0dcb76b138e0b2d3c303c991b22775fd33b07f353d61bc9ee0c5589b33082d64494b0184557f28ef49773244ddf387090370902b976986b86d5ca1d536b65df9492f867599c87cbd9f6196e105a546d6d76e178f168da66adb832597c1c487b2fe0fd22784368d562068c8fba9870a0cc0a800079b7ec9f22b2a4e31492f4c6394e3fc3b512ff3756529a00a644b4a3588988bedc9c2e14853fe0a202a424bb22eb34687af2b0b1aba7cc2bcdb6b6ccf1063a8d8662540d4c88155111161a5e563bae82f39730b4df30d93517c7568fd1b3888c53c75328f15dd39e44c082c4d26b4db56a9a093564ebb66d8c37bbadb5d18127428996bd0aedebd2fc60e6e00e2ae633281fe7f0049c24b5fdc8f686e45026c58e6c2fd367e5dedc6f64acb18b0248191163de151fdec87be2b6aa9e32e9406c015d0a8df18805e076b99254f6a388d5436d3455fb6783bf7a81e6cbdaaa25f1d82cfe9f0f972ab5124d8304cfe76ba997af4e4c472be07ba9c073d5d575a453a3f927d66cbc1efe18d8406176c5ae6f064fca356731d3748249152951216ce2e90d1f2aab15455fe958b311466b3b50ed438d85d5ad595c12f22fa29b6971bb92d99bcf2ebf616ae97b59f30e706f02feb17704ce60d4c6a9d9aebeb1adc6ee300b86c99f665bec630733a7199f4517bdca1b33cab37967c994aaf24c9c187dca7547705dd6e85b47da0a14bcd27d22b04a72028892d9ea3bb370a2f2c11d676d5fda3ffd6007d9d66dbbbbd35371ecf18aade1f1e9ae72cbc1269fec241488dfe351dd22e753bc31ebb563d89712f8ef9b890ef5b3aaacf4574f89bdbab1cc57a1322f165579b5bb469226e0b33746fcfcfaeae55fd0e82021849f00dbecab622420647e942dba69144e953dd3d65fe97e74d467769f713103360a31ef6ed2d1b14a14592fd2f984ebff127ac9950190518540a9551fb31f07d7c941708dbe6918aa6f396e46e2aea680f12bf2fb140f86e4c82b0076fe3c0ee6d2bf15d586679cab492879d141cb932c34e1c170f9c9c106fbedc3e59e9d2387d1cd8403eac01647db1c49a8be48d9f017701db9a87090e488330b6dea644933b093dd38506033a32b951d619dd1ed9c060dfbb1ce495ba9288abbc2392d90722bdacfa64fcda8276a33c2739a8b820bffae849a09d7f76c386bfd8e5b4324712bf7d96d58e727b48641ead3ca7959e7f5bfe441b1656e9ee23aacb1aa17ae607b68efa2941b7d6a4439c779487ee1bbf67a17bfac3cef5cbe3d21caf35cea137ec134c987aef15b8c3e3b3ac139278d12944a896e9a4f8f6a969a41a85b1d5648675621a1c1b590ac0ea0f035d2108e4ac27e6fdc78a2bee8f1d5d3812f6a6c3440d36cce6fc9d8526ffe3260baee66e17ddb7611a3b98990f8ec276930f8f41c3ec8011887409889cb98ace028587badb2c441f66eb763c09d63dfbfdea369a3bee5630afb4e78564e1a6a290d8441548bf6e4c5f8594c5d49b9ffdbc77754750690ebbb739a948f922cfbf64596d36a12097200fb878fb4310ba654a3f52c05e3630264271cc8dc9b880bcc1f13d93831ed3ea7ac973e95b50bb6189bda45e662392095db1a732f463d7b52c28bd0c6b7425af49cc6b2113832d3338b30861970fbe2a75e144e8da0b18c13c4adc8d93a6aac36ab500b8d85666cecac616eccdceb765f957595170c483af4d29d3cf8026b99be12d588aab6a59e3e29a129b340054cc685004c1694ff9222c6b04bddb1861582b5146f38b974f1b6b0669623850f5f22d413e63"
 MANIFEST = "goosecoin-wallet-manifest.json"     # not manifest.json: goosecoin-2's wallets read that one
 MAX_PACKAGE = 64 << 20
 MAX_MANIFEST = 64 << 10                         # goose_update::MAX_MANIFEST_BYTES
-RELEASES_URL = "https://github.com/4gary/goosecoin/releases/download/"
-MAX_LINE = 2048
-MAX_LOG = 4 << 20
+RELEASES_URL = "https://github.com/4gary/goose3/releases/download/"
+MAX_LINE = 16_384                               # goose_update::MAX_LINE_BYTES
+MAX_LOG = 16 << 20                              # goose_update::MAX_LOG_BYTES
 MAX_INT = 1 << 53
 ZERO = "0" * 64
 VERSION_RE = re.compile(r"^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
-HEX128 = re.compile(r"^[0-9a-f]{128}$")
+SIG_HEX = 2 * 2420
+HEXSIG = re.compile(r"^[0-9a-f]{%d}$" % SIG_HEX)
+HEXKEY = re.compile(r"^[0-9a-f]{2624}$")
+
+
+def fp(key):
+    """A short name for a key in messages: the first 16 hex digits of its SHA-256."""
+    return hashlib.sha256(bytes.fromhex(key)).hexdigest()[:16]
+
+
+def verify_sig(key, msg, sig_hex):
+    return mldsa44.verify(bytes.fromhex(key), msg, CONTEXT, bytes.fromhex(sig_hex))
 TAG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 KIND_RE = re.compile(r"^[A-Za-z0-9_]{1,32}$")
 ENTRY_JSON = "release-log-entry.json"
@@ -136,13 +151,13 @@ def check_line(line, n, prev, key):
     """One line, as the wallet checks it. Returns (entry dict, key after it)."""
     if len(line.encode()) > MAX_LINE:
         raise Bad("longer than its bound")
-    if len(line) < 130 or line[128] != " " or not HEX128.fullmatch(line[:128]):
+    if len(line) < SIG_HEX + 2 or line[SIG_HEX] != " " or not HEXSIG.fullmatch(line[:SIG_HEX]):
         raise Bad("not <signature> <entry>")
-    body = line[129:]
+    body = line[SIG_HEX + 1:]
     e = loads_entry(body)
     # a key move is signed by the recovery key when there is one; everything else by the key in force
     signer = RECOVERY_KEY if (e.get("kind") == "key" and RECOVERY_KEY) else key
-    if not ed25519.verify(bytes.fromhex(signer), DOMAIN + body.encode(), bytes.fromhex(line[:128])):
+    if not verify_sig(signer, DOMAIN + body.encode(), line[:SIG_HEX]):
         raise Bad("the signature is not the release key's" if signer == key
                   else "a key move must be signed by the recovery key")
     return check_entry(body, n, prev, key)
@@ -194,7 +209,7 @@ def check_entry(body, n, prev, key):
             raise Bad("why is too long or has control characters")
     elif kind == "key":
         only(["new_key", "why"])
-        if not HEX64.fullmatch(e["new_key"]):
+        if not HEXKEY.fullmatch(e["new_key"]):
             raise Bad("new_key is not 64 lower-case hex digits")
         if e["new_key"] == key:
             raise Bad("the new key is the same key")
@@ -265,10 +280,10 @@ def check_sig(dist, name, key):
     if not os.path.exists(p):
         raise Bad(f"{name}.sig is missing (wallets would refuse the release)")
     s = open(p, "rb").read().decode("ascii", "replace").strip().lower()
-    if not HEX128.fullmatch(s):
+    if not HEXSIG.fullmatch(s):
         raise Bad(f"{name}.sig is not a signature")
-    if not ed25519.verify(bytes.fromhex(key), open(os.path.join(dist, name), "rb").read(), bytes.fromhex(s)):
-        raise Bad(f"{name}.sig is not a signature by the release key that signed the line ({key})")
+    if not verify_sig(key, open(os.path.join(dist, name), "rb").read(), s):
+        raise Bad(f"{name}.sig is not a signature by the release key that signed the line ({fp(key)})")
 
 
 # what may be in a release folder besides the files SHA256SUMS.txt lists: what g uploads after signing
@@ -422,7 +437,7 @@ def cmd_prepare(a):
         f.write(body)
     with open(os.path.join(a.dist, TO_SIGN), "wb") as f:
         f.write(DOMAIN + body.encode())
-    print(f"Line {e['n']} of the release log ({a.kind}), to be signed by the key {key}:\n\n  {body}\n")
+    print(f"Line {e['n']} of the release log ({a.kind}), to be signed by the key {fp(signer_of(body, key))}:\n\n  {body}\n")
     print("Sign it with `sign` (a key file on the offline PC) or, with a hardware key, sign the files the")
     print("`targets` command lists and give each signature to `attach` (node/docs/RELEASE-KEY.md).")
 
@@ -441,8 +456,8 @@ def _store(a, what, sig_hex, key):
     msg = open(os.path.join(a.dist, target), "rb").read()
     if what == "entry":
         key = signer_of(open(os.path.join(a.dist, ENTRY_JSON)).read(), key)
-    if not ed25519.verify(bytes.fromhex(key), msg, bytes.fromhex(sig_hex)):
-        raise Bad(f"that signature of {target} is not by the release key in force ({key})")
+    if not verify_sig(key, msg, sig_hex):
+        raise Bad(f"that signature of {target} is not by the release key in force ({fp(key)})")
     if sig_name:
         with open(os.path.join(a.dist, sig_name), "w", newline="\n") as f:
             f.write(sig_hex + "\n")
@@ -463,7 +478,8 @@ def _store(a, what, sig_hex, key):
 def cmd_targets(a):
     _, _, key = read_log(a.log, a.root)
     show_programs(a.dist)
-    print(f"The key in force: {key}. Sign each file's exact bytes (pure Ed25519, no hashing first):")
+    print(f"The key in force: {fp(key)}. Sign each file's exact bytes (pure ML-DSA-44, context "
+          f"{CONTEXT.decode()!r}, no hashing first):")
     for what, (target, _) in _targets(a.dist).items():
         print(f"  {what:15} {os.path.join(a.dist, target)}")
 
@@ -483,55 +499,73 @@ def confirm(a):
 def cmd_sign(a):
     """Signs everything in DIR that this key file is the signer of: only on the offline PC."""
     _, _, key = read_log(a.log, a.root)
-    seed = bytes.fromhex(open(os.path.expanduser(a.key_file)).read().strip())
-    mine = ed25519.public_key(seed).hex()
+    seed = read_seed(a.key_file)
+    mine = mldsa44.public_key(seed).hex()
     body = open(os.path.join(a.dist, ENTRY_JSON)).read()
     todo = [(what, target) for what, (target, _) in _targets(a.dist).items()
             if (signer_of(body, key) if what == "entry" else key) == mine]
     if not todo:
-        raise Bad(f"that key file is not the key that signs these (the release key in force is {key})")
+        raise Bad(f"that key file is not the key that signs these (the release key in force is {fp(key)})")
     print(f"The release log line to sign:\n\n  {body}\n")
     show_programs(a.dist)
     confirm(a)
     for what, target in todo:
-        _store(a, what, ed25519.sign(seed, open(os.path.join(a.dist, target), "rb").read()).hex(), key)
+        rnd = bytes(32) if a.deterministic else None
+        _store(a, what, mldsa44.sign(seed, open(os.path.join(a.dist, target), "rb").read(), CONTEXT, rnd).hex(), key)
 
 
 def cmd_attach(a):
-    """One signature made elsewhere (a hardware key): hex text, or a file of 64 raw bytes."""
+    """One signature made elsewhere (another signing device): hex text, or a file of the 2,420 raw bytes."""
     _, _, key = read_log(a.log, a.root)
     if a.sig_file:
         raw = open(a.sig_file, "rb").read()
-        s = raw.hex() if len(raw) == 64 else raw.decode("ascii", "replace").strip().lower()
+        s = raw.hex() if len(raw) == SIG_HEX // 2 else raw.decode("ascii", "replace").strip().lower()
     else:
         s = (a.sig or "").strip().lower()
-    if not HEX128.fullmatch(s):
-        raise Bad("the signature is not 64 bytes (128 hex digits)")
+    if not HEXSIG.fullmatch(s):
+        raise Bad("the signature is not an ML-DSA-44 signature (2,420 bytes, 4,840 hex digits)")
     if a.what not in _targets(a.dist):
         raise Bad(f"nothing called {a.what} to sign in {a.dist}")
     _store(a, a.what, s, key)
 
 
-def cmd_pem(a):
-    """The key file as a standard PKCS#8 PEM file, for loading into a hardware key (ykman piv keys import).
-    Only on the offline PC; the PEM file is as secret as the key file: delete it once it is loaded."""
-    seed = bytes.fromhex(open(os.path.expanduser(a.key_file)).read().strip())
-    if len(seed) != 32:
-        raise Bad("the key file is not a 32-byte key")
-    out = os.path.expanduser(a.out)
-    d = os.path.dirname(os.path.abspath(out))
+def read_seed(path):
+    """A key file: one line of 64 hex digits, the 32-byte ML-DSA-44 key seed."""
+    t = open(os.path.expanduser(path)).read().strip().lower()
+    if not HEX64.fullmatch(t):
+        raise Bad("the key file is not one line of 64 hex digits (a 32-byte key seed)")
+    return bytes.fromhex(t)
+
+
+def _outside_git(path):
+    d = os.path.dirname(os.path.abspath(path))
     while True:
         if os.path.exists(os.path.join(d, ".git")):
             raise Bad("refusing to write a private key inside a git repository")
         if os.path.dirname(d) == d:
-            break
+            return
         d = os.path.dirname(d)
-    import base64
-    der = bytes.fromhex("302e020100300506032b657004220420") + seed
+
+
+def cmd_keygen(a):
+    """A new key file (32 random bytes, hex) for this user only, never over an existing file: only on the
+    offline PC. Prints the public key, which is all that ever leaves that PC."""
+    out = os.path.expanduser(a.out)
+    _outside_git(out)
+    seed = os.urandom(32)
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
-        f.write("-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(der).decode() + "\n-----END PRIVATE KEY-----\n")
-    print(f"Wrote {out} (public key {ed25519.public_key(seed).hex()}). Delete it after the import.")
+        f.write(seed.hex() + "\n")
+    print(f"Wrote {out}. Back it up on paper. Its public key ({fp(mldsa44.public_key(seed).hex())}):")
+    print(mldsa44.public_key(seed).hex())
+
+
+def cmd_pubkey(a):
+    """The public key of a key file (to check it against the one built into the wallet)."""
+    pk = mldsa44.public_key(read_seed(a.key_file)).hex()
+    print(pk)
+    print(f"(short name {fp(pk)}; the release key built in is {fp(ROOT_KEY)}, the recovery key {fp(RECOVERY_KEY)})",
+          file=sys.stderr)
 
 
 def cmd_verify(a):
@@ -543,7 +577,7 @@ def cmd_verify(a):
                 "key": lambda: f"KEY moves to {e['new_key']}: {e['why']}"}.get(e["kind"], lambda: e["kind"])()
         print(f"{e['n']:>4}  {t}  {what}")
     head = sha256(lines[-1].encode()) if lines else ZERO
-    print(f"OK: {len(lines)} line(s), every signature and link checked; head {head}; key now {key}")
+    print(f"OK: {len(lines)} line(s), every signature and link checked; head {head}; key now {fp(key)}")
 
 
 def cmd_check(a):
@@ -625,15 +659,19 @@ def main(argv=None):
         if name == "sign":
             p.add_argument("--key-file", default="~/goosecoin-release-key.txt")
             p.add_argument("--yes", action="store_true", help="sign without the typed yes (tests only)")
+            p.add_argument("--deterministic", action="store_true",
+                           help="zero hedging randomness, the same signature every run (test vectors only)")
         if name == "attach":
             p.add_argument("what", help=f"entry, {MANIFEST} or SHA256SUMS.txt")
             p.add_argument("--sig")
             p.add_argument("--sig-file")
         p.set_defaults(fn=fn)
-    p = sub.add_parser("pem", help="the key file as a PEM file for a hardware key (offline PC only)")
-    p.add_argument("--key-file", default="~/goosecoin-release-key.txt")
+    p = sub.add_parser("keygen", help="make a new key file (offline PC only)")
     p.add_argument("--out", required=True)
-    p.set_defaults(fn=cmd_pem)
+    p.set_defaults(fn=cmd_keygen)
+    p = sub.add_parser("pubkey", help="print the public key of a key file")
+    p.add_argument("--key-file", default="~/goosecoin-release-key.txt")
+    p.set_defaults(fn=cmd_pubkey)
     p = sub.add_parser("verify")
     p.add_argument("log")
     p.set_defaults(fn=cmd_verify)

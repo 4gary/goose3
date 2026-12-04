@@ -7,9 +7,9 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use goose_update::{hex, sha256, signed_bytes, Hash};
+use goose_update::{hex, sha256, signed_bytes, Hash, Key, CONTEXT};
 use goose_wallet_app::update::{Sources, Updater};
-use ring::signature::{Ed25519KeyPair, KeyPair};
+use goose_ffi::mldsa44;
 use serde_json::{json, Value};
 
 type Files = Arc<Mutex<HashMap<String, (u16, Vec<u8>, Option<String>)>>>;
@@ -54,11 +54,18 @@ fn serve() -> (String, Files) {
     (base, files)
 }
 
-struct Signer(Ed25519KeyPair);
+struct Signer(mldsa44::PublicKey, mldsa44::SecretKey);
 
 impl Signer {
-    fn key(&self) -> Hash {
-        self.0.public_key().as_ref().try_into().unwrap()
+    fn new(tag: &[u8]) -> Signer {
+        let (pk, sk) = mldsa44::keypair_from_seed(&sha256(tag));
+        Signer(pk, sk)
+    }
+    fn key(&self) -> Key {
+        self.0 .0
+    }
+    fn sign(&self, msg: &[u8]) -> Vec<u8> {
+        mldsa44::sign(&self.1, msg, CONTEXT, &[0; 32]).0.to_vec()
     }
 }
 
@@ -66,7 +73,7 @@ fn release_line(s: &Signer, n: usize, prev: &Hash, ver: &str, manifest: &[u8]) -
     let e = json!({"kind": "release", "log": "goosecoin-wallet", "manifest_sha256": hex(&sha256(manifest)), "n": n,
         "prev": hex(prev), "sums_sha256": hex(&[2; 32]), "tag": format!("goosecoin-wallet-{ver}"), "time": 1_800_000_000u64, "version": ver});
     let body = serde_json::to_string(&e).unwrap();
-    format!("{} {body}", hex(s.0.sign(&signed_bytes(&body)).as_ref()))
+    format!("{} {body}", hex(&s.sign(&signed_bytes(&body))))
 }
 
 fn manifest(base: &str, ver: &str, prog: &[u8]) -> Vec<u8> {
@@ -90,7 +97,7 @@ fn wait_done(u: &Arc<Updater>) -> Value {
 
 #[test]
 fn the_update_flow() {
-    let signer = Signer(Ed25519KeyPair::from_seed_unchecked(&sha256(b"app update test key")).unwrap());
+    let signer = Signer::new(b"app update test key");
     let (base, files) = serve();
     let dir = std::env::temp_dir().join(format!("goose-app-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -100,7 +107,7 @@ fn the_update_flow() {
     let src = Sources {
         log_url: format!("{base}/log"),
         releases_url: format!("{base}/dl/"),
-        root_key: signer.key(),
+        root_key: Box::new(signer.key()),
         recovery_key: None,
         log_name: "goosecoin-wallet".into(),
         manifest: "goosecoin-wallet-manifest.json".into(),
@@ -121,7 +128,7 @@ fn the_update_flow() {
         );
         f.insert(
             "/dl/goosecoin-wallet-1.0.1/goosecoin-wallet-manifest.json.sig".into(),
-            (200, hex(signer.0.sign(&man).as_ref()).into_bytes(), None),
+            (200, hex(&signer.sign(&man)).into_bytes(), None),
         );
         f.insert(
             "/dl/goosecoin-wallet-1.0.1/goosecoin-wallet-test".into(),
@@ -224,7 +231,7 @@ fn the_update_flow() {
     assert!(e.1.contains("update.json"), "{}", e.1);
 
     // a log signed by another key: refused
-    let stranger = Signer(Ed25519KeyPair::from_seed_unchecked(&sha256(b"someone else")).unwrap());
+    let stranger = Signer::new(b"someone else");
     let fake = release_line(&stranger, 0, &[0; 32], "9.0.0", &man);
     files
         .lock()
