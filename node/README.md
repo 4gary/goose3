@@ -25,7 +25,9 @@ From `node/`:
 `crates/goose-ffi` proves that the two C/C++ libraries the node needs build from pinned source and
 can be called safely from Rust:
 
-- **RandomX** (proof of work), v1.2.1, light mode: `goose_ffi::randomx` (`Cache`, `Vm`, `hash`).
+- **RandomX** (proof of work), v1.2.1: `goose_ffi::randomx` (`Cache`, `Vm`, `hash`; `Dataset` and `Vm::new_fast`
+  for mining). Block and share checks use light mode (256 MiB); the miner uses fast mode (a 2 GiB dataset built
+  once per key) and falls back to light mode when the memory is not there or `GOOSE_RANDOMX=light`.
 - **ML-DSA-44** (post-quantum signatures) from mldsa-native: `goose_ffi::mldsa44`
   (`keypair_from_seed`, `sign`, `verify`).
 
@@ -88,10 +90,15 @@ from the proxy's `X-Forwarded-For` header, not per proxy address. Only name a pr
 believes the header from the addresses named and from no other. A proxy on the same machine counts too:
 without `--proxy 127.0.0.1` every visitor looks like one address, and the node says so in its log.
 
+## Public services
+
+goosecoin-3's seed node is https://seed.goose3.plzgib.info and its goose pool https://pool.goose3.plzgib.info (the
+wallet's default pool); the three fetchers are https://fetcher-a.goose3.plzgib.info, `fetcher-b` and `fetcher-c`.
+They are started with `deploy/start.sh` and `../fetchers/deploy/start.py`.
+
 ## Deliberately not here yet
 
-RandomX full-memory (2 GiB dataset) mode: the miner hashes in light mode. Any native ML-DSA assembly
-backend; ML-DSA-65/87.
+Large pages for RandomX. Any native ML-DSA assembly backend; ML-DSA-65/87.
 
 ## Licences of what is vendored
 

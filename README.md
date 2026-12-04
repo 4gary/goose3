@@ -29,12 +29,19 @@ pinned source in `node/vendor` (git submodules, checked against `node/vendor/PIN
     cargo build --release --locked
     cargo test --locked
 
-## Run a node (test network)
+## Run a node
 
-    node/target/release/goosenode --net goosecoin-3-test --data ./goose3-data --peer https://SEED-HOST
+    node/target/release/goosenode --net goosecoin-3 --data ./goose3-data --peer https://seed.goose3.plzgib.info
 
-`--mine ADDRESS --threads N` mines to an address; `goosenode --help` lists every option. The public seed and goose
-pool addresses will be listed here when they are live.
+`--mine ADDRESS --threads N` mines to an address; `goosenode --help` lists every option. goosecoin-3 starts only in
+a build that has its first time pinned (spec 06 §2, set at launch); before that, use `--net goosecoin-3-test`.
+
+Public services of goosecoin-3:
+
+| Service | Address |
+|---|---|
+| Seed node | https://seed.goose3.plzgib.info |
+| Goose pool | https://pool.goose3.plzgib.info (the wallet's default) |
 
 ## Run the wallet
 
