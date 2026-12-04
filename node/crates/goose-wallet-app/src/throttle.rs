@@ -200,12 +200,18 @@ impl<F: Freezer> Worker<F> {
             let t: String = progs.iter().map(|p| format!("{} {}\n", p.pid, p.started)).collect();
             let _ = std::fs::write(j, t);
         }
+        let (mut tried, mut done) = (0, 0);
         for p in progs {
+            tried += 1;
             if self.f.freeze(p) {
                 self.frozen.push(p);
-            } else {
-                self.failed.store(true, Ordering::SeqCst);
+                done += 1;
             }
+        }
+        // A program that ended between the look and the freeze is no failure: only a round in which nothing
+        // could be frozen says the dial changes nothing, and the next good round says it does again.
+        if tried > 0 {
+            self.failed.store(done == 0, Ordering::SeqCst);
         }
     }
 
@@ -450,12 +456,14 @@ mod tests {
         freezes: Arc<AtomicU64>,
         thawed: Arc<Mutex<Vec<Prog>>>,
         refuse: bool,
+        refuse_pid: Option<u32>,
+        two: bool,
         panic_on_freeze: bool,
     }
     impl Freezer for Fake {
         fn programs(&mut self, _: u32) -> Vec<Prog> {
             let mut v = vec![Prog { pid: 7, started: 99 }];
-            if self.panic_on_freeze {
+            if self.panic_on_freeze || self.two {
                 v.push(Prog { pid: 8, started: 99 });
             }
             v
@@ -464,7 +472,7 @@ mod tests {
             if self.panic_on_freeze && p.pid == 8 {
                 panic!("a worker that dies with the first program frozen");
             }
-            if self.refuse {
+            if self.refuse || self.refuse_pid == Some(p.pid) {
                 return false;
             }
             self.freezes.fetch_add(1, Ordering::SeqCst);
@@ -581,6 +589,16 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert!(!t.working(), "a freeze that did not work: the dial changes nothing");
         t.release();
+        // one program gone between the look and the freeze, the other frozen: no failure; and a failed round heals
+        let f = Fake {
+            refuse_pid: Some(7),
+            two: true,
+            ..Fake::default()
+        };
+        let t = Throttle::with(f.clone(), Duration::from_millis(40), None);
+        t.set(30, Some(1));
+        std::thread::sleep(Duration::from_millis(250));
+        assert!(t.working() == LIVE, "one frozen program in the round is enough");
         // a worker that panics while a program is frozen thaws it on the way out
         let f = Fake {
             panic_on_freeze: true,
