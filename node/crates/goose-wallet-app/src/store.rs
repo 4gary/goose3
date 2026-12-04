@@ -67,10 +67,14 @@ impl Settings {
     pub fn load(dir: &Path) -> Settings {
         clean_leftovers(dir);
         let v = read(&dir.join("settings.json")).unwrap_or(Value::Null);
+        // a wallet with no settings file yet is new: mining stays off until the person turns it on. A settings
+        // file from before this setting existed keeps what it always had (on).
+        // (a file that cannot be read is not a new wallet: it keeps the old default)
+        let mining_default = dir.join("settings.json").exists();
         Settings {
             threads: v.get("threads").and_then(Value::as_u64).unwrap_or(1) as usize,
             proxy: v.get("proxy").and_then(Value::as_str).unwrap_or("").to_string(),
-            start_mining: v.get("start_mining").and_then(Value::as_bool).unwrap_or(true),
+            start_mining: v.get("start_mining").and_then(Value::as_bool).unwrap_or(mining_default),
             own_node: v.get("own_node").and_then(Value::as_bool).unwrap_or(false),
             pool_url: v.get("pool_url").and_then(Value::as_str).unwrap_or("").to_string(),
             gpu_on: v.get("gpu_on").and_then(Value::as_bool).unwrap_or(false),
@@ -222,6 +226,20 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_wallet_does_not_start_mining_by_itself() {
+        let dir = std::env::temp_dir().join(format!("goose-store-mining-default-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!Settings::load(&dir).start_mining, "no settings file: mining stays off");
+        // a settings file from before this setting existed keeps what it had
+        std::fs::write(dir.join("settings.json"), r#"{"threads": 2}"#).unwrap();
+        assert!(Settings::load(&dir).start_mining);
+        std::fs::write(dir.join("settings.json"), r#"{"start_mining": false}"#).unwrap();
+        assert!(!Settings::load(&dir).start_mining);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn payout_lines_never_push_out_a_send() {
