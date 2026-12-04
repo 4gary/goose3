@@ -204,7 +204,7 @@ ul.warn li::before{content:"";position:absolute;left:0;top:.5em;width:8px;height
 .hold.holding .fill{width:100%;transition:width .9s linear}
 .hold .hl{position:relative;display:inline-flex;align-items:center;gap:8px;pointer-events:none}
 
-/* ---- toasts: a dark slip at the bottom of the stage (at the top on a phone, away from the buttons) ---- */
+/* ---- toasts: a dark slip at the bottom of the stage (on a phone, just above the tab bar, so it never covers the page header) ---- */
 #toasts{position:fixed;z-index:60;left:50%;bottom:26px;transform:translateX(-50%);display:flex;flex-direction:column;gap:10px;align-items:center;pointer-events:none;width:max-content;max-width:min(560px,calc(100vw - 32px))}
 body.in-app #toasts{left:calc(50% + 46px);max-width:min(560px,calc(100vw - 130px))}
 .toast{background:var(--ink);color:var(--paper);border-radius:14px;padding:11px 20px;box-shadow:4px 4px 0 var(--line);animation:toastin .25s var(--bounce) both;max-width:100%}
@@ -395,7 +395,7 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
   .tabbar .nav.on{box-shadow:none}
   .sheet{width:calc(100% - 20px);max-height:calc(100% - 20px);padding:22px 20px;border-radius:22px;box-shadow:5px 5px 0 var(--ink)}
   .sheet h2{font-size:26px}
-  #toasts,body.in-app #toasts{left:16px;right:16px;top:10px;bottom:auto;transform:none;width:auto;max-width:none;align-items:stretch}
+  #toasts,body.in-app #toasts{left:16px;right:16px;top:auto;bottom:calc(76px + env(safe-area-inset-bottom,0px));transform:none;width:auto;max-width:none;align-items:stretch}
   .gate{display:block;height:auto;padding:22px 16px 36px}
   .gate-wrap{grid-template-columns:minmax(0,1fr);gap:14px;max-width:540px;margin:0 auto}
   .gate-art svg{width:150px;margin-left:4px}
