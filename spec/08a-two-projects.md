@@ -3,7 +3,7 @@
 **Not at launch (g, 2026-12-03): goosecoin-3 launches with Kessler@Home alone; Asteroids@home is
 added after launch by a rule change at a block height (§2).**
 
-**Status: text approved by g at 09:47 UTC on 2026-12-02, for the Rust build (not launched; no chain is changed). Written 2026-12-02, after g chose Kessler +
+**Status: text approved by g at 09:47 UTC on 2026-12-02, for the Rust build (written before launch; Goose3 has since launched without Asteroids@home, see above). Written 2026-12-02, after g chose Kessler +
 Asteroids@home as goosecoin-3's two science projects (09:15 UTC) and asked to fold it into the Rust
 build if feasible (09:27 UTC). g's picks so far: the project list is fixed in the rules (09:37
 UTC), and all science pay stays on Kessler, with Asteroids only as a fallback (09:39 UTC), and Asteroids runs on GPUs only (09:40 UTC). It amends 08, 06 §1 and
