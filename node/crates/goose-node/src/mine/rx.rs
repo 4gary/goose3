@@ -1,13 +1,15 @@
 //! RandomX for mining and for the pool's share checks: one VM for each thread over a cache that is
 //! built once (mine/rx.py).
 //!
-//! Light mode only: goose-ffi has no dataset (fast mode) yet, so a miner hashes at light-mode speed.
-//! The core's own checks use `goose_rules::pow`, which keeps caches of its own, as the Python
-//! reference does (two caches of 256 MiB for the tip's key while the node mines).
+//! A miner hashes in fast mode (a 2 GiB dataset, built once for the key and shared by all its
+//! threads) and falls back to light mode (256 MiB cache) when the memory is not there or when the
+//! environment variable GOOSE_RANDOMX is `light`. Both give the same hashes. The pool's share checks
+//! stay in light mode. The core's own checks use `goose_rules::pow`, which keeps caches of its own, as
+//! the Python reference does (two caches of 256 MiB for the tip's key while the node mines).
 
 use std::sync::{Arc, Condvar, Mutex};
 
-use goose_ffi::randomx::{self, Cache, Vm};
+use goose_ffi::randomx::{self, Cache, Dataset, Vm};
 use goose_rules::hash::Hash;
 use goose_rules::params::{Params, POW_TEST};
 use goose_rules::pow;
@@ -107,6 +109,94 @@ impl KeyStore {
 }
 
 pub static STORE: KeyStore = KeyStore::new();
+
+/// The dataset of one key (fast mode), or why there is none; `None` while it is being built.
+struct FastData {
+    key: Hash,
+    got: Mutex<Option<Option<Dataset>>>, // Some(None): could not be built, use light mode
+    cv: Condvar,
+}
+
+/// One dataset at a time: a new key replaces the old one (freed when its last VM is dropped).
+struct FastStore {
+    cur: Mutex<Option<Arc<FastData>>>,
+}
+
+static FAST: FastStore = FastStore { cur: Mutex::new(None) };
+
+/// Fast mode is off when GOOSE_RANDOMX=light (low memory, tests).
+fn fast_wanted() -> bool {
+    std::env::var("GOOSE_RANDOMX").map_or(true, |v| v != "light")
+}
+
+impl FastStore {
+    /// The dataset of `key`: the first caller builds it (every core, a few seconds) while the others
+    /// wait; `None` when it cannot be had.
+    fn dataset(&self, key: &Hash) -> Option<Dataset> {
+        let (d, builder) = {
+            let mut g = self.cur.lock().unwrap();
+            match g.as_ref() {
+                Some(d) if &d.key == key => (d.clone(), false),
+                _ => {
+                    let d = Arc::new(FastData {
+                        key: *key,
+                        got: Mutex::new(None),
+                        cv: Condvar::new(),
+                    });
+                    *g = Some(d.clone());
+                    (d, true)
+                }
+            }
+        };
+        if builder {
+            let built = STORE.cache(key).and_then(|c| {
+                let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+                let t = std::time::Instant::now();
+                match std::panic::catch_unwind(|| Dataset::new(&c, randomx::recommended_flags(), threads)) {
+                    Ok(Ok(ds)) => {
+                        log::info(&format!(
+                            "RandomX fast mode: dataset built in {:.1} s",
+                            t.elapsed().as_secs_f64()
+                        ));
+                        Some(ds)
+                    }
+                    other => {
+                        log::error(&format!(
+                            "RandomX fast mode is not available ({}): mining in light mode",
+                            match other {
+                                Ok(Err(e)) => format!("{e:?}"),
+                                _ => "panic".to_string(),
+                            }
+                        ));
+                        None
+                    }
+                }
+            });
+            *d.got.lock().unwrap() = Some(built);
+            d.cv.notify_all();
+        }
+        let mut g = d.got.lock().unwrap();
+        while g.is_none() {
+            g = d.cv.wait(g).unwrap();
+        }
+        g.as_ref().unwrap().clone()
+    }
+}
+
+impl KeyStore {
+    /// A VM for mining over the data of `key`: fast mode when there is a dataset, else light mode.
+    /// A VM is never shared between threads.
+    pub fn mining_vm(&self, key: &Hash) -> Result<Vm, String> {
+        if fast_wanted() {
+            if let Some(ds) = FAST.dataset(key) {
+                if let Ok(vm) = Vm::new_fast(&ds) {
+                    return Ok(vm);
+                }
+            }
+        }
+        self.vm(key)
+    }
+}
 
 /// A fixed number of VMs for checking hashes (07 §5, INTERFACE §6): the pool owns this many,
 /// whatever the number of sessions. With the cheap test hash there is no VM.

@@ -1,5 +1,5 @@
-//! RandomX v1.2.1, light mode (256 MiB cache, no 2 GiB dataset), as `chain/randomx.py` uses it for
-//! block verification.
+//! RandomX v1.2.1, light mode (256 MiB cache) as `chain/randomx.py` uses it for block verification, and
+//! fast mode (a 2 GiB [`Dataset`]) for mining. Both give the same hashes.
 //!
 //! Thread-safety, as RandomX documents it:
 //! * a [`Cache`] is read-only once built, so it can be shared between threads (`Send + Sync`);
@@ -21,6 +21,15 @@ mod sys {
         pub fn randomx_create_vm(flags: c_int, cache: *mut c_void, dataset: *mut c_void) -> *mut c_void;
         pub fn randomx_destroy_vm(vm: *mut c_void);
         pub fn randomx_calculate_hash(vm: *mut c_void, input: *const c_void, len: usize, out: *mut c_void);
+        pub fn randomx_alloc_dataset(flags: c_int) -> *mut c_void;
+        pub fn randomx_dataset_item_count() -> std::os::raw::c_ulong;
+        pub fn randomx_init_dataset(
+            dataset: *mut c_void,
+            cache: *mut c_void,
+            start_item: std::os::raw::c_ulong,
+            item_count: std::os::raw::c_ulong,
+        );
+        pub fn randomx_release_dataset(dataset: *mut c_void);
     }
 }
 
@@ -46,8 +55,10 @@ pub enum Error {
     Cache,
     /// `randomx_create_vm` returned null.
     Vm,
-    /// Full-memory mode is not part of this crate yet.
+    /// `Cache::new` is light mode only: ask for a [`Dataset`] for fast mode.
     FullMemUnsupported,
+    /// `randomx_alloc_dataset` returned null (not enough memory for the 2 GiB dataset).
+    Dataset,
 }
 
 struct RawCache(*mut c_void);
@@ -92,10 +103,84 @@ impl Cache {
     }
 }
 
-/// A RandomX virtual machine bound to one [`Cache`]. `Send`, not `Sync`.
+struct RawDataset(*mut c_void);
+// SAFETY: after `randomx_init_dataset` has filled every item the dataset is never written again;
+// RandomX VMs only read it.
+unsafe impl Send for RawDataset {}
+unsafe impl Sync for RawDataset {}
+impl Drop for RawDataset {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from `randomx_alloc_dataset`, is non-null and is released once.
+        unsafe { sys::randomx_release_dataset(self.0) }
+    }
+}
+
+/// The 2 GiB dataset of one key, for fast mode (several times the hash rate of light mode, mining
+/// only: block checks stay in light mode). Cheap to clone (shared); freed when the last clone and
+/// the last [`Vm`] made from it are gone.
+#[derive(Clone)]
+pub struct Dataset {
+    raw: Arc<RawDataset>,
+    flags: u32,
+}
+
+impl Dataset {
+    /// Build the dataset for the key of `cache`, using `threads` threads (a few seconds with all of
+    /// a PC's cores). `Err(Error::Dataset)` when the memory is not there: the caller falls back to
+    /// light mode. `flags` as for [`Cache::new`].
+    pub fn new(cache: &Cache, flags: u32, threads: usize) -> Result<Dataset, Error> {
+        let flags = (flags & !flag::LARGE_PAGES) & !flag::FULL_MEM;
+        // SAFETY: plain allocation; null is checked below.
+        let p = unsafe { sys::randomx_alloc_dataset((flags | flag::FULL_MEM) as c_int) };
+        if p.is_null() {
+            return Err(Error::Dataset);
+        }
+        let raw = RawDataset(p); // from here on Drop releases it
+                                 // SAFETY: takes no arguments.
+        let items = unsafe { sys::randomx_dataset_item_count() } as u64;
+        let threads = (threads.max(1) as u64).min(items);
+        let per = items / threads;
+        let cache_ptr = cache.raw.0 as usize;
+        let data_ptr = p as usize;
+        let mut handles = Vec::new();
+        for i in 0..threads {
+            let start = i * per;
+            let count = if i + 1 == threads { items - start } else { per };
+            handles.push(std::thread::spawn(move || {
+                // SAFETY: the cache is live and read-only for the whole build (the caller's `cache`
+                // is borrowed until every thread is joined below); the dataset is live; the item
+                // ranges of the threads do not overlap, which RandomX allows.
+                unsafe {
+                    sys::randomx_init_dataset(
+                        data_ptr as *mut c_void,
+                        cache_ptr as *mut c_void,
+                        start as std::os::raw::c_ulong,
+                        count as std::os::raw::c_ulong,
+                    )
+                }
+            }));
+        }
+        for h in handles {
+            if h.join().is_err() {
+                return Err(Error::Dataset);
+            }
+        }
+        Ok(Dataset {
+            raw: Arc::new(raw),
+            flags,
+        })
+    }
+}
+
+enum Keep {
+    Cache(#[allow(dead_code)] Cache),
+    Dataset(#[allow(dead_code)] Dataset),
+}
+
+/// A RandomX virtual machine bound to one [`Cache`] (light mode) or one [`Dataset`] (fast mode). `Send`, not `Sync`.
 pub struct Vm {
     raw: *mut c_void,
-    _cache: Cache, // keeps the cache alive for as long as the VM points at it
+    _keep: Keep, // keeps the cache or dataset alive for as long as the VM points at it
     _not_sync: PhantomData<std::cell::Cell<()>>,
 }
 
@@ -115,7 +200,22 @@ impl Vm {
         }
         Ok(Vm {
             raw: vm,
-            _cache: cache.clone(),
+            _keep: Keep::Cache(cache.clone()),
+            _not_sync: PhantomData,
+        })
+    }
+
+    /// A fast-mode VM over a [`Dataset`]: the same hashes as a light-mode VM of the same key, much faster.
+    pub fn new_fast(dataset: &Dataset) -> Result<Vm, Error> {
+        let flags = (dataset.flags & !flag::LARGE_PAGES) | flag::FULL_MEM;
+        // SAFETY: the dataset pointer is live (we hold an Arc) and filled; fast mode takes no cache.
+        let vm = unsafe { sys::randomx_create_vm(flags as c_int, std::ptr::null_mut(), dataset.raw.0) };
+        if vm.is_null() {
+            return Err(Error::Vm);
+        }
+        Ok(Vm {
+            raw: vm,
+            _keep: Keep::Dataset(dataset.clone()),
             _not_sync: PhantomData,
         })
     }
@@ -137,7 +237,7 @@ impl Vm {
 impl Drop for Vm {
     fn drop(&mut self) {
         // SAFETY: non-null, from `randomx_create_vm`, destroyed once. The cache outlives it
-        // because `_cache` is dropped after this runs.
+        // because `_keep` is dropped after this runs.
         unsafe { sys::randomx_destroy_vm(self.raw) }
     }
 }
