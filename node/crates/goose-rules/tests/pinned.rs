@@ -65,7 +65,7 @@ fn goosecoin_3_test_equals_the_table_of_06_section_2() {
     let p = pin("goosecoin-3-test");
     assert_eq!(
         p.params_hash,
-        "28aa76292c6b527b81d5cc6ae216a9f9506c4a04f3e4581d94e09382567d0790"
+        "8e637d1a305871ee886ec4ccc7e210d81e8b4ab9a31a318b8b126e1ea1006a4b"
     );
     assert_eq!(
         p.first_state_root,
@@ -73,7 +73,7 @@ fn goosecoin_3_test_equals_the_table_of_06_section_2() {
     );
     assert_eq!(
         p.chain_id,
-        "66445664eff32e2e108fbfd821957a97e86be1175fddfe17b7f8a29ea35fae47"
+        "7d272681a63705b1763e437010fb3d9c351d1689f5e3af48a7fca60927110bf6"
     );
     let t = &spec_tables()["goosecoin-3-test"];
     assert_eq!(t["params_hash"], p.params_hash);

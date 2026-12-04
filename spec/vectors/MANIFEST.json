@@ -357,7 +357,7 @@
    "vectors": "0"
   },
   "nets/goosecoin-3-test.json": {
-   "sha256": "14ff4ed5d9090c51a7b04d182e99d52320cfa7c01654f56a33969bb19ee4b510",
+   "sha256": "16f30646a0114622a4b8da11fba70393853b7c1a5a07dc3499eab6a77387e851",
    "vectors": "0"
   },
   "nets/hole-admin.json": {
@@ -409,7 +409,7 @@
    "vectors": "0"
   },
   "nets/rehearsal.json": {
-   "sha256": "cc044c7c9d6c7db88e477d5994ae9daa623521511cd675d5fcaa67c38d225f6b",
+   "sha256": "fc901b5222a7166f3ddc71b55dcfff17b4daaddfb652c829377fc03caf60c053",
    "vectors": "0"
   },
   "nets/short-unsorted-oracles.json": {
@@ -457,7 +457,7 @@
    "vectors": "11"
   },
   "prim/layout.jsonl": {
-   "sha256": "d392623bb51f7c52983635f02184107d9de9058ca3e48e0b3b6cefd0879263c8",
+   "sha256": "8016b6ee17d9db4439d00bdd6a1039406fc9e6ee99d189d3ab15d18a1926a7bf",
    "vectors": "63"
   },
   "prim/leaf.jsonl": {
@@ -469,11 +469,11 @@
    "vectors": "58"
   },
   "prim/net-bad.jsonl": {
-   "sha256": "1d30a3d5d4dad421d41e25a02e60e10e08e30bf4bc250a6d1881794c257b7384",
+   "sha256": "efbc39d704a30d4fa037d8ca2ced6ebc9fc03019478bdde8a935d1d7c491c95e",
    "vectors": "208"
   },
   "prim/nets.jsonl": {
-   "sha256": "4dd2fa2dcfdf2b774f2636cfb8f3ab27ec912b6e6c8990881c00d52dccbfba8c",
+   "sha256": "45f3b2c9d840628ab6c0050acf79d2f5dfef4f3702a90dcbf42635d15f6c88b3",
    "vectors": "17"
   },
   "prim/pow-randomx.jsonl": {

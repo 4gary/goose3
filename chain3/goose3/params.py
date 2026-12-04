@@ -334,8 +334,8 @@ _COMMON = dict(
     # 3 years (g's pick); every other rule counted in blocks is doubled so that its real time stays the same
     COIN=100_000_000, MAX_SUPPLY=1_000_000_000_000_000, EMISSION_K=4_549_684, BLOCK_TIME=30,
     RETARGET_WINDOW=60, DAY_BLOCKS=120, WINDOW_DAYS=48, MIN_ACCOUNTS=1,      # a 48-hour credit window (g, 2026-12-02)
-    CAP_MILLI_PER_SEC=40_000, FLOOR_MILLI=1_000, HOLD_BLOCKS=2_880,                   # 1 day hold, 3 days of drip (g, 2026-12-02)
-    VAULT_DRIP_BLOCKS=8_640, MIN_FEE=1_000_000, MAX_TXS=80,     # fee 0.01 GOOSE (g, 2026-12-02)
+    CAP_MILLI_PER_SEC=40_000, FLOOR_MILLI=1_000, HOLD_BLOCKS=1_440,                   # 12-hour hold, 24 hours of drip (g, 2026-12-04)
+    VAULT_DRIP_BLOCKS=2_880, MIN_FEE=1_000_000, MAX_TXS=80,     # fee 0.01 GOOSE (g, 2026-12-02)
     MAX_SPLIT=1_024, MAX_NEW_MEMBERS=16,
     MAX_BODY_BYTES=524_288, MAX_WEIGHT=1_000_000_000,
     EPOCH_BLOCKS=4_096, SCI_TEAM=79, MAX_SNAP_ENTRIES=2_048, MAX_SNAP_CONFIRMS=2_048, MAX_ORACLES=8,

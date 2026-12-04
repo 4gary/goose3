@@ -8,7 +8,7 @@ import pytest
 from goose3 import chain as gchain, pow as gpow
 from goosenode.mine.pool import PoolLimits
 from nodehelp import NOW
-from poolhelp import Env, Rig, easy, find_miss, find_nonce
+from poolhelp import Env, Rig, easy, find_miss, find_nonce, find_share
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def test_PS1_cheap_checks_first_and_one_hash_only_for_the_share_that_passes_them
     w = env.pool.work(s, NOW)
     base = w["header"][:186]
     st = int.from_bytes(w["share_target"], "big")
-    good = find_nonce(env.p, base, st)
+    good = find_share(env.p, base, st, int.from_bytes(w["target"], "big"))      # a share, not a block
     for call in (lambda: env.pool.share("nope", w["job"], good, NOW),                 # no session
                  lambda: env.pool.share(s, "1.xx", good, NOW),                       # unknown job
                  lambda: env.pool.share(s, w["job"], -1, NOW),                       # a bad nonce
@@ -54,7 +54,7 @@ def test_PS1_this_nonce_was_handed_in_for_this_job_by_this_session_not_by_anothe
     wa = env.pool.work(a.session, NOW)
     wb = env.pool.work(b.session, NOW)
     st = int.from_bytes(wa["share_target"], "big")
-    n = find_nonce(env.p, wa["header"][:186], st)
+    n = find_share(env.p, wa["header"][:186], st, int.from_bytes(wa["target"], "big"))
     assert env.pool.share(a.session, wa["job"], n, NOW)["ok"]
     assert env.pool.share(a.session, wa["job"], n, NOW)["error"] == "duplicate"
     # the same number for the other session is another header (another extranonce): not a

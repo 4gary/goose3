@@ -102,8 +102,8 @@ leaf_hash = H("leaf", leaf bytes)
 ```
 
 The held tranches are hashed on their own. On the test chain a payout day is
-one hour, so an address that is paid from the vault every day holds up to 96 tranches (1 day of
-hold and 3 days of drip, about 1.5 KB), and its balance changes in every block. The tranche list
+one hour, so an address that is paid from the vault every day holds up to 36 tranches (12 hours of
+hold and 24 hours of drip, about 0.6 KB), and its balance changes in every block. The tranche list
 itself changes only when a tranche is added or removed, so its hash can be kept between blocks.
 
 ## 4. Root

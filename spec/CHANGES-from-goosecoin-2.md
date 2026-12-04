@@ -40,7 +40,7 @@ the credit numbers come from is row 14.
 
 A payout "day" on the test chain stays one hour, as today: 120 blocks of 30 seconds (mainnet plan:
 2,880 blocks, a real day). Where this file says "daily" or "a day" about payouts it means that
-payout day. The vault hold (1 day) and drip (3 days) are real time.
+payout day. The vault hold (12 hours) and drip (24 hours) are real time.
 
 ## 2. Changed on purpose
 

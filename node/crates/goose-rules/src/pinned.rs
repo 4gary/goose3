@@ -56,17 +56,17 @@ pub const PINNED: [(&str, Pinned); 3] = [
     (
         "goosecoin-3-test",
         Pinned::Yes(Pin {
-            params_hash: "28aa76292c6b527b81d5cc6ae216a9f9506c4a04f3e4581d94e09382567d0790",
+            params_hash: "8e637d1a305871ee886ec4ccc7e210d81e8b4ab9a31a318b8b126e1ea1006a4b",
             first_state_root: "c19224b413fce6474237f0339733d4722361a4aa96bb5f204cbfeca2e8c5ea59",
-            chain_id: "66445664eff32e2e108fbfd821957a97e86be1175fddfe17b7f8a29ea35fae47",
+            chain_id: "7d272681a63705b1763e437010fb3d9c351d1689f5e3af48a7fca60927110bf6",
         }),
     ),
     (
         "goosecoin-3-rehearsal",
         Pinned::Yes(Pin {
-            params_hash: "29a7cd86f492f424def4f2b85da3ffe2360b84a6c850c6b0e832daca9e433641",
+            params_hash: "9abd55d36edb06df137042201bb0d296243a307029abe33aed20e35b57e1c498",
             first_state_root: "08502cd14bd95f6a7b1ccc76d7e18bc7a7a9f62f3e8b09d7eb86164141af402b",
-            chain_id: "9baadd68ac7bd703ea04e9e9358d426e869789b2206a0a9a61ec4642f5b821ad",
+            chain_id: "ec6848b87248d236d1925837850fc9305dfcf9175134bfdf7544a01a86946370",
         }),
     ),
 ];

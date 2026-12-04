@@ -93,6 +93,17 @@ def find_miss(params, header186, target, start=0):
     return n
 
 
+def find_share(params, header186, share_target, target, start=0):
+    """The first nonce from `start` that meets the share target but not the block target, so that handing it
+    in does not end the job (the tests that hand the same share in twice need the job to stay)."""
+    n = start
+    while True:
+        n = find_nonce(params, header186, share_target, n)
+        if int.from_bytes(gpow.pow_hash(params, header186 + struct.pack("<Q", n)), "big") > target:
+            return n
+        n += 1
+
+
 def hand_in(env, session, now=None):
     """work + a share that meets the share target (not a block when avoidable). Returns (work,
     nonce, reply)."""
