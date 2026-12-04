@@ -10,7 +10,7 @@
 //!   The wallet keeps no copy: BOINC keeps its own, in the client's folder, as it does for any account.
 //!
 //! The key also reads the account's user ID and name (`am_get_info.php`) and sets the name through the site's own
-//! edit form, so that the wallet can put its link code in the name and take it out again (`account.rs`).
+//! edit form, so that the wallet can put its link code in the name (`account.rs`).
 //!
 //! Every answer the project gives is turned into fixed words: nothing the server printed is passed on.
 //! All traffic goes through the wallet's proxy setting. The wallet never makes or changes an account.
@@ -430,10 +430,11 @@ pub fn name_ok(n: &str) -> bool {
 }
 
 pub fn naming(name: &str, code: &str) -> Naming {
-    if name.contains(code) {
+    let codes = name.to_ascii_lowercase().matches("[goose:").count();
+    if name.contains(code) && codes == 1 {
         return Naming::Has;
     }
-    if name.to_ascii_lowercase().contains("[goose:") {
+    if codes > 0 {
         return Naming::Leave(format!(
             "your Kessler@Home name holds another wallet's code: to link this wallet instead, put {code} in its place"
         ));
@@ -447,14 +448,6 @@ pub fn naming(name: &str, code: &str) -> Naming {
              takes): put {code} in it on the web site"
         ))
     }
-}
-
-/// The name with this wallet's code taken out again (and the one space before it), or None when it is not there.
-pub fn without_code(name: &str, code: &str) -> Option<String> {
-    let i = name.find(code)?;
-    let out = format!("{}{}", name[..i].trim_end(), &name[i + code.len()..]);
-    let out = out.trim().to_string();
-    name_ok(&out).then_some(out)
 }
 
 /// HTML character references undone, in one pass.
@@ -562,7 +555,14 @@ pub fn set_name(web: &dyn Web, key: &str, name: &str) -> Result<(), String> {
         return Err("that is not a name Kessler@Home takes".into());
     }
     let sorry = "Kessler@Home did not let the wallet change your Kessler name";
-    let page = web.get("/edit_user_info_form.php", Some(key))?;
+    // the form page wants BOINC's form tokens (`tnow`, `ttok` = md5(tnow + key)), as the site's own links carry them
+    let tnow = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let text = Zeroizing::new(format!("{tnow}{key}"));
+    let ttok = Zeroizing::new(goose_update::hex(&md5(text.as_bytes())));
+    let page = web.get(&format!("/edit_user_info_form.php?tnow={tnow}&ttok={}", *ttok), Some(key))?;
     let (action, mut fields) = form_fields(&page.body, "edit_user_info_action").ok_or(sorry)?;
     let target = local_target(&action).ok_or(sorry)?;
     let slot = fields.iter_mut().find(|(n, _)| n == "user_name").ok_or(sorry)?;
@@ -878,14 +878,6 @@ mod name_tests {
         ));
         assert!(matches!(naming("Tom & Jerry", CODE), Naming::Leave(_)));
         assert!(matches!(naming("it's me", CODE), Naming::Leave(_)));
-        // the way back
-        assert_eq!(without_code(&format!("goosey {CODE}"), CODE).as_deref(), Some("goosey"));
-        assert_eq!(
-            without_code(&format!("goose {CODE} y"), CODE).as_deref(),
-            Some("goose y")
-        );
-        assert_eq!(without_code("goosey", CODE), None);
-        assert_eq!(without_code(CODE, CODE), None, "never an empty name");
         assert!(name_ok("goosey") && !name_ok(" goosey") && !name_ok("12345") && !name_ok("a\tb"));
     }
 
@@ -984,7 +976,7 @@ mod name_tests {
         );
         assert!(!log.contains("evil"), "{log}");
         // back again
-        set_name(&site, KEY, &without_code(&new, CODE).unwrap()).unwrap();
+        set_name(&site, KEY, "goosey").unwrap();
         assert_eq!(*site.name.lock().unwrap(), "goosey");
     }
 
