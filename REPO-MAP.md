@@ -13,4 +13,4 @@ One page: what each folder is. Rules are in [CLAUDE.md](CLAUDE.md); the chain ru
 | `.github/` | CI: `ci.yml`, `goosecoin-wallet-release.yml`, `release-log.yml`, `virustotal.yml`. |
 | `.claude/` | Claude Code settings and the repo-flow skill. |
 
-Live services run on Railway (project `goose3-launch`) and deploy from `main`; which paths redeploy which service is set in Railway, not in this repo.
+Live services deploy from `main`; which paths redeploy which service is set in the hosting settings, not in this repo.
