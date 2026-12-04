@@ -51,13 +51,19 @@ pub enum Pinned {
 
 /// goosecoin-3's GENESIS_TIME (06 §1, set at launch), seconds since 1970; 0 until the launch pin.
 /// `node/tools/pin_launch.py` sets it together with goosecoin-3's row of [`PINNED`].
-pub const LAUNCH_GENESIS_TIME: u64 = 0;
+pub const LAUNCH_GENESIS_TIME: u64 = 1796376600;
 
 /// One row for every name in [`crate::params::NETWORKS`], in the same order (a test keeps them in step).
 pub const PINNED: [(&str, Pinned); 3] = [
     // Set at launch: g makes the launch keys and picks the first time, then 06 §2 publishes the
     // three constants and they go here. Until then the program refuses to start goosecoin-3.
-    ("goosecoin-3", Pinned::NotYet),
+    ("goosecoin-3",
+        Pinned::Yes(Pin {
+            params_hash: "013123dd9af7bc87f4012b9d28745cbda43df72f88e385284374911a5add082e",
+            first_state_root: "2f5007113f92d627d47dca9c6d8384ee164b4977d3982b708cde80849088c4fa",
+            chain_id: "39f574a79020d4b7f4c5fab7db63bd7a1bf82143bdbf12b771383b631d1c4482",
+        }),
+    ),
     (
         "goosecoin-3-test",
         Pinned::Yes(Pin {

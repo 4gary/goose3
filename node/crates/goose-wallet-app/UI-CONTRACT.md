@@ -35,7 +35,7 @@ be unlocked first), "no_wallet" (there is none yet), or null.
 
 | name | args | answer |
 |---|---|---|
-| `app.info` | | `edition` ("mini": light mode, no node; "full": the wallet's own node. One app: it changes when `own_node` is switched, so read it again after a switch), `version`, `net` ("goosecoin-3-test" until launch), `wallet` ("none", "locked" or "open"), `protected` (bool, the key file has a password), `passphrase` (bool), `address` (or null when there is no wallet), `links` (`{kessler_team, source, explorer}`: the only links `app.open_link` opens) |
+| `app.info` | | `edition` ("mini": light mode, no node; "full": the wallet's own node. One app: it changes when `own_node` is switched, so read it again after a switch), `version`, `net` ("goosecoin-3" by default; "goosecoin-3-test" in a build without the launch pin), `wallet` ("none", "locked" or "open"), `protected` (bool, the key file has a password), `passphrase` (bool), `address` (or null when there is no wallet), `links` (`{kessler_team, source, explorer}`: the only links `app.open_link` opens) |
 | `app.open_link` | `url` | opens one of `app.info`'s `links` in the person's own browser |
 
 ### The wallet

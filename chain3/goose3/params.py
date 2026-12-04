@@ -332,7 +332,7 @@ def check_constraints(p):
 
 
 # goosecoin-3's GENESIS_TIME (06 §1, set at launch); None until the launch pin (node/tools/pin_launch.py)
-LAUNCH_GENESIS_TIME = None
+LAUNCH_GENESIS_TIME = 1796376600
 
 
 def launch_keys():

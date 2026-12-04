@@ -269,7 +269,15 @@ and `CHAIN_ID`:
 | `CHAIN_ID` | `ec6848b87248d236d1925837850fc9305dfcf9175134bfdf7544a01a86946370` |
 
 <!-- launch pin: node/tools/pin_launch.py writes goosecoin-3's constants here -->
-goosecoin-3's constants are published here when g sets its `GENESIS_TIME` (§1, set at launch).
+The constants of goosecoin-3, for its launch values: those of §1 with the launch keys of
+[launch-keys.json](launch-keys.json), `GENESIS_TIME` 1,796,376,600 (2026-12-04 09:30:00 UTC), `GENESIS_HEIGHT` 0 and
+the empty first state:
+
+| constant | value |
+|---|---|
+| `PARAMS_HASH` | `013123dd9af7bc87f4012b9d28745cbda43df72f88e385284374911a5add082e` |
+| root of the first state | `2f5007113f92d627d47dca9c6d8384ee164b4977d3982b708cde80849088c4fa` |
+| `CHAIN_ID` | `39f574a79020d4b7f4c5fab7db63bd7a1bf82143bdbf12b771383b631d1c4482` |
 <!-- end launch pin -->
 
 ## 3. Parameter hash
