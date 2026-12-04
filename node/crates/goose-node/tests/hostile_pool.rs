@@ -497,8 +497,9 @@ fn the_stats_call_answers_the_miners_numbers_to_a_web_page() {
     let d = dir("stats");
     let n = pool_node(&d, NetLimits::default());
     let port = n.port();
-    let (session, job, header, _target, share_target) = sign_in_and_work(port);
-    let nonce = find(&header, &share_target, None, 0);
+    let (session, job, header, target, share_target) = sign_in_and_work(port);
+    // a share that is not a block (the hash may by chance meet the block target too)
+    let nonce = find(&header, &share_target, Some((&target, false)), 0);
     let (st, v) = share(port, &session, &job, nonce);
     assert_eq!(st, 200, "{v}");
     let (st, v) = call(port, "GET", "/pool/stats", None);
