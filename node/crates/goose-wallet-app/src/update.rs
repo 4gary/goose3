@@ -1,8 +1,9 @@
 //! The wallet's own updates (g's release key hardening, card 08:46 UTC 12-02), with the rules of
 //! [`goose_update`]: every release must be in the public release log, an automatic install waits 20 minutes
 //! from when this wallet first saw it (the person can click "Update now"), and what is installed is
-//! exactly the signed file. The new program is put in place and starts next time: the wallet never
-//! restarts itself.
+//! exactly the signed file. The new program is put in place, and the wallet restarts into it once it is
+//! idle: no send on its way, and not a password wallet that is open (a restart would lock it). Mining and
+//! science carry on as they were; science that was off stays off (crate::backend, `restart.json`).
 //!
 //! Only release builds update themselves (built with `GOOSE_UPDATES=on`). A build from source makes no
 //! update request at all. Requests go through the proxy setting like everything else (docs/RELEASES.md).
@@ -230,6 +231,17 @@ impl Updater {
                "update_now": s.state == "waiting" && s.hand_ok})
     }
 
+    /// A new version was put in place by this run: the wallet restarts into it when it is idle
+    /// ([`crate::backend::Backend::restart_due`]).
+    pub fn restart_wanted(&self) -> bool {
+        self.on && lock(&self.installed).is_some()
+    }
+
+    /// The program this run started from, where an update is put: what a restart starts.
+    pub fn program(&self) -> Option<PathBuf> {
+        self.exe.clone()
+    }
+
     /// True once after the status changed (the backend sends the `update` event).
     pub fn take_changed(&self) -> bool {
         self.changed.swap(false, Ordering::AcqRel)
@@ -278,7 +290,7 @@ impl Updater {
             );
         }
         if latest.is_some() && latest == lock(&self.installed).map(|v| v.to_string()) {
-            return Err("that version is already installed: it starts the next time you open the wallet".into());
+            return Err("that version is already installed: the wallet restarts into it when no send is on its way".into());
         }
         match latest {
             Some(v) => *lock(&self.by_hand) = Some(v),
@@ -421,7 +433,7 @@ impl Updater {
                 s.state = "installed";
                 s.latest = Some(v.clone());
                 s.ready_at = None;
-                s.note = format!("Version {v} is installed and checked. It starts the next time you open the wallet.");
+                s.note = format!("Version {v} is installed and checked. The wallet restarts into it when no send is on its way (mining and science carry on as they were).");
             });
             return Ok(());
         }
@@ -464,7 +476,7 @@ impl Updater {
         self.set(|s| {
             s.state = "installed";
             s.ready_at = None;
-            s.note = format!("Version {v} is installed and checked. It starts the next time you open the wallet.");
+            s.note = format!("Version {v} is installed and checked. The wallet restarts into it when no send is on its way (mining and science carry on as they were).");
         });
         Ok(())
     }

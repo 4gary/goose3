@@ -650,3 +650,55 @@ fn quitting_stops_boincs_gpu_whether_or_not_the_person_used_science() {
         let _ = std::fs::remove_dir_all(&boinc.dir);
     }
 }
+
+/// g's choice (12-04, "Restart when idle"): after an update is in place the wallet restarts into it, and
+/// science carries on as it was. On before: the new start gives BOINC's GPU back. Off before: it stays off.
+/// A restart note that is not fresh (not this restart) leaves science stopped, as any quit does.
+#[cfg(unix)]
+#[test]
+fn a_restart_into_an_update_carries_science_on_as_it_was_and_never_turns_it_on() {
+    use goose_wallet_app::backend::{restart_ok, RESTART_FILE};
+    for (case, on, stale) in [("on", true, false), ("off", false, false), ("stale", true, true)] {
+        let dir = std::env::temp_dir().join(format!("goose-app-restart-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let boinc = fake_boinc(&format!("restart-{case}"));
+        let b = mini_on(&dir, &boinc);
+        assert!(!b.restart_due(), "no update is in place");
+        if on {
+            assert_eq!(b.call("science.set", &json!({"gpu": "on"}))["gpu"], "on");
+        }
+        b.close_for_restart();
+        // stopped on the way out, as a quit stops it
+        assert_eq!(boinc.perm(), "never", "{case}");
+        let note = dir.join(RESTART_FILE);
+        let v: Value = serde_json::from_slice(&std::fs::read(&note).unwrap()).unwrap();
+        assert_eq!(v["science"], on, "{case}: {v}");
+        assert_eq!(v["mining"], false, "{case}: {v}");
+        if stale {
+            std::fs::write(&note, json!({"time": 1, "mining": false, "science": true}).to_string()).unwrap();
+        }
+        let before = boinc.sets().len();
+        let b = mini_on(&dir, &boinc);
+        assert!(!note.exists(), "{case}: the note is read once");
+        b.science_tick();
+        let s = b.call("science.status", &json!({}));
+        let after: Vec<String> = boinc.sets()[before..].to_vec();
+        if on && !stale {
+            assert_eq!(s["gpu"], "on", "{case}: {s}");
+            assert_eq!(after.last().map(String::as_str), Some("auto"), "{case}: {after:?}");
+            assert_eq!(boinc.perm(), "according to prefs");
+        } else {
+            assert_eq!(s["gpu"], "off", "{case}: {s}");
+            assert!(after.iter().all(|m| m != "auto"), "{case}: {after:?}");
+            assert_eq!(boinc.perm(), "never");
+        }
+        b.close();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&boinc.dir);
+    }
+    // the restart waits while a send is on its way or being made, and never locks an open password wallet
+    assert!(restart_ok(true, false, false));
+    assert!(!restart_ok(true, true, false));
+    assert!(!restart_ok(true, false, true));
+    assert!(!restart_ok(false, false, false));
+}

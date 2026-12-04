@@ -1159,7 +1159,7 @@
     else if (k && (k.state === 'refused' || k.state === 'failed')) B1.push(['bad', `Wallet version ${ver}. ${esc(upView().title)}.`]);
     else if (k && k.state === 'up to date') B1.push(['ok', `Wallet version ${ver}, up to date`]);
     else if (k && k.state === 'waiting' && k.latest) B1.push(['wait', `Wallet version ${ver}. Version ${monoS(k.latest)} is out.`]);
-    else if (k && k.state === 'installed' && k.latest) B1.push(['wait', `Version ${monoS(k.latest)} starts the next time you open the wallet`]);
+    else if (k && k.state === 'installed' && k.latest) B1.push(['wait', `Version ${monoS(k.latest)} is installed: the wallet restarts into it when no send is on its way`]);
     else B1.push(['info', `Wallet version ${ver}`]);
     return [A1, B1];
   }
@@ -1277,8 +1277,8 @@
   /* ================= UPDATES: the card on Settings, and the bar when this version was withdrawn =================
      The wallet looks at the public release log by itself and tells the screens with the update event. update.check
      also starts a look (the wallet allows one a minute), so the screens ask only when Settings opens and when the
-     person clicks "Check now". "Update now" is one command: the wallet does every check itself, and it never restarts
-     itself. Words from the wallet (versions, note, errors) are escaped before they go into the page. */
+     person clicks "Check now". "Update now" is one command: the wallet does every check itself, and restarts into
+     the new version by itself once no send is on its way. Words from the wallet (versions, note, errors) are escaped before they go into the page. */
   const UP = { busy: false, now: false, err: '', said: 0, since: 0 };   // now: the person clicked "Update now" and it is not over yet
   const tidyUpdate = u => ({ version: String(u.version == null ? '' : u.version).slice(0, 40), state: String(u.state || '').slice(0, 40), latest: typeof u.latest === 'string' && u.latest ? u.latest.slice(0, 40) : null,
     ready_at: u.ready_at == null ? null : int(u.ready_at), note: String(u.note == null ? '' : u.note).slice(0, 600), checked_at: u.checked_at == null ? null : int(u.checked_at), withdrawn: u.withdrawn === true, update_now: u.update_now === true });
@@ -1301,7 +1301,7 @@
     checking: () => ({ tone: 'y', title: 'Looking for a newer version…' }),
     'up to date': (k, note) => ({ tone: 'm', title: 'Up to date', lines: note }),
     waiting: (k, note, ver) => ({ tone: 'y', now: k.update_now, title: ver + ' is out', lines: [[`It installs by itself ${when(k.ready_at)}.`, 'plain']].concat(note) }),
-    installed: (k, note, ver) => ({ tone: 'm', title: ver + ' is installed', lines: [['It starts the next time you open the wallet. The wallet never restarts itself.', 'plain']].concat(/next time you open/.test(k.note) ? [] : note) }),
+    installed: (k, note, ver) => ({ tone: 'm', title: ver + ' is installed', lines: [['The wallet restarts into it when no send is on its way. Mining and science carry on as they were.', 'plain']].concat(/restarts into it/.test(k.note) ? [] : note) }),
     offline: (k, note) => ({ title: 'Could not check', lines: note }),
     failed: (k, note) => ({ tone: 'c', title: k.latest ? 'The update was not installed' : 'The check did not finish', lines: note }),
     refused: k => ({ tone: 'c', check: false, title: 'A safety check failed', lines: [[k.note || 'Updates are stopped.', 'plain']] }),

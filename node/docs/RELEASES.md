@@ -20,8 +20,10 @@ only some of them. The log and the wait change that:
   log, measured on its own clock (the time written in the log is not trusted, so it cannot be backdated).
   In that day g, anyone watching the log, or the community can raise the alarm, and g can publish a
   `withdraw` line: no wallet then installs that release, even by clicking.
-- **The person stays in charge.** "Update now" skips the wait, never the checks. The wallet never restarts
-  itself: a new version starts the next time the person opens it.
+- **The person stays in charge.** "Update now" skips the wait, never the checks. Once a new version is in
+  place, the wallet restarts into it only when it is idle (no send on its way or being made, and not an open
+  password wallet, which a restart would lock), and mining and science carry on as they were: science that
+  was off or paused stays that way (maintainer, 2026-12-04; it used to wait for the next open).
 - **A key move waits a week, and needs the recovery key.** A `key` line may be signed only by a separate
   recovery key (kept offline, used for nothing else) once g has made one, so a stolen release key cannot
   move the log to its thief's key. And a release signed by a newly moved key waits a week from when the
@@ -92,8 +94,8 @@ request, and only in release builds (a build from source makes no update request
 5. Downloads the program (`goosecoin-wallet-linux-x86_64` or `goosecoin-wallet-windows-x86_64`, the bare
    program, so no unpacking code is needed), checks its size and SHA-256 against the manifest, writes it
    beside the running program under a new random name (never through a file or link already there, so two
-   wallets run from one program never meet), syncs it, reads it back, and renames it into place. It starts
-   next time.
+   wallets run from one program never meet), syncs it, reads it back, and renames it into place. The wallet
+   then restarts into it when it is idle (above).
    A folder the wallet cannot write (a system install) is found before anything is downloaded.
 6. At the first look after the next start, the program put in place must say it is (at least) the version
    it was installed as. If it says an older one while the file is still exactly what was written, the

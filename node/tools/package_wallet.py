@@ -47,8 +47,8 @@ network's nodes, {github}and, if you link Kessler@Home, the science fetchers.
 
 UPDATES = {
     "on": """Updates: the wallet installs a new version by itself 20 minutes after it first sees it in the
-public log ("Update now" skips the wait, never the checks), so within the hour. It never restarts itself:
-the new version starts the next time you open the wallet.""",
+public log ("Update now" skips the wait, never the checks), so within the hour. It restarts into the new
+version only when no send is on its way, and mining and science carry on as they were.""",
     "off": """Updates: this build never updates itself and never checks for updates (internal test build).
 A new version is a new download.""",
 }
