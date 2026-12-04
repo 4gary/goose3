@@ -73,6 +73,10 @@ struct Pool {
     tx_for: Arc<Mutex<std::collections::HashMap<String, Tx>>>,
     /// The id of every `GET /api/tx?id=` the pool took.
     asked_ids: Arc<Mutex<Vec<String>>>,
+    /// More fields of the `/api/account` answer (`vesting`, `held`).
+    drips: Arc<Mutex<serde_json::Map<String, Value>>>,
+    /// What `GET /api/block?height=` answers (hex); a height not here is not found.
+    blocks: Arc<Mutex<std::collections::HashMap<u64, String>>>,
 }
 
 fn read_request(s: &TcpStream) -> Option<(String, String, Vec<u8>)> {
@@ -124,6 +128,8 @@ fn pool(p: &Params) -> Pool {
         blocks_asked: Arc::new(AtomicU64::new(0)),
         tx_for: Arc::new(Mutex::new(Default::default())),
         asked_ids: Arc::new(Mutex::new(vec![])),
+        drips: Arc::new(Mutex::new(Default::default())),
+        blocks: Arc::new(Mutex::new(Default::default())),
     };
     let (height, nonce, balance, tx, post, asked) = (
         f.height.clone(),
@@ -134,6 +140,8 @@ fn pool(p: &Params) -> Pool {
         f.asked.clone(),
     );
     let post_for = f.post_for.clone();
+    let drips = f.drips.clone();
+    let blocks = f.blocks.clone();
     let (tx_for, asked_ids) = (f.tx_for.clone(), f.asked_ids.clone());
     let (tip_id, skip, lose, posts, blocks_asked) = (
         f.tip_id.clone(),
@@ -146,6 +154,8 @@ fn pool(p: &Params) -> Pool {
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
             let post_for = post_for.clone();
+            let drips = drips.clone();
+            let blocks = blocks.clone();
             let (tx_for, asked_ids) = (tx_for.clone(), asked_ids.clone());
             let (tip_id, skip, lose, posts, blocks_asked) = (
                 tip_id.clone(),
@@ -174,11 +184,9 @@ fn pool(p: &Params) -> Pool {
                                 "tip": format!("{:064x}", tip_id.load(Ordering::SeqCst))}),
                     );
                 } else if t.starts_with("/api/account") {
-                    answer(
-                        s,
-                        200,
-                        &json!({"ok": true, "balance": balance.load(Ordering::SeqCst).to_string(), "nonce": nonce.load(Ordering::SeqCst).to_string()}),
-                    );
+                    let mut a = json!({"ok": true, "balance": balance.load(Ordering::SeqCst).to_string(), "nonce": nonce.load(Ordering::SeqCst).to_string()});
+                    a.as_object_mut().unwrap().extend(drips.lock().unwrap().clone());
+                    answer(s, 200, &a);
                 } else if t.starts_with("/api/quote") {
                     answer(s, 200, &json!({"ok": true, "enough": true}));
                 } else if t.starts_with("/api/tx") && m == "POST" {
@@ -226,8 +234,13 @@ fn pool(p: &Params) -> Pool {
                         }
                     }
                 } else {
-                    // /api/block of an older pool: nothing there
+                    // /api/block: nothing there, unless the test put a block (an older pool has none)
                     blocks_asked.fetch_add(1, Ordering::SeqCst);
+                    let at = t.split(['?', '&']).find_map(|kv| kv.strip_prefix("height=")?.parse::<u64>().ok());
+                    if let Some(b) = at.and_then(|h| blocks.lock().unwrap().get(&h).cloned()) {
+                        answer(s, 200, &json!({"ok": true, "block": b}));
+                        return;
+                    }
                     answer(
                         s,
                         404,
@@ -1159,4 +1172,98 @@ fn a_send_in_a_block_of_a_chain_from_before_this_one_does_not_hold_the_wallet_be
         asked,
         "and it is no longer asked about"
     );
+}
+
+#[test]
+fn what_the_drips_pay_is_labelled_pool_and_vault() {
+    let r = rig("drips");
+    // a tranche of VAULT_DRIP_BLOCKS base units drips 1 a block
+    let gross = r.p.vault_drip_blocks.to_string();
+    let set = |left: u64| {
+        let v = json!({"vesting": [{"orig": "1000", "left": left.to_string()}],
+                       "held": [{"gross": gross, "release": "5002"}]});
+        *r.pool.drips.lock().unwrap() = v.as_object().unwrap().clone();
+    };
+    set(1000);
+    r.block(); // 5001
+    r.w.tick(); // the vault tranche is still waiting
+    // block 5002: the pool drips 7, the vault its first part (1 of VAULT_DRIP_BLOCKS), and 5 come from elsewhere
+    set(993);
+    r.pool.balance.fetch_add(7 + 1 + 5, Ordering::SeqCst);
+    r.block();
+    r.w.tick();
+    let a = r.w.call("wallet.activity", &json!({}));
+    let lines: Vec<(&str, &str)> = a["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["kind"] != "sent")
+        .map(|x| (x["kind"].as_str().unwrap(), x["amount_goose"].as_str().unwrap()))
+        .collect();
+    assert_eq!(lines, [("received", "0.00000005"), ("vault", "0.00000001"), ("pool", "0.00000007")], "{a}");
+}
+
+/// A block holding these sends to `to`, as `(sender's secret byte, amount)`. The wallet reads who sent what;
+/// it does not check the chain's own rules.
+fn block_with(p: &Params, height: u64, to: [u8; 32], sends: &[(u8, u64)]) -> String {
+    use goose_rules::codec::{Body, Header, Send, Tx, PK_LEN, SIG_LEN};
+    let txs = sends
+        .iter()
+        .map(|&(who, amount)| {
+            Tx::Send(Send {
+                from: Keys::from_secret(&[who; 32]).addr,
+                to,
+                amount,
+                fee: p.min_fee,
+                nonce: 0,
+                pk: Some(vec![0; PK_LEN]),
+                sig: vec![0; SIG_LEN],
+            })
+        })
+        .collect();
+    let head = Header {
+        version: 1,
+        height,
+        prev: [0; 32],
+        time: now(),
+        target: [255; 32],
+        miner: [9; 32],
+        body_root: [0; 32],
+        state_root: [0; 32],
+        extranonce: 0,
+        nonce: 0,
+    };
+    let mut b = head.encode().to_vec();
+    b.extend_from_slice(&Body::new(vec![], vec![], txs).encode());
+    goose_rules::codec::to_hex(&b)
+}
+
+#[test]
+fn each_send_received_is_its_own_line_with_its_sender_and_block() {
+    let r = rig("receipts");
+    let me = r.w.call("app.info", &json!({}))["address"].as_str().unwrap().to_string();
+    let me = goose_wallet::addr::decode(&me).unwrap();
+    // two wallets send in block 5001, one more in 5002; the wallet looks once, after both
+    r.pool.blocks.lock().unwrap().insert(5001, block_with(&r.p, 5001, me, &[(2, 100), (3, 200)]));
+    r.pool.blocks.lock().unwrap().insert(5002, block_with(&r.p, 5002, me, &[(2, 400)]));
+    r.pool.balance.fetch_add(700 + 50, Ordering::SeqCst); // and 50 more from elsewhere (mining)
+    r.block();
+    r.block();
+    r.w.tick();
+    r.w.tick();
+    let a = r.w.call("wallet.activity", &json!({}));
+    let got: Vec<&Value> = a["items"].as_array().unwrap().iter().filter(|x| x["kind"] == "received").collect();
+    let line = |x: &Value| (x["amount_goose"].as_str().unwrap().to_string(), x["height"].as_u64(), x["other"].is_string());
+    assert_eq!(
+        got.iter().map(|x| line(x)).collect::<Vec<_>>(),
+        [
+            ("0.0000005".to_string(), Some(5002), false),
+            ("0.000004".to_string(), Some(5002), true),
+            ("0.000002".to_string(), Some(5001), true),
+            ("0.000001".to_string(), Some(5001), true),
+        ],
+        "{a}"
+    );
+    assert_eq!(got[3]["other"], Keys::from_secret(&[2; 32]).address());
+    assert!(got[3]["id"].as_str().is_some_and(|i| i.len() == 64));
 }

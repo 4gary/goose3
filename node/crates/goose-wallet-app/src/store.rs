@@ -112,7 +112,7 @@ impl Settings {
 
 #[derive(Clone, Debug)]
 pub struct Item {
-    pub kind: String, // "sent" or "received"
+    pub kind: String, // "sent", "received", "pool" or "vault"
     pub amount: u64,
     pub fee: u64,
     pub other: Option<String>,
@@ -177,8 +177,10 @@ impl Activity {
         write(&dir.join("activity.json"), &json!({"items": items}))
     }
 
-    /// Adds an item; past ACTIVITY_MAX the oldest settled items go. A send on its way is never
-    /// dropped: it holds a nonce and the signed send that is offered again.
+    /// Adds an item; past ACTIVITY_MAX the oldest settled items go. Payouts and other lines with no
+    /// send's id (they come with nearly every block) have their own ACTIVITY_MAX, so they never push out
+    /// a send or a receipt that has one. A send on its way is never dropped: it holds a nonce and the
+    /// signed send that is offered again.
     pub fn push(&mut self, i: Item) {
         self.items.push(i);
         let mut kept: usize = self
@@ -196,16 +198,49 @@ impl Activity {
                 _ => {}
             }
         }
-        let mut over = self.items.len().saturating_sub(ACTIVITY_MAX);
-        if over > 0 {
-            self.items.retain(|x| {
-                if over > 0 && !x.status.is_pending() {
-                    over -= 1;
-                    false
-                } else {
-                    true
-                }
-            });
+        for income in [true, false] {
+            let of_it = |x: &Item| (x.kind != "sent" && x.id.is_none()) == income;
+            let mut over = self.items.iter().filter(|x| of_it(x)).count().saturating_sub(ACTIVITY_MAX);
+            if over > 0 {
+                self.items.retain(|x| {
+                    if over > 0 && of_it(x) && !x.status.is_pending() {
+                        over -= 1;
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payout_lines_never_push_out_a_send() {
+        let item = |kind: &str, id: Option<&str>, n: u64| Item {
+            kind: kind.into(),
+            amount: n,
+            fee: 0,
+            other: None,
+            id: id.map(str::to_string),
+            nonce: None,
+            height: Some(n),
+            time: n,
+            status: Status::InBlock(n),
+            raw: None,
+            absorbed: false,
+        };
+        let mut a = Activity { items: vec![] };
+        a.push(item("sent", Some("a"), 1));
+        for n in 0..(ACTIVITY_MAX as u64 * 3) {
+            a.push(item(if n % 2 == 0 { "pool" } else { "vault" }, None, n + 2));
+        }
+        assert_eq!(a.items.len(), ACTIVITY_MAX + 1);
+        assert_eq!(a.items[0].kind, "sent", "the send is still there");
+        assert_eq!(a.items.last().unwrap().height, Some(ACTIVITY_MAX as u64 * 3 + 1), "the newest payouts stay");
     }
 }

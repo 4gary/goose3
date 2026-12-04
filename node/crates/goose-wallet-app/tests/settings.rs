@@ -90,6 +90,12 @@ fn settings_science_and_the_wallet_file_without_a_node() {
         "a GOOSE address starts with goose1"
     );
     assert_eq!(b.call("wallet.check_address", &json!({"to": w["address"]}))["address"], w["address"]);
+    // a send to yourself is refused before anything is asked of a node (the chain refuses it: E_TX_ADDR)
+    assert_eq!(b.call("wallet.check_address", &json!({"to": w["address"]}))["own"], true);
+    for call in ["wallet.quote", "wallet.send"] {
+        let r = b.call(call, &json!({"to": w["address"], "amount": "1"}));
+        assert!(r["error"].as_str().is_some_and(|e| e.contains("own address")), "{call}: {r}");
+    }
     b.close();
     let _ = std::fs::remove_dir_all(&dir);
 

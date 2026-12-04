@@ -8,6 +8,7 @@ pub mod backend;
 pub mod bundle;
 pub mod ending;
 pub mod full;
+pub mod income;
 pub mod kessler;
 pub mod light;
 pub mod power;
