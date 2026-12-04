@@ -235,7 +235,7 @@ answers the pool's numbers: `coin` ("GOOSE"), `name`, `time`, and `pool` with `h
 `blocks_found` and `shares` and `blocks` as `{day, week, all}`. `miners` lists up to 200 addresses with the
 most shares: for each `shares`, `blocks` and `active_seconds` as `{day, week, all}`, `uptime` as
 `{day, week}` (a fraction from 0 to 1) and `last_share`. "day" is the UTC day so far, "week" the last
-7 UTC days with today. Time at work counts the gap between two shares of a session when it is at most 120 s.
+7 UTC days with today. Time at work counts the gap between two shares of an address (all its sessions together) when it is at most 120 s.
 `pool.hashrate` and `pool.miners` keep the names MiningBoard's listing format asks for. The numbers come from
 the table `miner_days` in the pool's file (made when missing; the Python reference does not read it), and the
 answer is kept for 15 s. It changes no rule of the chain.
