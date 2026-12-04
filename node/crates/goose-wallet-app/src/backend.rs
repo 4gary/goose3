@@ -2123,7 +2123,10 @@ mod words_tests {
 /// `science.status`'s `team_state` read from the team name the BOINC client reports for Kessler@Home. A run
 /// that has tried no join reads it here, so the Science screen does not wait on a join that never comes (#38).
 fn team_from_client(team_name: &str) -> &'static str {
-    if team_name.trim().eq_ignore_ascii_case(crate::kessler::TEAM_NAME) {
+    let t = team_name.trim();
+    if t.is_empty() {
+        "unknown" // the client has not heard from the project yet: it says nothing either way
+    } else if t.eq_ignore_ascii_case(crate::kessler::TEAM_NAME) {
         "joined"
     } else {
         "not joined"
@@ -2139,6 +2142,6 @@ mod team_state_tests {
         assert_eq!(team_from_client("GOOSECOIN"), "joined");
         assert_eq!(team_from_client(" goosecoin "), "joined");
         assert_eq!(team_from_client("Another team"), "not joined");
-        assert_eq!(team_from_client(""), "not joined");
+        assert_eq!(team_from_client(""), "unknown");
     }
 }
