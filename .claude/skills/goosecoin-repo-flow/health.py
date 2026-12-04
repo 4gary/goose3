@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """GOOSECOIN repo health: is too much going on, is the flow being followed, do the numbers add up?
 
-Read-only. Usage: python health.py owner/repo [--ops owner/goose3-ops] [--json]
+Read-only. Usage: python health.py owner/repo [--ops owner/goosecoin-ops] [--json]
 Talks to GitHub only through its REST API (GraphQL, and so `gh pr list`, is blocked in cloud sessions):
 `gh api` when gh works, else plain HTTPS with GH_TOKEN / GITHUB_TOKEN if set (unauthenticated works for public
 repos, 60 calls an hour). Set HEALTH_NO_GH=1 to skip gh.
@@ -136,7 +136,7 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     repo = sys.argv[1]
-    ops = sys.argv[sys.argv.index("--ops") + 1] if "--ops" in sys.argv else f"{repo.split('/')[0]}/goose3-ops"
+    ops = sys.argv[sys.argv.index("--ops") + 1] if "--ops" in sys.argv else f"{repo.split('/')[0]}/goosecoin-ops"
     as_json = "--json" in sys.argv
     if not isinstance(rest(f"repos/{repo}"), dict):
         print(f"Repo health for {repo}: UNKNOWN. The health check could not read GitHub "
