@@ -9,11 +9,17 @@
 //! Safety, in order of importance:
 //! - It only ever slows science down. It never starts it, never gives BOINC's GPU back, and never ends a pause:
 //!   the science look sets the target to 100 (everything thawed) whenever science is not running or held.
-//! - Everything is thawed at 100 percent, on every look that finds science off, paused or held, at quit, and when
-//!   the wallet starts (a wallet killed in a rest leaves a frozen program behind). A program frozen with the
-//!   wallet's own client dies with the wallet (its job object).
-//! - It touches only programs that BOINC itself started (children of boinc.exe), never BOINC itself.
+//! - Everything it froze is thawed at 100 percent, on every look that finds science off, paused or held, at
+//!   quit, and if its worker thread dies. Before each round it writes what it is about to freeze to a small file
+//!   in the data folder (`gpu-work.frozen`), and the next start thaws exactly those programs (checked by their
+//!   start time, so a reused process number is never touched) and nothing else: a suspension BOINC or the person
+//!   made is never undone. A wallet's own bundled client dies with the wallet (its job object); an installed
+//!   BOINC's programs stay frozen, at most for a rest, until the wallet is started again.
+//! - It touches only programs started by the wallet's own science client (below its process, started after it),
+//!   never the client itself and never the person's own installed BOINC or another wallet's.
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -22,13 +28,25 @@ use std::time::Duration;
 pub const LIVE: bool = cfg!(windows);
 /// One slice: the program runs `pct` percent of this and rests for the rest.
 pub const PERIOD: Duration = Duration::from_millis(1000);
+/// What a round froze, for the next start (in the data folder).
+const JOURNAL: &str = "gpu-work.frozen";
+
+/// A science program: its process number and when it started (a reused number never matches).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Prog {
+    pub pid: u32,
+    pub started: u64,
+}
 
 /// Who can freeze and thaw the science programs (the PC's processes; a stand-in in tests).
 pub trait Freezer: Send + 'static {
-    /// The science programs now: everything below boinc.exe, never boinc.exe or its tools.
-    fn programs(&mut self) -> Vec<u32>;
-    fn freeze(&mut self, pid: u32) -> bool;
-    fn thaw(&mut self, pid: u32);
+    /// The science programs now: everything started below process `root` (the wallet's own client), never the
+    /// client itself.
+    fn programs(&mut self, root: u32) -> Vec<Prog>;
+    /// True when it is frozen now (held until `thaw`).
+    fn freeze(&mut self, p: Prog) -> bool;
+    /// Gives it back; a program that is gone, or is not the one `p` names, is left alone.
+    fn thaw(&mut self, p: Prog);
 }
 
 /// (run, rest) for a percentage; 100 or more never rests.
@@ -39,41 +57,89 @@ pub fn slice(pct: u64, period: Duration) -> (Duration, Duration) {
 }
 
 struct Shared {
-    pct: u64, // 100: nothing frozen
+    pct: u64,          // 100: nothing frozen
+    root: Option<u32>, // the wallet's own client; None: nothing to freeze
     stop: bool,
 }
 
+type Sync2 = Arc<(Mutex<Shared>, Condvar)>;
+
 pub struct Throttle {
-    shared: Arc<(Mutex<Shared>, Condvar)>,
+    shared: Sync2,
     worker: Option<JoinHandle<()>>,
+    /// A freeze that did not work (BOINC runs for another account): the dial then changes nothing.
+    failed: Arc<AtomicBool>,
+}
+
+fn read_journal(path: &Path) -> Vec<Prog> {
+    let Ok(t) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    t.lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some(Prog {
+                pid: w.next()?.parse().ok()?,
+                started: w.next()?.parse().ok()?,
+            })
+        })
+        .take(256)
+        .collect()
 }
 
 impl Throttle {
-    /// The real one for this PC. It thaws anything a killed wallet left frozen before it does anything else.
-    pub fn new() -> Throttle {
-        Throttle::with(sys::Programs, PERIOD)
+    /// The real one for this PC, keeping its journal in `data`.
+    #[allow(clippy::default_constructed_unit_structs)] // a unit struct off Windows, a map on it
+    pub fn new(data: &Path) -> Throttle {
+        Throttle::with(sys::Programs::default(), PERIOD, Some(data.join(JOURNAL)))
     }
 
-    pub fn with<F: Freezer>(mut f: F, period: Duration) -> Throttle {
-        for pid in f.programs() {
-            f.thaw(pid); // a wallet that was killed in a rest leaves a program frozen
+    /// Thaws what the journal says a killed wallet left frozen (and nothing else), then starts the worker.
+    pub fn with<F: Freezer>(mut f: F, period: Duration, journal: Option<PathBuf>) -> Throttle {
+        if let Some(j) = &journal {
+            for p in read_journal(j) {
+                f.thaw(p);
+            }
+            let _ = std::fs::remove_file(j);
         }
-        let shared = Arc::new((Mutex::new(Shared { pct: 100, stop: false }), Condvar::new()));
-        let s = shared.clone();
+        let shared: Sync2 = Arc::new((
+            Mutex::new(Shared {
+                pct: 100,
+                root: None,
+                stop: false,
+            }),
+            Condvar::new(),
+        ));
+        let failed = Arc::new(AtomicBool::new(false));
+        let w = Worker {
+            f,
+            shared: shared.clone(),
+            period,
+            journal,
+            frozen: Vec::new(),
+            failed: failed.clone(),
+        };
         let worker = std::thread::Builder::new()
             .name("gpu-work".into())
-            .spawn(move || run(f, s, period))
+            .spawn(move || w.run())
             .ok();
-        Throttle { shared, worker }
+        Throttle { shared, worker, failed }
     }
 
-    /// 100 thaws everything at once; below that the slices start (or change) at the next one.
-    pub fn set(&self, pct: u64) {
+    /// Does the dial change something now (false after a freeze failed)?
+    pub fn working(&self) -> bool {
+        LIVE && !self.failed.load(Ordering::SeqCst)
+    }
+
+    /// 100 (or no client of the wallet's own) thaws everything at once; below that the slices start (or change)
+    /// at the next one.
+    pub fn set(&self, pct: u64, root: Option<u32>) {
         let (m, c) = &*self.shared;
         let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
-        let pct = pct.clamp(30, 100);
-        if g.pct != pct {
+        let pct = if root.is_some() { pct.clamp(30, 100) } else { 100 };
+        if g.pct != pct || g.root != root {
             g.pct = pct;
+            g.root = root;
             c.notify_all();
         }
     }
@@ -92,61 +158,92 @@ impl Throttle {
     }
 }
 
-impl Default for Throttle {
-    fn default() -> Self {
-        Throttle::new()
-    }
-}
-
 impl Drop for Throttle {
     fn drop(&mut self) {
         self.release();
     }
 }
 
-/// Waits for `d`, or less when something changed. True: stop, or the target changed.
-fn wait(shared: &(Mutex<Shared>, Condvar), d: Duration, pct: u64) -> bool {
-    let (m, c) = shared;
-    let g = m.lock().unwrap_or_else(|e| e.into_inner());
-    let (g, _) = c
-        .wait_timeout_while(g, d, |s| !s.stop && s.pct == pct)
-        .unwrap_or_else(|e| e.into_inner());
-    g.stop || g.pct != pct
+struct Worker<F: Freezer> {
+    f: F,
+    shared: Sync2,
+    period: Duration,
+    journal: Option<PathBuf>,
+    frozen: Vec<Prog>,
+    failed: Arc<AtomicBool>,
 }
 
-fn run<F: Freezer>(mut f: F, shared: Arc<(Mutex<Shared>, Condvar)>, period: Duration) {
-    let mut frozen: Vec<u32> = Vec::new();
-    loop {
-        let (pct, stop) = {
-            let g = shared.0.lock().unwrap_or_else(|e| e.into_inner());
-            (g.pct, g.stop)
-        };
-        for pid in frozen.drain(..) {
-            f.thaw(pid);
+impl<F: Freezer> Worker<F> {
+    /// Waits for `d`, or less when something changed. True: stop, or the target changed.
+    fn wait(&self, d: Duration, pct: u64, root: Option<u32>) -> bool {
+        let (m, c) = &*self.shared;
+        let g = m.lock().unwrap_or_else(|e| e.into_inner());
+        let (g, _) = c
+            .wait_timeout_while(g, d, |s| !s.stop && s.pct == pct && s.root == root)
+            .unwrap_or_else(|e| e.into_inner());
+        g.stop || g.pct != pct || g.root != root
+    }
+
+    fn thaw_all(&mut self) {
+        for p in std::mem::take(&mut self.frozen) {
+            self.f.thaw(p);
         }
-        if stop {
-            return;
+        if let Some(j) = &self.journal {
+            let _ = std::fs::remove_file(j);
         }
-        if pct >= 100 {
-            wait(&shared, period * 10, 100);
-            continue;
+    }
+
+    fn freeze_round(&mut self, root: u32) {
+        let progs = self.f.programs(root);
+        if let Some(j) = &self.journal {
+            // before anything is frozen: a wallet killed now is still thawed by the next start
+            let t: String = progs.iter().map(|p| format!("{} {}\n", p.pid, p.started)).collect();
+            let _ = std::fs::write(j, t);
         }
-        let (run, rest) = slice(pct, period);
-        if wait(&shared, run, pct) {
-            continue;
-        }
-        for pid in f.programs() {
-            if f.freeze(pid) {
-                frozen.push(pid);
+        for p in progs {
+            if self.f.freeze(p) {
+                self.frozen.push(p);
+            } else {
+                self.failed.store(true, Ordering::SeqCst);
             }
         }
-        wait(&shared, rest, pct);
+    }
+
+    fn run(mut self) {
+        loop {
+            let (pct, root, stop) = {
+                let g = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
+                (g.pct, g.root, g.stop)
+            };
+            self.thaw_all();
+            if stop {
+                return;
+            }
+            let Some(root) = root.filter(|_| pct < 100) else {
+                self.wait(self.period * 10, pct, root);
+                continue;
+            };
+            let (run, rest) = slice(pct, self.period);
+            if self.wait(run, pct, Some(root)) {
+                continue;
+            }
+            self.freeze_round(root);
+            self.wait(rest, pct, Some(root));
+        }
+    }
+}
+
+impl<F: Freezer> Drop for Worker<F> {
+    /// Also when the worker dies on a panic: nothing stays frozen.
+    fn drop(&mut self) {
+        self.thaw_all();
     }
 }
 
 #[cfg(windows)]
 mod sys {
-    use super::Freezer;
+    use super::{Freezer, Prog};
+    use std::collections::HashMap;
     use std::ffi::c_void;
 
     type Handle = *mut c_void;
@@ -165,12 +262,26 @@ mod sys {
         exe: [u16; 260],
     }
 
+    #[repr(C)]
+    #[derive(Default, Clone, Copy)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
     extern "system" {
         fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
         fn Process32FirstW(snap: Handle, e: *mut Entry) -> i32;
         fn Process32NextW(snap: Handle, e: *mut Entry) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
         fn CloseHandle(h: Handle) -> i32;
+        fn GetProcessTimes(
+            h: Handle,
+            created: *mut FileTime,
+            exited: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
     }
     #[link(name = "ntdll")]
     extern "system" {
@@ -180,6 +291,20 @@ mod sys {
 
     const SNAP_PROCESS: u32 = 0x2;
     const SUSPEND_RESUME: u32 = 0x0800;
+    const QUERY_LIMITED: u32 = 0x1000;
+
+    /// A process's start time, or None when it cannot be read.
+    fn started(h: Handle) -> Option<u64> {
+        let (mut c, mut x, mut k, mut u) = (
+            FileTime::default(),
+            FileTime::default(),
+            FileTime::default(),
+            FileTime::default(),
+        );
+        // SAFETY: a valid process handle and four FILETIME-sized out values
+        let ok = unsafe { GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u) };
+        (ok != 0).then(|| ((c.high as u64) << 32) | c.low as u64)
+    }
 
     /// (pid, parent, lower-case exe name) of every process.
     fn all() -> Vec<(u32, u32, String)> {
@@ -207,94 +332,156 @@ mod sys {
         out
     }
 
+    /// The start time of a process by its number (opened and closed here).
+    fn started_of(pid: u32) -> Option<u64> {
+        // SAFETY: a handle opened for a query only, closed here
+        unsafe {
+            let h = OpenProcess(QUERY_LIMITED, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let t = started(h);
+            CloseHandle(h);
+            t
+        }
+    }
+
+    /// Frozen programs are held by handle from freeze to thaw: the number cannot mean another process meanwhile.
     #[derive(Default)]
-    pub struct Programs;
+    pub struct Programs {
+        held: HashMap<u32, usize>,
+    }
 
     impl Freezer for Programs {
-        fn programs(&mut self) -> Vec<u32> {
+        fn programs(&mut self, root: u32) -> Vec<Prog> {
             let all = all();
-            let mut found: Vec<u32> = all.iter().filter(|p| p.2 == "boinc.exe").map(|p| p.0).collect();
+            // the client's own start time: a program that started before it is not its child (a reused number)
+            let Some(t) = started_of(root) else { return Vec::new() };
+            let mut found = vec![Prog { pid: root, started: t }];
             let mut out = Vec::new();
             let mut i = 0;
             while i < found.len() {
                 let parent = found[i];
-                for p in all.iter().filter(|p| p.1 == parent && p.0 != parent) {
-                    if !found.contains(&p.0) && !p.2.starts_with("boinc") {
-                        found.push(p.0);
-                        out.push(p.0);
+                for p in all.iter().filter(|p| p.1 == parent.pid && p.0 != parent.pid) {
+                    if found.iter().any(|f| f.pid == p.0) || p.2.starts_with("boinc") || p.2 == "conhost.exe" {
+                        continue;
+                    }
+                    if let Some(t) = started_of(p.0).filter(|&t| t >= parent.started) {
+                        let c = Prog { pid: p.0, started: t };
+                        found.push(c);
+                        out.push(c);
                     }
                 }
                 i += 1;
             }
             out
         }
-        fn freeze(&mut self, pid: u32) -> bool {
-            // SAFETY: a handle opened for suspend and resume only, closed here
+
+        fn freeze(&mut self, p: Prog) -> bool {
+            if self.held.contains_key(&p.pid) {
+                return true;
+            }
+            // SAFETY: a handle opened for suspend and resume (and its start time), kept until `thaw`
             unsafe {
-                let h = OpenProcess(SUSPEND_RESUME, 0, pid);
+                let h = OpenProcess(SUSPEND_RESUME | QUERY_LIMITED, 0, p.pid);
                 if h.is_null() {
                     return false;
                 }
-                let ok = NtSuspendProcess(h) >= 0;
-                CloseHandle(h);
-                ok
+                if started(h) != Some(p.started) || NtSuspendProcess(h) < 0 {
+                    CloseHandle(h);
+                    return false;
+                }
+                self.held.insert(p.pid, h as usize);
+                true
             }
         }
-        fn thaw(&mut self, pid: u32) {
-            // SAFETY: as above
+
+        fn thaw(&mut self, p: Prog) {
+            // SAFETY: the kept handle, or one opened here and checked against the start time; closed here
             unsafe {
-                let h = OpenProcess(SUSPEND_RESUME, 0, pid);
-                if !h.is_null() {
+                if let Some(h) = self.held.remove(&p.pid) {
+                    let h = h as Handle;
                     NtResumeProcess(h);
                     CloseHandle(h);
+                    return;
                 }
+                let h = OpenProcess(SUSPEND_RESUME | QUERY_LIMITED, 0, p.pid);
+                if h.is_null() {
+                    return;
+                }
+                if started(h) == Some(p.started) {
+                    NtResumeProcess(h);
+                }
+                CloseHandle(h);
             }
         }
     }
+
+    // SAFETY: the kept values are kernel handles used only by the worker that owns them
+    unsafe impl Send for Programs {}
 }
 
 #[cfg(not(windows))]
 mod sys {
-    use super::Freezer;
+    use super::{Freezer, Prog};
 
     #[derive(Default)]
     pub struct Programs;
 
     impl Freezer for Programs {
-        fn programs(&mut self) -> Vec<u32> {
+        fn programs(&mut self, _: u32) -> Vec<Prog> {
             Vec::new()
         }
-        fn freeze(&mut self, _: u32) -> bool {
+        fn freeze(&mut self, _: Prog) -> bool {
             false
         }
-        fn thaw(&mut self, _: u32) {}
+        fn thaw(&mut self, _: Prog) {}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
 
     #[derive(Clone, Default)]
     struct Fake {
         frozen: Arc<AtomicBool>,
         freezes: Arc<AtomicU64>,
-        thaws: Arc<AtomicU64>,
+        thawed: Arc<Mutex<Vec<Prog>>>,
+        refuse: bool,
+        panic_on_freeze: bool,
     }
     impl Freezer for Fake {
-        fn programs(&mut self) -> Vec<u32> {
-            vec![7]
+        fn programs(&mut self, _: u32) -> Vec<Prog> {
+            let mut v = vec![Prog { pid: 7, started: 99 }];
+            if self.panic_on_freeze {
+                v.push(Prog { pid: 8, started: 99 });
+            }
+            v
         }
-        fn freeze(&mut self, _: u32) -> bool {
+        fn freeze(&mut self, p: Prog) -> bool {
+            if self.panic_on_freeze && p.pid == 8 {
+                panic!("a worker that dies with the first program frozen");
+            }
+            if self.refuse {
+                return false;
+            }
             self.freezes.fetch_add(1, Ordering::SeqCst);
             self.frozen.store(true, Ordering::SeqCst);
             true
         }
-        fn thaw(&mut self, _: u32) {
-            self.thaws.fetch_add(1, Ordering::SeqCst);
+        fn thaw(&mut self, p: Prog) {
+            self.thawed.lock().unwrap().push(p);
             self.frozen.store(false, Ordering::SeqCst);
         }
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("goose-throttle-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
     }
 
     #[test]
@@ -310,17 +497,16 @@ mod tests {
     #[test]
     fn nothing_is_frozen_at_100_and_everything_is_thawed_at_quit() {
         let f = Fake::default();
-        let mut t = Throttle::with(f.clone(), Duration::from_millis(40));
+        let mut t = Throttle::with(f.clone(), Duration::from_millis(40), None);
         std::thread::sleep(Duration::from_millis(150));
         assert_eq!(f.freezes.load(Ordering::SeqCst), 0, "100 percent never freezes");
-        t.set(30);
+        t.set(30, Some(1));
         std::thread::sleep(Duration::from_millis(250));
         assert!(f.freezes.load(Ordering::SeqCst) >= 3, "30 percent freezes in slices");
-        // back to 100 at any moment: thawed at once
-        t.set(100);
+        t.set(100, Some(1)); // back to 100 at any moment: thawed at once
         std::thread::sleep(Duration::from_millis(100));
         assert!(!f.frozen.load(Ordering::SeqCst));
-        t.set(30);
+        t.set(30, Some(1));
         std::thread::sleep(Duration::from_millis(100));
         t.release(); // quit, whatever moment it falls in
         assert!(!f.frozen.load(Ordering::SeqCst));
@@ -330,10 +516,79 @@ mod tests {
     }
 
     #[test]
-    fn a_wallet_that_starts_thaws_what_a_killed_one_left_frozen() {
+    fn without_the_wallets_own_client_nothing_is_ever_frozen() {
         let f = Fake::default();
-        f.frozen.store(true, Ordering::SeqCst);
-        let t = Throttle::with(f.clone(), Duration::from_millis(40));
+        let t = Throttle::with(f.clone(), Duration::from_millis(40), None);
+        t.set(30, None); // an installed BOINC, or none: the dial never touches it
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(f.freezes.load(Ordering::SeqCst), 0);
+        t.set(30, Some(1));
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(f.freezes.load(Ordering::SeqCst) > 0);
+        t.set(30, None); // the client went away: thawed
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!f.frozen.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_start_thaws_only_what_the_journal_says_a_killed_wallet_froze() {
+        let d = tmp("journal");
+        // no journal: nothing is thawed (a suspension BOINC or the person made is none of the wallet's business)
+        let f = Fake::default();
+        drop(Throttle::with(
+            f.clone(),
+            Duration::from_millis(40),
+            Some(d.join(JOURNAL)),
+        ));
+        assert!(f.thawed.lock().unwrap().is_empty());
+        // a journal from a killed wallet: exactly those programs, then the file is gone
+        std::fs::write(d.join(JOURNAL), "41 1000\n42 2000\nnot a line\n").unwrap();
+        let f = Fake::default();
+        let t = Throttle::with(f.clone(), Duration::from_millis(40), Some(d.join(JOURNAL)));
+        assert_eq!(
+            *f.thawed.lock().unwrap(),
+            vec![Prog { pid: 41, started: 1000 }, Prog { pid: 42, started: 2000 }]
+        );
+        assert!(!d.join(JOURNAL).exists());
+        drop(t);
+    }
+
+    #[test]
+    fn what_is_about_to_freeze_is_written_down_first_and_cleared_when_thawed() {
+        let d = tmp("round");
+        let f = Fake::default();
+        let mut t = Throttle::with(f.clone(), Duration::from_millis(60), Some(d.join(JOURNAL)));
+        t.set(30, Some(1));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(f.freezes.load(Ordering::SeqCst) > 0);
+        t.release();
+        assert!(!f.frozen.load(Ordering::SeqCst));
+        assert!(
+            !d.join(JOURNAL).exists(),
+            "nothing is frozen, so nothing is written down"
+        );
+    }
+
+    #[test]
+    fn a_refused_freeze_is_reported_and_a_dead_worker_leaves_nothing_frozen() {
+        let f = Fake {
+            refuse: true,
+            ..Fake::default()
+        };
+        let mut t = Throttle::with(f.clone(), Duration::from_millis(40), None);
+        assert!(t.working() == LIVE);
+        t.set(30, Some(1));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!t.working(), "a freeze that did not work: the dial changes nothing");
+        t.release();
+        // a worker that panics while a program is frozen thaws it on the way out
+        let f = Fake {
+            panic_on_freeze: true,
+            ..Fake::default()
+        };
+        let t = Throttle::with(f.clone(), Duration::from_millis(40), None);
+        t.set(30, Some(1));
+        std::thread::sleep(Duration::from_millis(250));
         assert!(!f.frozen.load(Ordering::SeqCst));
         drop(t);
     }

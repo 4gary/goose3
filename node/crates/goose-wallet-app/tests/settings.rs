@@ -718,6 +718,9 @@ fn the_gpu_work_dial_is_kept_checked_and_never_turns_science_on() {
         assert_eq!(b.call("science.set", &json!({"gpu_pct": bad}))["ok"], Value::Bool(false), "{bad}");
     }
     assert_eq!(b.call("science.status", &json!({}))["gpu_pct"], 30);
+    // a refused dial changes nothing else in the same call
+    assert_eq!(b.call("science.set", &json!({"gpu": "on", "gpu_pct": 999}))["ok"], Value::Bool(false));
+    assert_eq!(b.call("science.status", &json!({}))["gpu"], "off");
     // a move during a pause leaves the pause in force
     b.call("science.set", &json!({"gpu": "on", "pause_hours": 2}));
     let s = b.call("science.set", &json!({"gpu_pct": 60}));

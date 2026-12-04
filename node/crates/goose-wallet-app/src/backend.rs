@@ -367,6 +367,7 @@ impl Backend {
         let note = take_restart_note(&cfg.data);
         let science_again = note.is_some_and(|(_, sci)| sci) && settings.gpu_on && settings.paused_until == 0;
         let mining_again = note.is_some_and(|(m, _)| m);
+        let throttle = crate::throttle::Throttle::new(&cfg.data);
         Ok(Arc::new(Backend {
             file: cfg.data.join("wallet.key"),
             inner: Mutex::new(Inner {
@@ -387,7 +388,7 @@ impl Backend {
             engine: Mutex::new(engine),
             science_abort: watch.abort_handle(),
             science: Arc::new(Mutex::new(watch)),
-            throttle: Mutex::new(crate::throttle::Throttle::new()),
+            throttle: Mutex::new(throttle),
             account: crate::account::Account::new(),
             closed: AtomicBool::new(false),
             science_resume: AtomicBool::new(science_again),
@@ -1148,10 +1149,12 @@ impl Backend {
             return crate::science::Want::Off;
         }
         let w = watch.step(&mut held, force, resume, on, until, now(), bat, battery, limit);
-        drop(watch);
         // The dial only slows science that is running. Off, paused, held or closing: everything is thawed.
+        // Set while the science lock is still held, so two looks at once cannot leave an older answer in force.
         let pct = if w == crate::science::Want::Run && !self.closed.load(Ordering::SeqCst) { gpu_pct } else { 100 };
-        lock(&self.throttle).set(pct);
+        let own = if pct < 100 { watch.own_pid() } else { None }; // only the wallet's own client is ever slowed
+        lock(&self.throttle).set(pct, own);
+        drop(watch);
         if held != was {
             let mut i = lock(&self.inner);
             i.settings.science_held = held;
@@ -1192,7 +1195,7 @@ impl Backend {
         let sc = lock(&self.science);
         Ok(
             json!({"gpu": gpu, "paused_until": if paused_until > t { json!(paused_until) } else { Value::Null },
-                  "pause_on_battery": pause_on_battery, "temp_limit_c": temp_limit_c, "gpu_pct": gpu_pct, "gpu_pct_live": crate::throttle::LIVE,
+                  "pause_on_battery": pause_on_battery, "temp_limit_c": temp_limit_c, "gpu_pct": gpu_pct, "gpu_pct_live": sc.client == "bundled" && lock(&self.throttle).working(),
                   "on_battery": crate::power::on_battery(), "temp_c": sc.temp_c, "boinc": sc.boinc,
                   "running": sc.running, "progress": sc.progress.map(|p| (p * 1000.0).round() / 1000.0), "linked": link == "linked" || link == "move waiting", "user": user,
                   "link": link, "code": code, "link_note": link_note, "allow_move_to": self.allowed_move(),
@@ -1278,6 +1281,11 @@ impl Backend {
 
     fn science_set(&self, a: &Value) -> R {
         let mut resume = false;
+        // the dial is checked first, so a refused value changes nothing else
+        let gpu_pct = match a.get("gpu_pct") {
+            None => None,
+            Some(p) => Some(p.as_u64().filter(|p| (30..=100).contains(p)).ok_or("gpu_pct is 30 to 100")?),
+        };
         {
             let mut i = lock(&self.inner);
             let s = &mut i.settings;
@@ -1311,11 +1319,8 @@ impl Backend {
                     .filter(|t| (60..=95).contains(t))
                     .ok_or("temp_limit_c is 60 to 95")?;
             }
-            if let Some(p) = a.get("gpu_pct") {
-                s.gpu_pct = p
-                    .as_u64()
-                    .filter(|p| (30..=100).contains(p))
-                    .ok_or("gpu_pct is 30 to 100")?;
+            if let Some(p) = gpu_pct {
+                s.gpu_pct = p;
             }
             s.save(&self.cfg.data)?;
         }

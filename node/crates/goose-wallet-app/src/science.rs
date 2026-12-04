@@ -1003,6 +1003,12 @@ impl Watch {
 
     /// Words for the screen about the CPU guard, while science is on and the client answers: a task that would
     /// use the CPU could not be ended, or Kessler keeps sending them. None otherwise.
+    /// The wallet's own client's process number while it runs; None for an installed BOINC, which is never
+    /// slowed by the GPU work dial.
+    pub fn own_pid(&mut self) -> Option<u32> {
+        self.proc.as_mut().and_then(|p| p.pid())
+    }
+
     pub fn cpu_note(&self) -> Option<String> {
         if self.boinc != "connected" {
             return None;

@@ -1098,7 +1098,7 @@
   function workText(v) {
     const s = S.sci; if (!s) return 'Asking the wallet…';
     if (s.client === 'none') return 'No BOINC was found on this PC, so there is no GPU science to turn up or down.';
-    if (s.gpu_pct_live === false) return `This PC keeps the dial at ${v}%, but only Windows applies it so far. Science runs at full speed here.`;
+    if (s.gpu_pct_live === false) return `The wallet keeps the dial at ${v}%, but it can only apply it to the science client it runs itself, on Windows. Science runs at full speed here.`;
     const how = v >= 100 ? 'Kessler runs all the time.' : `Kessler runs ${v}% of the time, with short pauses: cooler and quieter, and science credit comes slower.`;
     return how + (s.gpu === 'on' ? '' : ` Science is ${s.gpu === 'paused' ? 'paused' : 'off'} now, and this dial never turns it on.`);
   }
@@ -1116,14 +1116,14 @@
     const v = +el.value, min = +el.min, max = +el.max, rng = el.parentNode;
     rng.style.setProperty('--f', max > min ? (v - min) / (max - min) : 1); rng.classList.toggle('off', el.disabled);
     el.setAttribute('aria-valuetext', p ? v + ' percent' : g ? v + ' degrees Celsius' : threadsW(v));
-    put(`st-${k}-now`, el.disabled ? '–' : v); if (!g) put('st-c-u', el.disabled ? '' : 'of ' + max);
+    put(`st-${k}-now`, el.disabled ? '–' : v); if (k === 'c') put('st-c-u', el.disabled ? '' : 'of ' + max);
     setH($(`#st-${k}-ticks`), ticksHTML(min, p ? 60 : g ? 80 : Math.round((min + max) / 2), max, p ? '%' : g ? '°' : ''));
     const txt = $(`#st-${k}-txt`), words = p ? workText(v) : g ? gpuText(v) : cpuText(v); if (txt.textContent !== words) txt.textContent = words;
   }
   // the preset that matches the CPU dial as it stands is shown selected (ink block, "now"); none when it matches none
   function markPresets() {
     const s = S.settings, t = s ? s.threads : 0, max = s ? s.max_threads : 0;
-    const gp = S.sci ? S.sci.gpu_pct : null;
+    const gp = S.sci && S.sci.client !== 'none' ? S.sci.gpu_pct : null;   // no BOINC: the GPU dial matches nothing
     const on = s ? PRESETS.filter(p => p.th(max) === t && (gp == null || p.gpu === gp)).pop() : null;   // on a PC with few threads two presets are the same: the last one says it best
     $$('.st-preset').forEach(b => { const p = PRESETS.find(x => x.id === b.dataset.preset), is = p === on;
       b.classList.toggle('on', is); b.setAttribute('aria-pressed', String(is)); $('.st-now', b).hidden = !is; b.disabled = !s;

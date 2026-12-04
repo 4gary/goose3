@@ -200,6 +200,11 @@ impl Proc {
         matches!(self.child.try_wait(), Ok(None))
     }
 
+    /// The client's process number while it runs (the GPU work dial looks only below it).
+    pub fn pid(&mut self) -> Option<u32> {
+        self.running().then(|| self.child.id())
+    }
+
     pub fn kill(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
