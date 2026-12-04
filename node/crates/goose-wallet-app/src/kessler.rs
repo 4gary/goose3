@@ -20,6 +20,8 @@ use zeroize::Zeroizing;
 pub const HOST: &str = "kesslerathome.org";
 pub const URL: &str = "https://kesslerathome.org/";
 pub const TEAM: u32 = 79;
+/// The name team 79 has on Kessler@Home, as the BOINC client reports it.
+pub const TEAM_NAME: &str = "GOOSECOIN";
 /// The most of any page the wallet reads.
 const PAGE_MAX: usize = 512 * 1024;
 
