@@ -7,6 +7,7 @@
 
 #![allow(clippy::type_complexity, clippy::too_many_arguments, clippy::result_large_err)]
 
+pub mod chainstats;
 pub mod core;
 pub mod hold;
 pub mod limits;

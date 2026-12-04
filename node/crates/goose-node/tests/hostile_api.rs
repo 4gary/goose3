@@ -227,3 +227,21 @@ fn large_answers_over_the_budget_are_refused_before_the_work() {
     assert_eq!(before, answers.len() - 1, "{answers:?}");
     assert_eq!(after, 0, "{answers:?}");
 }
+
+#[test]
+fn the_stats_call_answers_the_numbers_of_the_day_as_text_and_takes_no_arguments() {
+    let d = dir("stats");
+    let n = node(open(&d), false, NetLimits::default());
+    let port = n.port();
+    let host = format!("127.0.0.1:{port}");
+    let (st, body) = get(port, "/api/stats", &host);
+    assert_eq!(st, 200, "{body}");
+    let v: serde_json::Value = serde_json::from_str(body.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    for k in ["sent_today", "fees_today", "burned_today", "burned_all", "dev_balance", "active_addresses_today"] {
+        assert!(v[k].is_string(), "{k}: {v}");
+    }
+    assert_eq!(v["complete"], serde_json::json!(true));
+    assert_eq!(get(port, "/api/stats?x=1", &host).0, 400);
+    n.stop();
+    let _ = std::fs::remove_dir_all(&d);
+}

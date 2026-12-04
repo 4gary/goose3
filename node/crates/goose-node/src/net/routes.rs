@@ -367,6 +367,53 @@ pub fn account_obj(state: &State, addr: &[u8; 32]) -> Map<String, Value> {
     d
 }
 
+/// `GET /api/stats` (Rust node addition): what the chain did today and the balances of the burn and
+/// dev addresses. Read-only; kept for STATS_CACHE seconds.
+const STATS_CACHE: u64 = 20;
+
+fn api_stats(n: &Arc<Node>, req: &Request) -> Ans {
+    no_args(req)?;
+    let now = n.clock.now();
+    let cached = n.stats_cache.lock().unwrap().clone();
+    if let Some((t, v)) = &cached {
+        if now >= *t && now - *t < STATS_CACHE {
+            return Ok((200, v.clone()));
+        }
+    }
+    // one scan at a time: while one runs, the others get the last answer (or `busy` when there is none)
+    let Ok(_one) = n.stats_busy.try_lock() else {
+        return match cached {
+            Some((_, v)) => Ok((200, v)),
+            None => Err(Refused::new("busy", "the numbers are being made, try again", 503)),
+        };
+    };
+    // the day and the tip's numbers are read in one job, from the same tip
+    let p = n.params.clone();
+    let (day, tip) = n.run(Class::Reads, move |c| Ok((crate::chainstats::day(c, now)?, c.tip.clone())))?;
+    let burned_all = tip.state.get(&goose_rules::hash::BURN).balance;
+    let mut d = Map::new();
+    d.insert("ok".into(), json!(true));
+    d.insert("net_id".into(), json!(p.net_id));
+    d.insert("height".into(), json!(tip.height.to_string()));
+    d.insert("time".into(), json!(now.to_string()));
+    d.insert("day_start".into(), json!((now - now % crate::chainstats::DAY).to_string()));
+    d.insert("complete".into(), json!(day.complete));
+    d.insert("blocks_today".into(), json!(day.blocks.to_string()));
+    d.insert("txs_today".into(), json!(day.txs.to_string()));
+    d.insert("sent_today".into(), json!(day.sent.to_string()));
+    d.insert("fees_today".into(), json!(day.fees.to_string()));
+    d.insert("burned_today".into(), json!(day.burned.to_string()));
+    d.insert("burned_all".into(), json!(burned_all.to_string()));
+    d.insert("active_addresses_today".into(), json!(day.active.to_string()));
+    d.insert("mined".into(), json!(tip.state.mined.to_string()));
+    d.insert("circulating".into(), json!((tip.state.mined - burned_all.min(tip.state.mined)).to_string()));
+    d.insert("dev_addr".into(), json!(hex(&p.dev_addr)));
+    d.insert("dev_balance".into(), json!(tip.state.get(&p.dev_addr).balance.to_string()));
+    let v = Value::Object(d);
+    *n.stats_cache.lock().unwrap() = Some((now, v.clone()));
+    Ok((200, v))
+}
+
 fn account(n: &Arc<Node>, req: &Request) -> Ans {
     let a = q(req, &["addr"])?;
     let addr = wire::id32_str(&a["addr"], "addr")?;
@@ -622,6 +669,7 @@ pub fn all(l: &NetLimits) -> Vec<Route> {
     };
     let api = vec![
         cors(r("GET", "/api/status", status, 0)),
+        cors(r("GET", "/api/stats", api_stats, 0)),
         cors(r("GET", "/api/account", account, 0)),
         cors(r("GET", "/api/quote", quote, 0)),
         {
