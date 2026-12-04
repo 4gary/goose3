@@ -159,7 +159,7 @@
   // where one look at the log ends
   function upLand() {
     const wd = O.withdrawn || O.update === 'withdrawn', none = { latest: null, ready_at: null, hand_ok: false, withdrawn: wd };
-    const waits = { state: 'waiting', latest: NEWER, ready_at: upd.seen + 86400, hand_ok: true, withdrawn: wd, note: `Version ${NEWER} is in the public release log. It installs by itself a day after this wallet first saw it, or now if you click Update now.` };
+    const waits = { state: 'waiting', latest: NEWER, ready_at: upd.seen + 1200, hand_ok: true, withdrawn: wd, note: `Version ${NEWER} is in the public release log. It installs by itself 20 minutes after this wallet first saw it, or now if you click Update now.` };
     if (upd.done) return Object.assign({ withdrawn: wd }, INSTALLED);
     return ({
       uptodate: Object.assign({}, none, { state: 'up to date', note: wd ? 'This version was withdrawn in the release log; no newer one is out yet.' : '' }),

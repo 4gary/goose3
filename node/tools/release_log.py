@@ -1,7 +1,7 @@
 """The public release log of the Goose3 wallet: write a line, sign it, check the log, append to it.
 
 g's release key hardening (card 08:46 UTC 12-02): every release goes in a public, append-only log, and
-wallets wait one day before installing an update by themselves. The format and the wallet's rules are in
+wallets wait before installing an update by themselves (20 minutes, maintainer 12-04). The format and the wallet's rules are in
 node/docs/RELEASES.md; the wallet's own check is node/crates/goose-update (same rules, in Rust).
 
 One line per entry:   <ML-DSA-44 signature, 4,840 hex> <entry JSON>

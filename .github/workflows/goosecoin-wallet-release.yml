@@ -1,7 +1,7 @@
 # The Goose3 wallet's release build (node/docs/RELEASES.md). It builds the wallet (goosecoin-wallet)
 # for Linux and Windows from this repository's source, TWICE on separate machines, and checks both builds
 # are byte-for-byte the same. The Windows zip carries the pinned BOINC client (node/tools/fetch_boinc.py).
-# UPDATES below says whether these builds update themselves: OFF until the maintainer says "on".
+# UPDATES below says whether these builds update themselves: ON from the launch (maintainer, 12-04).
 #
 #   - A pull request that touches this build: build twice and compare (nothing is published).
 #   - A tag "goosecoin-wallet-<version>" (g makes it): the tag must match the version in
@@ -35,8 +35,9 @@ permissions:
   contents: read
 
 env:
-  # "off": the program never asks GitHub for updates and never installs one. "on" only on the maintainer's word.
-  UPDATES: "off"
+  # "on": the program checks the public release log and installs signed releases by itself (node/docs/RELEASES.md);
+  # "off": it never asks GitHub for updates. "on" for the launch (maintainer, 2026-12-04).
+  UPDATES: "on"
   # One exact compiler for every build: runner images update Rust on their own schedule, and two
   # compilers make two different programs.
   RUST: "1.100.1"

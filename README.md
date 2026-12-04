@@ -48,7 +48,7 @@ Public services of goosecoin-3:
     node/target/release/goosecoin-wallet
 
 There are no signed Goose3 releases yet. When there are, every release is in a public, signed, append-only log and a
-wallet waits a day before it installs one ([node/docs/RELEASES.md](node/docs/RELEASES.md)).
+wallet waits 20 minutes before it installs one, so testers have it within the hour ([node/docs/RELEASES.md](node/docs/RELEASES.md)).
 
 ## The wallet's promises
 

@@ -5,7 +5,7 @@
 //!    release key and chained to the line before it by its SHA-256. The wallet remembers how much of
 //!    the log it has seen ([`Seen`]) and refuses to update at all if the log ever stops extending
 //!    what it saw (a line changed, removed or reordered): a rewritten log is the alarm.
-//! 2. **An automatic install waits one day** ([`DELAY_SECONDS`]) from the moment this wallet first
+//! 2. **An automatic install waits 20 minutes** ([`DELAY_SECONDS`]) from the moment this wallet first
 //!    saw the release in the log, by its own clock, so nobody can backdate it. The person can click
 //!    "Update now" to skip the wait; every check below still applies. A release withdrawn in the log
 //!    during the wait is never installed.
@@ -37,8 +37,9 @@ pub const CONTEXT: &[u8] = b"goosecoin|release";
 pub type Key = [u8; mldsa44::PUBLIC_KEY_BYTES];
 /// Hex digits of a signature, in a log line and in `manifest.json.sig`.
 pub const SIG_HEX: usize = 2 * mldsa44::SIGNATURE_BYTES;
-/// How long an automatic install waits after this wallet first saw a release in the log.
-pub const DELAY_SECONDS: u64 = 86_400;
+/// How long an automatic install waits after this wallet first saw a release in the log: time to withdraw
+/// a bad release, short enough that testers have a new release within the hour (maintainer, 12-04).
+pub const DELAY_SECONDS: u64 = 20 * 60;
 /// After the release key moves (a `key` line), releases signed by the new key wait this long from when
 /// this wallet first saw the move, even with "Update now": a week for people to notice a move nobody
 /// announced.

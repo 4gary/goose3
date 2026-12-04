@@ -147,8 +147,8 @@ turn science on. The wallet never makes or changes a Kessler account.
 
 ### Updates (the public release log, node/docs/RELEASES.md)
 
-The wallet installs only releases that are in the public release log, and by itself only a day after it
-first saw one there. The person can install sooner with "Update now"; every check still applies. A new
+The wallet installs only releases that are in the public release log, and by itself only 20 minutes after it
+first saw one there (it looks every 10 minutes, so a new release is installed within the hour). The person can install sooner with "Update now"; every check still applies. A new
 version starts the next time the wallet opens: the wallet never restarts itself. A build from source
 does not update itself (`state` "off") and makes no update request.
 
