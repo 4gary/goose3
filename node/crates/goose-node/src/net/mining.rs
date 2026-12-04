@@ -353,6 +353,10 @@ impl Node {
                        "blocks": s.blocks}),
             );
         }
+        if let Some(s) = &g.solo {
+            // mining alone on this node: how many blocks it has found since mining last started
+            d.insert("solo".into(), json!({"blocks": s.found}));
+        }
         if let Some(p) = g.pool.as_mut() {
             let s = p.status(now);
             let window: Vec<Value> = s

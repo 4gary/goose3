@@ -183,6 +183,8 @@ struct Inner {
     signin_until: u64,
     pool_name: Option<String>,
     resent_at: u64,
+    solo_seen: u64,   // blocks this node's own mining had found at the last tick
+    mined_owed: u64,  // blocks found alone whose reward has not shown as a "Mined" line yet
 }
 
 /// Sends on their way at once: a node keeps at most 16 waiting per sender (07 §4).
@@ -388,6 +390,8 @@ impl Backend {
                 signin_until: 0,
                 pool_name: None,
                 resent_at: now(),
+                solo_seen: 0,
+                mined_owed: 0,
             }),
             events: Mutex::new(Vec::new()),
             p,
@@ -1022,6 +1026,10 @@ impl Backend {
             if let Some(m) = d.get("member") {
                 v["shares"] = m.get("accepted").cloned().unwrap_or(json!(0));
                 v["blocks"] = m.get("blocks").cloned().unwrap_or(json!(0));
+            }
+            // alone on its own node there is no pool member: the node counts the blocks it found itself
+            if let Some(n) = d.get("solo").and_then(|s| s.get("blocks")) {
+                v["blocks"] = n.clone();
             }
             v["state"] = Value::from(if !on {
                 "stopped"
@@ -1768,6 +1776,9 @@ impl Backend {
         };
         let landed = std::mem::take(&mut moves.landed);
         let moved = moves.changed;
+        let solo_found = self
+            .full()
+            .and_then(|f| f.status().get("solo").and_then(|s| s.get("blocks")).and_then(Value::as_u64));
         let changed;
         {
             let mut i = lock(&self.inner);
@@ -1778,6 +1789,11 @@ impl Backend {
                 i = lock(&self.inner);
             }
             let nonce_was = i.last.map(|l| l.1);
+            // blocks this wallet's own node found since the last tick (the count starts again when mining does)
+            if let Some(n) = solo_found {
+                i.mined_owed += if n >= i.solo_seen { n - i.solo_seen } else { n };
+                i.solo_seen = n;
+            }
             if !undecided {
                 // a send that was taken as paid when the account's number passed it, and whose number is free
                 // again (its block was replaced): the balance it paid for came back, and that is not a receipt
@@ -1834,7 +1850,14 @@ impl Backend {
                     if pool.saturating_add(vault) > came {
                         (pool, vault) = (0, 0); // the answers do not add up: one line, as it is
                     }
-                    for (kind, amount) in [("pool", pool), ("vault", vault), ("received", came - pool - vault)] {
+                    // the rest, after blocks this wallet's own node found: the block rewards, listed as mined
+                    let rest = if i.mined_owed > 0 && came - pool - vault > 0 {
+                        i.mined_owed = 0;
+                        "mined"
+                    } else {
+                        "received"
+                    };
+                    for (kind, amount) in [("pool", pool), ("vault", vault), (rest, came - pool - vault)] {
                         if amount == 0 {
                             continue;
                         }
