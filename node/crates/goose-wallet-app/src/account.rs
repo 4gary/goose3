@@ -4,6 +4,12 @@
 //!
 //! The password is handled by `kessler::passwd_hash` and dropped at once; the account key lives in this
 //! file's `Zeroizing` strings for the length of a job and is never stored, logged or shown. See `kessler.rs`.
+//!
+//! Linking by itself (08 §9, §10.4): after a sign-in, or once for a wallet already signed in, the wallet asks
+//! Kessler@Home for the account's user ID and name, puts its `[goose:...]` code in the name, and the backend
+//! starts the link request. The code stays in the name (g, 2026-12-04): it shows the person's other wallets
+//! that the account is taken, so they never start a move of it. Every step can be done again: a crash at any
+//! point is put right by the next try.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,19 +38,42 @@ pub struct State {
     pub team_joined: Option<bool>,
     /// Why the team join did not work (words), while it has not.
     pub team_note: String,
+    /// What linking by itself last said (words), or "".
+    pub link_note: String,
+}
+
+/// Puts this wallet's code (`[goose:...]`, brackets included) in the account's Kessler name, or finds it
+/// there. Ok: the user ID to link.
+pub fn auto_link(web: &dyn Web, key: &str, code: &str) -> Result<u32, String> {
+    let info = kessler::account_info(web, key)?;
+    match kessler::naming(&info.name, code) {
+        kessler::Naming::Has => {}
+        kessler::Naming::Leave(words) => return Err(words),
+        kessler::Naming::Add(new) => kessler::set_name(web, key, &new)?,
+    }
+    Ok(info.id)
 }
 
 pub enum Job {
-    SignIn { email: String, password: Zeroizing<String> },
+    /// `link`: this wallet's code, for linking by itself after the sign-in.
+    SignIn { email: String, password: Zeroizing<String>, link: Option<String> },
     SignOut,
     JoinTeam,
 }
+
+
 
 pub struct Account {
     pub state: Mutex<State>,
     /// The wallet is closing: a job ends at its next step.
     pub cancel: AtomicBool,
     web: Mutex<Arc<dyn Web>>,
+    /// A [`LinkJob`] is running.
+    linking: AtomicBool,
+    /// The user ID that the last linking found, for the backend to take ([`Account::take_found`]).
+    found: Mutex<Option<u32>>,
+    /// The user ID whose name holds this wallet's code, as linking by itself last saw it (this run).
+    linked_as: Mutex<Option<u32>>,
 }
 
 impl Account {
@@ -53,6 +82,9 @@ impl Account {
             state: Mutex::new(State::default()),
             cancel: AtomicBool::new(false),
             web: Mutex::new(Arc::new(kessler::Site)),
+            linking: AtomicBool::new(false),
+            found: Mutex::new(None),
+            linked_as: Mutex::new(None),
         })
     }
 
@@ -63,6 +95,53 @@ impl Account {
 
     pub fn snapshot(&self) -> State {
         lock(&self.state).clone()
+    }
+
+    /// The user ID a linking found since the last call (the backend turns it into the link request).
+    pub fn take_found(&self) -> Option<u32> {
+        lock(&self.found).take()
+    }
+
+    /// The user ID whose name linking by itself last put this wallet's code in (or found it in), this run.
+    pub fn signed_in_as(&self) -> Option<u32> {
+        *lock(&self.linked_as)
+    }
+
+    fn found_user(&self, id: u32) {
+        *lock(&self.found) = Some(id);
+        *lock(&self.linked_as) = Some(id);
+    }
+
+    pub fn busy(&self) -> bool {
+        self.linking.load(Ordering::SeqCst) || lock(&self.state).phase == "working"
+    }
+
+    /// Links by itself with the account already signed in on this client (`code`: this wallet's), unless a job
+    /// is running. It reads the account key from the client's own account file, talks only to Kessler@Home,
+    /// and never starts or holds the science client.
+    pub fn begin_link(self: &Arc<Self>, watch: Arc<Mutex<Watch>>, code: String) -> bool {
+        {
+            let s = lock(&self.state);
+            if s.phase == "working" || self.linking.swap(true, Ordering::SeqCst) {
+                return false;
+            }
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
+                let key = me.key_of_this_client(&watch)?;
+                let web = lock(&me.web).clone();
+                me.found_user(auto_link(&*web, &key, &code)?);
+                Ok(())
+            }));
+            lock(&me.state).link_note = match r {
+                Ok(Ok(())) => String::new(),
+                Ok(Err(e)) => e,
+                Err(_) => "the wallet hit a bug while linking; it tries again later".into(),
+            };
+            me.linking.store(false, Ordering::SeqCst);
+        });
+        true
     }
 
     fn say(&self, note: &str) {
@@ -81,6 +160,7 @@ impl Account {
     pub fn begin(self: &Arc<Self>, watch: Arc<Mutex<Watch>>, job: Job) -> Result<(), String> {
         {
             let mut s = lock(&self.state);
+            // a linking job running in the background does not hold this up: both only ever add the same code
             if s.phase == "working" {
                 return Err("a sign-in or sign-out is running: wait for it to end".into());
             }
@@ -109,7 +189,7 @@ impl Account {
 
     fn run(&self, watch: &Arc<Mutex<Watch>>, job: Job) -> Result<(), String> {
         match job {
-            Job::SignIn { email, password } => {
+            Job::SignIn { email, password, link } => {
                 // the password becomes BOINC's hash and is gone before anything is asked of the network
                 let hash = Zeroizing::new(kessler::passwd_hash(&password, &email));
                 drop(password);
@@ -140,6 +220,19 @@ impl Account {
                 .ok_or("BOINC took the account but Kessler@Home has not answered yet: wait a minute and look again")?;
                 self.say("Joining team 79...");
                 self.join(&*web, &key, &rpc);
+                if let Some(code) = link {
+                    self.say("Linking your Kessler@Home account to this wallet...");
+                    let r = auto_link(&*web, &key, &code);
+                    let mut s = lock(&self.state);
+                    match r {
+                        Ok(id) => {
+                            self.found_user(id);
+                            s.link_note.clear();
+                        }
+                        // a failure here does not undo the sign-in: the link card says why, and typing the ID still works
+                        Err(e) => s.link_note = e,
+                    }
+                }
                 Ok(())
             }
             Job::JoinTeam => {
@@ -250,5 +343,80 @@ impl Account {
             }
             std::thread::sleep(Duration::from_millis(500));
         }
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use crate::kessler::{Page, Web};
+
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+    const CODE: &str = "[goose:abcdefghijklmnop]";
+
+    /// Kessler@Home as far as linking goes: am_get_info, and the edit form that sets the name (or does not).
+    struct Kessler {
+        id: u32,
+        name: Mutex<String>,
+        takes: bool,
+        posts: Mutex<u32>,
+    }
+
+    fn site(name: &str, takes: bool) -> Kessler {
+        Kessler { id: 570, name: Mutex::new(name.into()), takes, posts: Mutex::new(0) }
+    }
+
+    impl Web for Kessler {
+        fn get(&self, target: &str, _cookie: Option<&str>) -> Result<Page, String> {
+            let n = lock(&self.name).clone();
+            let body = if target.starts_with("/am_get_info.php") {
+                format!("<am_get_info_reply><success/><id>{}</id><name>{}</name></am_get_info_reply>", self.id, kessler::urlencode(&n))
+            } else {
+                format!("<form action=\"edit_user_info_action.php\"><input name=\"user_name\" value=\"{n}\"></form>")
+            };
+            Ok(Page { status: 200, body, location: None })
+        }
+        fn post(&self, _target: &str, _cookie: &str, form: &str) -> Result<Page, String> {
+            *lock(&self.posts) += 1;
+            if self.takes {
+                let v = form.strip_prefix("user_name=").unwrap();
+                let mut out = Vec::new();
+                let b = v.as_bytes();
+                let mut i = 0;
+                while i < b.len() {
+                    if b[i] == b'%' {
+                        out.push(u8::from_str_radix(&v[i + 1..i + 3], 16).unwrap());
+                        i += 3;
+                    } else {
+                        out.push(b[i]);
+                        i += 1;
+                    }
+                }
+                *lock(&self.name) = String::from_utf8(out).unwrap();
+            }
+            Ok(Page { status: 302, body: String::new(), location: None })
+        }
+    }
+
+    #[test]
+    fn the_code_goes_in_once_and_stays() {
+        let k = site("goosey", true);
+        assert_eq!(auto_link(&k, KEY, CODE).unwrap(), 570);
+        assert_eq!(*lock(&k.name), format!("goosey {CODE}"));
+        // again (a second start, or a crash after the change): nothing is changed
+        assert_eq!(auto_link(&k, KEY, CODE).unwrap(), 570);
+        assert_eq!((*lock(&k.posts), lock(&k.name).clone()), (1, format!("goosey {CODE}")));
+    }
+
+    #[test]
+    fn a_name_the_site_refused_or_another_wallets_code_links_nothing() {
+        let k = site("goosey", false);
+        assert!(auto_link(&k, KEY, CODE).is_err());
+        let k = site("goosey [goose:zzzzzzzzzzzzzzzz]", true);
+        assert!(auto_link(&k, KEY, CODE).unwrap_err().contains("another wallet"));
+        // this wallet's code next to another one: two codes confirm nothing (08 §9)
+        let k = site(&format!("goosey {CODE} [goose:zzzzzzzzzzzzzzzz]"), true);
+        assert!(auto_link(&k, KEY, CODE).is_err());
+        assert_eq!(*lock(&k.posts), 0);
     }
 }

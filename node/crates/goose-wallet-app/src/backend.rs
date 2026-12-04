@@ -161,7 +161,14 @@ struct Link {
     /// The science user that pays this wallet, as the chain shows it (`science` of /api/account).
     seen: Option<Value>,
     warned: bool,
+    /// When linking by itself (crate::account) was last started.
+    auto_at: u64,
+    /// The chain's view of this wallet has been read at least once this run (`seen` means something).
+    viewed: bool,
 }
+
+/// Linking by itself is tried again this often while it has not worked (Kessler@Home down, say).
+const AUTO_LINK_SECONDS: u64 = 30 * 60;
 
 struct Inner {
     keys: Option<Arc<Keys>>,
@@ -1240,9 +1247,16 @@ impl Backend {
         if email.is_empty() || pw.is_empty() {
             return Err("email and password are both needed".into());
         }
+        // linking by itself only for a wallet that is not linked and has not asked for a user (never a switch)
+        let unlinked = lock(&self.inner).settings.sci_user == 0 && {
+            let l = lock(&self.link);
+            l.viewed && l.seen.as_ref().is_none_or(|s| s["user_id"].is_null())
+        };
+        let link = self.keys().ok().filter(|_| unlinked).map(|k| goose_wallet::link::code(&k));
         self.start_account_job(crate::account::Job::SignIn {
             email: email.to_string(),
             password: pw,
+            link,
         })
     }
 
@@ -1318,6 +1332,8 @@ impl Backend {
             (i.settings.sci_user, i.settings.fetchers.len(), i.settings.allow_move_to.clone())
         };
         let code = self.keys().ok().map(|k| goose_wallet::link::code(&k));
+        // what linking by itself last said ("" when it worked or did not run)
+        let auto_note = self.account.snapshot().link_note;
         let l = lock(&self.link);
         let seen = l.seen.as_ref();
         let seen_user = seen
@@ -1339,23 +1355,33 @@ impl Backend {
                      This wallet cancels it. Change your Kessler password.".into());
             }
             return ("linked", json!(u.to_string()), code_v,
-                format!("Kessler@Home user {u} pays this wallet. You can take the code out of your Kessler name now."));
+                format!("Kessler@Home user {u} pays this wallet. Leave the code in your Kessler name: it tells your other \
+                         wallets that this account is taken."));
         }
         if want == 0 {
             let how = match &code {
                 Some(c) => format!("put {c} anywhere in your Kessler user name, then enter your Kessler user ID here"),
                 None => "open your wallet to see the code for your Kessler user name".into(),
             };
-            return ("none", Value::Null, code_v, format!("Link your Kessler@Home account: {how}."));
+            let mut n = format!("Link your Kessler@Home account: {how}.");
+            if !auto_note.is_empty() {
+                n = format!("The wallet could not link by itself: {}. {n}", auto_note.trim_end_matches('.'));
+            }
+            return ("none", Value::Null, code_v, n);
         }
         let mut n = match seen_user.filter(|_| switching) {
             Some(u) => format!("Kessler@Home user {u} pays this wallet now; you asked to link user {want} instead. "),
             None => String::new(),
         };
-        n += &format!(
-            "Put {} anywhere in your Kessler@Home user name. The link can take up to about four and a half hours \
-             to show, and a new Kessler account has to finish its first task first.",
-            code.as_deref().unwrap_or("the code")
+        let c = code.as_deref().unwrap_or("the code");
+        n += &if auto_note.is_empty() && self.account.signed_in_as() == Some(want) {
+            format!("The wallet put {c} in your Kessler@Home user name and is linking it by itself.")
+        } else {
+            format!("Put {c} anywhere in your Kessler@Home user name.")
+        };
+        n.push_str(
+            " The link can take up to about four and a half hours to show, and a new Kessler account has to finish \
+             its first task first.",
         );
         n.push_str(
             " If this Kessler account pays another wallet now and that wallet is still running, it cancels \
@@ -1383,18 +1409,56 @@ impl Backend {
                 .filter(|&u| u >= 1)
                 .ok_or("a Kessler user ID is a whole number, 1 or more (it is on your Kessler account page)")?,
         };
+        self.set_sci_user(u)?;
+        // the person's own choice: a user ID that linking by itself found earlier never replaces it
+        let _ = self.account.take_found();
+        self.science_status()
+    }
+
+    fn set_sci_user(&self, u: u32) -> Result<(), String> {
         {
             let mut i = lock(&self.inner);
             i.settings.sci_user = u;
             i.settings.save(&self.cfg.data)?;
         }
+        let mut l = lock(&self.link);
+        l.request = None;
+        l.sent_at = 0;
+        l.heard.clear();
+        Ok(())
+    }
+
+    /// Whether the bundled client has a Kessler@Home account (its own account file is there).
+    fn signed_in(&self) -> bool {
+        let sc = lock(&self.science);
+        sc.client == "bundled"
+            && sc.bundle.as_ref().is_some_and(|b| b.data.join(format!("account_{}.xml", crate::kessler::HOST)).exists())
+    }
+
+    /// Linking by itself (crate::account), from the tick: a user ID found becomes the link request, only for
+    /// a wallet that is not linked and asks for no user (never a switch); a signed-in wallet with no link tries
+    /// it once a run, and again every 30 minutes while it does not work. Nothing here starts the science client.
+    fn auto_link_step(&self, paid_by: Option<u32>) {
+        let want = lock(&self.inner).settings.sci_user;
+        if let Some(id) = self.account.take_found() {
+            if want == 0 && paid_by.is_none() {
+                let _ = self.set_sci_user(id);
+            }
+            return;
+        }
+        let Ok(keys) = self.keys() else { return };
+        if want != 0 || paid_by.is_some() || self.account.busy() || !self.signed_in() {
+            return;
+        }
         {
             let mut l = lock(&self.link);
-            l.request = None;
-            l.sent_at = 0;
-            l.heard.clear();
+            let t = now();
+            if t < l.auto_at + AUTO_LINK_SECONDS {
+                return;
+            }
+            l.auto_at = t;
         }
-        self.science_status()
+        self.account.begin_link(self.science.clone(), goose_wallet::link::code(&keys));
     }
 
     /// The other wallet the person allowed a move to, as goose1..., or null.
@@ -1439,6 +1503,9 @@ impl Backend {
         let Some(h) = height else { return };
         let t = now();
         let (paid_by, moving) = link_view(seen.as_ref(), &allowed);
+        lock(&self.link).viewed = true;
+        self.auto_link_step(paid_by);
+        let want = if want == 0 { lock(&self.inner).settings.sci_user } else { want };
         let mut out: Vec<(&'static str, Vec<u8>)> = vec![];
         let mut warn = None;
         {
