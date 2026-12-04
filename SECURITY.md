@@ -19,5 +19,5 @@ you unless you ask otherwise.
 
 ## Status
 
-Goose3 is a test network and has not launched; test coins have no value. Reports are still welcome now: this is the
-time to find problems.
+Goose3 is live as a test network (first block 2026-12-04 09:30 UTC); test coins have no value. Reports are welcome: this
+is the time to find problems.
