@@ -1098,6 +1098,7 @@
   function workText(v) {
     const s = S.sci; if (!s) return 'Asking the wallet…';
     if (s.client === 'none') return 'No BOINC was found on this PC, so there is no GPU science to turn up or down.';
+    if (s.gpu_pct_live === false) return `This PC keeps the dial at ${v}%, but only Windows applies it so far. Science runs at full speed here.`;
     const how = v >= 100 ? 'Kessler runs all the time.' : `Kessler runs ${v}% of the time, with short pauses: cooler and quieter, and science credit comes slower.`;
     return how + (s.gpu === 'on' ? '' : ` Science is ${s.gpu === 'paused' ? 'paused' : 'off'} now, and this dial never turns it on.`);
   }

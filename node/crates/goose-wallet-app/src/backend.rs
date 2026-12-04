@@ -93,6 +93,8 @@ pub struct Backend {
     events: Mutex<Vec<(String, Value)>>,
     engine: Mutex<Engine>,
     science: Arc<Mutex<crate::science::Watch>>,
+    /// The GPU work dial: freezes and thaws the science program in slices (crate::throttle).
+    throttle: Mutex<crate::throttle::Throttle>,
     /// Set as the wallet quits, before it waits for `science`: a look in progress gives up its BOINC call.
     science_abort: Arc<AtomicBool>,
     /// Kessler@Home sign-in, sign-out and team join on the bundled client (crate::account).
@@ -385,6 +387,7 @@ impl Backend {
             engine: Mutex::new(engine),
             science_abort: watch.abort_handle(),
             science: Arc::new(Mutex::new(watch)),
+            throttle: Mutex::new(crate::throttle::Throttle::new()),
             account: crate::account::Account::new(),
             closed: AtomicBool::new(false),
             science_resume: AtomicBool::new(science_again),
@@ -1133,10 +1136,10 @@ impl Backend {
                 let _ = s.save(&self.cfg.data);
             }
         }
-        let (on, until, bat, limit, mut held) = {
+        let (on, until, bat, limit, mut held, gpu_pct) = {
             let i = lock(&self.inner);
             let s = &i.settings;
-            (s.gpu_on, s.paused_until, s.pause_on_battery, s.temp_limit_c, s.science_held)
+            (s.gpu_on, s.paused_until, s.pause_on_battery, s.temp_limit_c, s.science_held, s.gpu_pct)
         };
         let was = held;
         let battery = crate::power::on_battery();
@@ -1146,6 +1149,9 @@ impl Backend {
         }
         let w = watch.step(&mut held, force, resume, on, until, now(), bat, battery, limit);
         drop(watch);
+        // The dial only slows science that is running. Off, paused, held or closing: everything is thawed.
+        let pct = if w == crate::science::Want::Run && !self.closed.load(Ordering::SeqCst) { gpu_pct } else { 100 };
+        lock(&self.throttle).set(pct);
         if held != was {
             let mut i = lock(&self.inner);
             i.settings.science_held = held;
@@ -1186,7 +1192,7 @@ impl Backend {
         let sc = lock(&self.science);
         Ok(
             json!({"gpu": gpu, "paused_until": if paused_until > t { json!(paused_until) } else { Value::Null },
-                  "pause_on_battery": pause_on_battery, "temp_limit_c": temp_limit_c, "gpu_pct": gpu_pct,
+                  "pause_on_battery": pause_on_battery, "temp_limit_c": temp_limit_c, "gpu_pct": gpu_pct, "gpu_pct_live": crate::throttle::LIVE,
                   "on_battery": crate::power::on_battery(), "temp_c": sc.temp_c, "boinc": sc.boinc,
                   "running": sc.running, "progress": sc.progress.map(|p| (p * 1000.0).round() / 1000.0), "linked": link == "linked" || link == "move waiting", "user": user,
                   "link": link, "code": code, "link_note": link_note, "allow_move_to": self.allowed_move(),
@@ -1997,6 +2003,7 @@ impl Backend {
         // a look at BOINC in progress gives up at once, so the stop below does not wait behind it
         self.science_abort.store(true, Ordering::SeqCst);
         self.account.cancel.store(true, Ordering::SeqCst);
+        lock(&self.throttle).release(); // thawed before BOINC is asked to stop
         let mut held = lock(&self.inner).settings.science_held;
         lock(&self.science).stop(&mut held);
         let mut i = lock(&self.inner);
