@@ -88,7 +88,8 @@
   const others = [fakeAddr(11), fakeAddr(29), fakeAddr(47)];
   const fresh = O.wallet === 'none';
   const hexOf = h => (h >>> 0).toString(16).padStart(8, '0').repeat(8);
-  const mockBlock = h => ({ id: hexOf(h), height: h, time: st.tip - (st.height - h) * 30, miner: h === 0 ? null : 'goose1' + 'q'.repeat(38), tx_count: h === 0 ? 0 : h % 3 });
+  // made-up blocks: a few miners take turns (this wallet among them), and the blocks are not exactly 30 seconds apart
+  const mockBlock = h => ({ id: hexOf(h), height: h, time: st.tip - (st.height - h) * 30 + (h === st.height ? 0 : h * 7 % 13 - 6), miner: h === 0 ? null : h % 4 === 0 && st.address ? st.address : others[h % 3], tx_count: h === 0 ? 0 : h % 3 });
   const mockTx = (h, i) => ({ id: hexOf(h).slice(0, 62) + '0' + i, kind: 'send', from: 'goose1' + 'p'.repeat(38), to: 'goose1' + 'z'.repeat(38), amount_goose: '1.5', fee_goose: '0.01', height: h, block: hexOf(h) });
   const st = {
     wallet: O.wallet, protected: fresh ? false : O.protected, passphrase: false, password: 'goose', words: null, address: fresh ? null : fakeAddr(3),
@@ -251,7 +252,7 @@
     // the Explorer's reads: made-up blocks, the same shapes as the real wallet (UI-CONTRACT.md "The chain")
     'chain.blocks': a => { const n = a.count == null ? 10 : a.count; if (a.before != null && !(Number.isInteger(a.before) && a.before >= 1)) throw err('before is a height above 0: the blocks under it are listed.'); const top = a.before != null ? a.before - 1 : st.height;
       if (!Number.isInteger(n) || n < 1 || n > 20) throw err('count is a whole number from 1 to 20.');
-      const blocks = []; for (let h = top; h >= 0 && h > top - n; h--) blocks.push(mockBlock(h));
+      const blocks = []; for (let h = top; h >= 0 && h > top - n && h <= st.height; h--) blocks.push(mockBlock(h));   // above the tip there is nothing, as in the wallet
       return { blocks, next_before: blocks.length && blocks[blocks.length - 1].height > 0 ? blocks[blocks.length - 1].height : null }; },
     'chain.block': a => { const h = a.height != null ? a.height : parseInt(String(a.id || '').toLowerCase().slice(0, 8), 16);
       if (!Number.isInteger(h) || h < 0 || h > st.height) throw err('No such block on the chain.');
