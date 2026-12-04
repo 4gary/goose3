@@ -22,6 +22,8 @@ pub const MAX_XML: usize = 16 << 20;
 /// Daily samples kept, and how many of the newest the answer lists.
 const DAYS_KEPT: usize = 800;
 const DAYS_SHOWN: usize = 30;
+/// What a kept sample must have, as whole numbers.
+const DAY_FIELDS: [&str; 7] = ["day", "time", "rank", "rank_recent", "teams", "credit", "recent_credit"];
 
 // ---------------------------------------------------------------------------------- gzip (RFC 1952, 1951)
 
@@ -249,7 +251,7 @@ pub struct Standing {
     pub teams: u64,
     pub credit: u64,
     pub recent_credit: u64,
-    pub members: Option<u64>,
+    pub created: Option<u64>,   // when the team was made, as the file says
     pub gap_ahead: Option<u64>, // credit the team one place up has more; None in first place
 }
 
@@ -258,8 +260,9 @@ fn field<'a>(s: &'a str, name: &str) -> Option<&'a str> {
     Some(s[i..i + s[i..].find(&format!("</{name}>"))?].trim())
 }
 
-/// Reads BOINC's team export (`<team>` entries with `id`, `total_credit`, `expavg_credit`, `nusers`).
+/// Reads BOINC's team export (`<team>` entries with `id`, `total_credit`, `expavg_credit`, `create_time`).
 /// An entry without an id or a credit that reads as a number is skipped. None when `team` is not in it.
+/// Teams with the same credit share a place.
 pub fn standing(xml: &[u8], team: u64) -> Option<Standing> {
     let text = String::from_utf8_lossy(xml);
     let credit = |part: &str, name: &str| {
@@ -279,11 +282,15 @@ pub fn standing(xml: &[u8], team: u64) -> Option<Standing> {
         };
         let recent = credit(part, "expavg_credit").unwrap_or(0.0);
         if id == team {
-            ours = Some((total, recent, field(part, "nusers").and_then(|n| n.parse::<u64>().ok())));
+            ours = Some((
+                total,
+                recent,
+                field(part, "create_time").and_then(|n| n.parse::<u64>().ok()),
+            ));
         }
         all.push((total, recent));
     }
-    let (total, recent, members) = ours?;
+    let (total, recent, created) = ours?;
     let ahead = all.iter().map(|t| t.0).filter(|t| *t > total);
     Some(Standing {
         rank: 1 + ahead.clone().count() as u64,
@@ -291,7 +298,7 @@ pub fn standing(xml: &[u8], team: u64) -> Option<Standing> {
         teams: all.len() as u64,
         credit: total as u64,
         recent_credit: recent as u64,
-        members,
+        created,
         gap_ahead: ahead.min_by(f64::total_cmp).map(|t| (t - total).ceil() as u64),
     })
 }
@@ -323,13 +330,16 @@ impl TeamStats {
     }
 
     /// Turns the reading on: the statistics site, and the pool's folder where the daily samples are kept.
+    /// Of a samples file only what reads as a sample is taken (a damaged file starts the samples afresh).
     pub fn watch(&self, source: Source, dir: &Path) {
         let file = dir.join(FILE);
-        let days = std::fs::read(&file)
+        let mut days: Vec<Value> = std::fs::read(&file)
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .and_then(|v| v.get("days").and_then(Value::as_array).cloned())
             .unwrap_or_default();
+        days.retain(|d| d.is_object() && DAY_FIELDS.iter().all(|k| d[*k].is_u64()));
+        days.sort_by_key(|d| d["day"].as_u64());
         let mut g = self.lock();
         (g.source, g.file, g.days) = (Some(source), Some(file), days);
     }
@@ -346,51 +356,49 @@ impl TeamStats {
         Some(s)
     }
 
-    /// The end of a read: a standing becomes today's sample (the day's last one stays) and is written down.
+    /// The end of a read: a standing becomes today's sample (the day's last read stays) and is written down.
+    /// A clock that reads a day before the newest sample changes nothing: no sample is ever lost to it.
     pub fn done(&self, now: u64, got: Option<Standing>) {
         let mut g = self.lock();
         (g.busy, g.good) = (false, got.is_some());
-        let Some(s) = got else { return };
-        let day = now / 86_400;
-        g.days.retain(|d| d["day"].as_u64().is_some_and(|x| x < day));
+        let (Some(s), day) = (got, now / 86_400) else { return };
+        let newest = g.days.last().and_then(|d| d["day"].as_u64());
+        if newest.is_some_and(|d| d > day) {
+            return;
+        }
+        if newest == Some(day) {
+            g.days.pop();
+        }
         g.days.push(
             json!({"day": day, "time": now, "rank": s.rank, "rank_recent": s.rank_recent, "teams": s.teams,
-            "credit": s.credit, "recent_credit": s.recent_credit, "members": s.members, "gap_ahead": s.gap_ahead}),
+            "credit": s.credit, "recent_credit": s.recent_credit, "gap_ahead": s.gap_ahead, "created": s.created}),
         );
         let extra = g.days.len().saturating_sub(DAYS_KEPT);
-        g.days.drain(1..1 + extra); // the first sample stays: it is where the team started
-        if let Some(f) = &g.file {
-            let tmp = f.with_extension("tmp");
-            let text = json!({"team": TEAM, "days": g.days}).to_string();
-            if std::fs::write(&tmp, text)
-                .and_then(|_| std::fs::rename(&tmp, f))
-                .is_err()
-            {
-                crate::net::guard::log::warn("the pool could not write its team samples");
-            }
+        g.days.drain(1..1 + extra); // the first sample stays: it is where the counting began
+        let (file, text) = (g.file.clone(), json!({"team": TEAM, "days": g.days}).to_string());
+        drop(g); // the file is written outside the lock: an answer never waits for the disk
+        let Some(file) = file else { return };
+        let tmp = file.with_extension("tmp");
+        let written = std::fs::File::create(&tmp)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|_| f.sync_all()))
+            .and_then(|_| std::fs::rename(&tmp, &file));
+        if written.is_err() {
+            crate::net::guard::log::warn("the pool could not write its team samples");
         }
     }
 
     /// The answer of `GET /pool/team`.
     pub fn answer(&self, now: u64) -> Value {
         let g = self.lock();
-        let Some(last) = g.days.last() else {
+        let Some(d) = g.days.last() else {
             return json!({"ok": true, "team": TEAM, "ready": false, "time": now});
         };
         let brief = |d: &Value| json!({"day": d["day"], "rank": d["rank"], "teams": d["teams"], "credit": d["credit"]});
-        let mut v = last.clone();
-        let updated = v["time"].take();
-        v["updated"] = updated;
-        v["time"] = json!(now);
-        v["ok"] = json!(true);
-        v["team"] = json!(TEAM);
-        v["ready"] = json!(true);
-        v["first"] = brief(&g.days[0]);
-        v["history"] = g.days[g.days.len().saturating_sub(DAYS_SHOWN)..]
-            .iter()
-            .map(brief)
-            .collect();
-        v
+        let shown = &g.days[g.days.len().saturating_sub(DAYS_SHOWN)..];
+        json!({"ok": true, "team": TEAM, "ready": true, "time": now, "updated": d["time"], "rank": d["rank"],
+            "rank_recent": d["rank_recent"], "teams": d["teams"], "credit": d["credit"],
+            "recent_credit": d["recent_credit"], "gap_ahead": d["gap_ahead"], "created": d["created"],
+            "first": brief(&g.days[0]), "history": shown.iter().map(brief).collect::<Vec<_>>()})
     }
 }
 
@@ -448,84 +456,121 @@ mod tests {
     #[test]
     fn the_team_stands_where_its_credit_puts_it() {
         let s = standing(XML.as_bytes(), TEAM).unwrap();
-        assert_eq!(
-            s,
-            Standing {
-                rank: 2,
-                rank_recent: 1,
-                teams: 4,
-                credit: 11_572_720,
-                recent_credit: 905_425,
-                members: Some(24),
-                gap_ahead: Some(427_281)
-            }
-        );
+        let want = Standing {
+            rank: 2,
+            rank_recent: 1,
+            teams: 4,
+            credit: 11_504_327,
+            recent_credit: 910_075,
+            created: Some(1_795_981_784),
+            gap_ahead: Some(1_231_711),
+        };
+        assert_eq!(s, want);
         // first place has nobody ahead; a team that is not in the file has no standing; an entry that does not read is skipped
         assert_eq!(
             standing(XML.as_bytes(), 3).map(|s| (s.rank, s.gap_ahead)),
             Some((1, None))
         );
         assert_eq!(standing(XML.as_bytes(), 80), None);
-        assert_eq!(
-            standing(
-                b"<teams><team><id>79</id><total_credit>nan</total_credit></team></teams>",
-                TEAM
-            ),
-            None
-        );
+        let nan = b"<teams><team><id>79</id><total_credit>nan</total_credit></team></teams>";
+        assert_eq!(standing(nan, TEAM), None);
     }
 
-    #[test]
-    fn one_sample_a_day_is_kept_and_read_back() {
-        let dir = std::env::temp_dir().join(format!("goose-team-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let _ = std::fs::remove_file(dir.join(FILE));
-        let src: Source = ("http".into(), "127.0.0.1".into(), 9);
-        let t = TeamStats::default();
-        assert_eq!(t.due(1000), None, "off until watched");
-        assert_eq!(t.answer(1000)["ready"], json!(false));
-        t.watch(src.clone(), &dir);
-        let s = |rank| Standing {
+    fn sample(rank: u64) -> Standing {
+        Standing {
             rank,
             rank_recent: 1,
             teams: 80,
             credit: 100 * (90 - rank),
             recent_credit: 5,
-            members: None,
+            created: None,
             gap_ahead: Some(7),
-        };
+        }
+    }
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("goose-team-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn one_sample_a_day_is_kept_and_read_back() {
+        let dir = folder("days");
+        let src: Source = ("http".into(), "127.0.0.1".into(), 9);
+        let t = TeamStats::default();
+        assert_eq!(t.due(1000), None, "off until watched");
+        assert_eq!(t.answer(1000)["ready"], json!(false));
+        t.watch(src.clone(), &dir);
         let day = 86_400;
         assert!(t.due(day).is_some() && t.due(day + 1).is_none(), "one read at a time");
         t.done(day + 2, None);
-        assert!(
-            t.due(day + RETRY - 1).is_none() && t.due(day + RETRY).is_some(),
-            "a failed read is tried again later"
-        );
-        t.done(day + RETRY + 5, Some(s(31)));
+        let retry = t.due(day + RETRY - 1).is_none() && t.due(day + RETRY).is_some();
+        assert!(retry, "a failed read is tried again later");
+        t.done(day + RETRY + 5, Some(sample(31)));
         assert!(t.due(day + RETRY + KEEP - 1).is_none() && t.due(day + RETRY + KEEP).is_some());
-        t.done(day + RETRY + KEEP, Some(s(30))); // the same day: its sample is replaced
+        t.done(day + RETRY + KEEP, Some(sample(30))); // the same day: its sample is replaced
         assert!(t.due(3 * day).is_some());
-        t.done(3 * day, Some(s(9)));
+        t.done(3 * day, Some(sample(9)));
+        t.done(2 * day, Some(sample(50))); // a clock that went back a day changes nothing
         let again = TeamStats::default();
         again.watch(src, &dir);
         for t in [&t, &again] {
             let v = t.answer(3 * day + 60);
-            assert_eq!(
-                (
-                    v["ready"].clone(),
-                    v["rank"].clone(),
-                    v["teams"].clone(),
-                    v["updated"].clone()
-                ),
-                (json!(true), json!(9), json!(80), json!(3 * day))
+            let head = (
+                v["ready"].clone(),
+                v["rank"].clone(),
+                v["teams"].clone(),
+                v["updated"].clone(),
             );
+            assert_eq!(head, (json!(true), json!(9), json!(80), json!(3 * day)));
             assert_eq!(v["first"], json!({"day": 1, "rank": 30, "teams": 80, "credit": 6000}));
             assert_eq!(v["history"].as_array().unwrap().len(), 2, "{v}");
-            assert_eq!(
-                (v["time"].clone(), v["members"].clone(), v["gap_ahead"].clone()),
-                (json!(3 * day + 60), Value::Null, json!(7))
-            );
+            let rest = (v["time"].clone(), v["created"].clone(), v["gap_ahead"].clone());
+            assert_eq!(rest, (json!(3 * day + 60), Value::Null, json!(7)));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_samples_file_is_read_for_what_it_holds_and_many_days_are_trimmed() {
+        let dir = folder("damaged");
+        let src: Source = ("http".into(), "127.0.0.1".into(), 9);
+        let good = |day: u64| json!({"day": day, "time": day * 86_400, "rank": 40, "rank_recent": 3, "teams": 80, "credit": 1, "recent_credit": 1});
+        for text in ["not json", "{\"days\":[1,[],{\"day\":5},null]}", "{\"days\":7}"] {
+            std::fs::write(dir.join(FILE), text).unwrap();
+            let t = TeamStats::default();
+            t.watch(src.clone(), &dir);
+            assert_eq!(t.answer(9)["ready"], json!(false), "{text}");
+        }
+        // samples among rubbish are kept, in day order, and the answer lists the newest 30 with the first one apart
+        let mut days: Vec<Value> = (2..=40).rev().map(good).collect();
+        days.insert(3, json!("rubbish"));
+        std::fs::write(dir.join(FILE), json!({"days": days}).to_string()).unwrap();
+        let t = TeamStats::default();
+        t.watch(src, &dir);
+        let v = t.answer(9);
+        let h = v["history"].as_array().unwrap();
+        assert_eq!(
+            (
+                h.len(),
+                h[0]["day"].clone(),
+                h[29]["day"].clone(),
+                v["first"]["day"].clone()
+            ),
+            (30, json!(11), json!(40), json!(2))
+        );
+        // past the most samples kept, the oldest go and the first one stays
+        for day in 41..41 + DAYS_KEPT as u64 {
+            t.done(day * 86_400, Some(sample(9)));
+        }
+        let g = t.lock();
+        assert_eq!(
+            (g.days.len(), g.days[0]["day"].clone(), g.days[1]["day"].clone()),
+            (DAYS_KEPT, json!(2), json!(42))
+        );
+        drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

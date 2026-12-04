@@ -551,17 +551,17 @@ fn the_team_call_serves_what_the_pool_read_and_never_makes_a_caller_wait() {
     let (site, asked) = stats_site((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect());
     let d2 = dir("team-again");
     let again = pool_node(&d2, NetLimits::default());
-    again.team.watch(("http".into(), "127.0.0.1".into(), site), &d);
+    again.team.watch(("http".into(), "127.0.0.1".into(), site), &d2);
     let v = team_call_until(again.port(), true);
-    assert_eq!((v["rank"].clone(), v["teams"].clone(), v["credit"].clone()), (json!(2), json!(4), json!(11_572_720)), "{v}");
-    assert_eq!((v["members"].clone(), v["gap_ahead"].clone(), v["rank_recent"].clone()), (json!(24), json!(427_281), json!(1)), "{v}");
+    assert_eq!((v["rank"].clone(), v["teams"].clone(), v["credit"].clone()), (json!(2), json!(4), json!(11_504_327)), "{v}");
+    assert_eq!((v["created"].clone(), v["gap_ahead"].clone(), v["rank_recent"].clone()), (json!(1_795_981_784u64), json!(1_231_711), json!(1)), "{v}");
     assert_eq!(v["history"].as_array().map(Vec::len), Some(1), "{v}");
     assert_eq!(v["first"]["rank"], json!(2));
     for _ in 0..5 {
         team_call_until(again.port(), true);
     }
     assert_eq!(asked.load(Ordering::SeqCst), 1, "the file is read once and kept");
-    assert!(d.join("team.json").exists(), "the day's sample is written down");
+    assert!(d2.join("team.json").exists() && !d.join("team.json").exists(), "the day's sample is written down");
     n.stop();
     again.stop();
     let _ = std::fs::remove_dir_all(&d);

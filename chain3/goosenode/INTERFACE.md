@@ -244,8 +244,9 @@ answer is kept for 15 s. It changes no rule of the chain.
 **Rust node addition:** `GET /pool/team` (pool mode only, 404 otherwise; read-only; answers to web pages too)
 answers where Kessler@Home team 79 (GOOSECOIN) stands: `team` (79), `ready` (false until the pool has read the
 numbers; then the rest), `time`, `updated` (when the pool last read them), `rank` (by total credit, 1 is the
-most), `rank_recent` (by recent average credit), `teams` (how many there are), `credit`, `recent_credit`
-(whole credit), `members` and `gap_ahead` (credit the team one place up has more; both may be null), `first`
+most; teams with the same credit share a place), `rank_recent` (by recent average credit), `teams` (how many
+there are), `credit`, `recent_credit` (whole credit), `gap_ahead` (credit the team one place up has more; null
+in first place), `created` (when the team was made, as the file says; may be null), `first`
 (the pool's first sample) and `history` (its newest 30 daily samples, oldest first), each `{day, rank, teams,
 credit}` with `day` the UTC day number. The pool of the public network reads the project's public statistics
 file (`/stats/team.gz`) itself, on a thread of its own and at most once an hour while someone asks (again after
