@@ -1242,6 +1242,8 @@ impl Backend {
             .as_ref()
             .map(|p| p.user_name.clone())
             .filter(|n| !n.is_empty() && signed);
+        // the team the client itself reports, for a run that has tried no join (a restart with the account signed in)
+        let client_team = sc.kessler.as_ref().map(|p| p.team_name.clone());
         drop(sc);
         // a job that failed after the account was handed over (BOINC slow to answer) is not a failed account
         let account = match a.phase {
@@ -1250,9 +1252,10 @@ impl Backend {
             "failed" => "failed",
             _ => "none",
         };
-        let team = match (account, a.team_joined) {
-            ("signed in", Some(false)) => "not joined",
-            ("signed in", Some(true)) => "joined",
+        let team = match (account, a.team_joined, client_team) {
+            ("signed in", Some(false), _) => "not joined",
+            ("signed in", Some(true), _) => "joined",
+            ("signed in", None, Some(t)) => team_from_client(&t),
             _ => "unknown",
         };
         let mut note = a.note.clone();
@@ -2157,5 +2160,31 @@ mod words_tests {
             assert!(!w.contains("E_"), "{w}");
         }
         assert_eq!(refusal_words("E_NEW_THING"), "the node refused it (E_NEW_THING)");
+    }
+}
+
+/// `science.status`'s `team_state` read from the team name the BOINC client reports for Kessler@Home. A run
+/// that has tried no join reads it here, so the Science screen does not wait on a join that never comes (#38).
+fn team_from_client(team_name: &str) -> &'static str {
+    let t = team_name.trim();
+    if t.is_empty() {
+        "unknown" // the client has not heard from the project yet: it says nothing either way
+    } else if t.eq_ignore_ascii_case(crate::kessler::TEAM_NAME) {
+        "joined"
+    } else {
+        "not joined"
+    }
+}
+
+#[cfg(test)]
+mod team_state_tests {
+    use super::team_from_client;
+
+    #[test]
+    fn the_team_the_client_reports_decides_when_no_join_was_tried() {
+        assert_eq!(team_from_client("GOOSECOIN"), "joined");
+        assert_eq!(team_from_client(" goosecoin "), "joined");
+        assert_eq!(team_from_client("Another team"), "not joined");
+        assert_eq!(team_from_client(""), "unknown");
     }
 }
