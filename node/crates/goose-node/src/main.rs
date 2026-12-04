@@ -385,6 +385,10 @@ fn run(a: &Args, plan: Plan) -> Result<i32, Usage> {
             return Ok(2);
         }
         log::info(&format!("the goose pool {name} is open on /pool/"));
+        // the public pool also tells where Kessler@Home team 79 stands (GET /pool/team); test chains ask nobody
+        if a.net.as_deref() == Some("goosecoin-3") {
+            node.team.watch(("https".into(), "kesslerathome.org".into(), 443), &data.join("pool"));
+        }
     }
     let threads = a.threads as usize;
     let started = (|| {

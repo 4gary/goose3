@@ -617,6 +617,11 @@ fn pool_stats(n: &Arc<Node>, req: &Request) -> Ans {
     mining::pool_stats(n)
 }
 
+fn pool_team(n: &Arc<Node>, req: &Request) -> Ans {
+    no_args(req)?;
+    Ok(mining::pool_team(n))
+}
+
 fn pool_work(n: &Arc<Node>, req: &Request) -> Ans {
     let a = q(req, &["session"])?;
     let s = mining::session_text(&Value::String(a["session"].clone()), "session", 64)?;
@@ -700,6 +705,12 @@ pub fn all(l: &NetLimits) -> Vec<Route> {
         {
             // read-only numbers for web pages (the website, MiningBoard): a page may read them
             let mut x = pool(r("GET", "/pool/stats", pool_stats, 0));
+            x.cors = true;
+            x
+        },
+        {
+            // where Kessler@Home team 79 stands: read by wallets and web pages, so that none asks Kessler itself
+            let mut x = pool(r("GET", "/pool/team", pool_team, 0));
             x.cors = true;
             x
         },

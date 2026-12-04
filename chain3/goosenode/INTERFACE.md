@@ -241,6 +241,19 @@ most shares: for each `shares`, `blocks` and `active_seconds` as `{day, week, al
 the table `miner_days` in the pool's file (made when missing; the Python reference does not read it), and the
 answer is kept for 15 s. It changes no rule of the chain.
 
+**Rust node addition:** `GET /pool/team` (pool mode only, 404 otherwise; read-only; answers to web pages too)
+answers where Kessler@Home team 79 (GOOSECOIN) stands: `team` (79), `ready` (false until the pool has read the
+numbers; then the rest), `time`, `updated` (when the pool last read them), `rank` (by total credit, 1 is the
+most; teams with the same credit share a place), `rank_recent` (by recent average credit), `teams` (how many
+there are), `credit`, `recent_credit` (whole credit), `gap_ahead` (credit the team one place up has more; null
+in first place), `created` (when the team was made, as the file says; may be null), `first`
+(the pool's first sample) and `history` (its newest 30 daily samples, oldest first), each `{day, rank, teams,
+credit}` with `day` the UTC day number. The pool of the public network reads the project's public statistics
+file (`/stats/team.gz`) itself, on a thread of its own and at most once an hour while someone asks (again after
+10 minutes when a read failed), and keeps one sample a UTC day in `team.json` in its folder; a pool of a test
+chain asks nobody and answers `ready` false. Wallets and web pages read this call and never ask the statistics
+site themselves. Only numbers are taken from the file. It changes no rule of the chain.
+
 ## 5. The node's own controls (`/local/`), 07 §8
 
 Answered only to requests that (a) come from the same machine, (b) carry the header

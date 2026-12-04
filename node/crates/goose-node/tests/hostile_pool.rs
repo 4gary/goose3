@@ -492,6 +492,82 @@ fn the_client_tells_a_request_never_sent_from_one_sent_and_not_answered() {
     assert!(e.sent, "{e}");
 }
 
+/// A stand-in for the statistics site: answers every request with `body` and counts the requests.
+fn stats_site(body: Vec<u8>) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (port, asked) = (l.local_addr().unwrap().port(), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+    let n = asked.clone();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut buf = [0u8; 2048];
+            let got = s.read(&mut buf).unwrap_or(0);
+            if String::from_utf8_lossy(&buf[..got]).starts_with("GET /stats/team.gz HTTP/1.1\r\n") {
+                n.fetch_add(1, Ordering::SeqCst);
+            }
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
+        }
+    });
+    (port, asked)
+}
+
+fn team_call_until(port: u16, ready: bool) -> Value {
+    for _ in 0..200 {
+        let (st, v) = call(port, "GET", "/pool/team", None);
+        assert_eq!((st, v["ok"].clone(), v["team"].clone()), (200, json!(true), json!(79)), "{v}");
+        if v["ready"] == json!(ready) {
+            return v;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the team call never read ready = {ready}");
+}
+
+#[test]
+fn the_team_call_serves_what_the_pool_read_and_never_makes_a_caller_wait() {
+    let d = dir("team");
+    let n = pool_node(&d, NetLimits::default());
+    let port = n.port();
+    // not watching: nothing is asked of anybody, and the answer says so
+    let (st, v) = call(port, "GET", "/pool/team", None);
+    assert_eq!((st, v["ready"].clone()), (200, json!(false)), "{v}");
+    let (st, _) = call(port, "GET", "/pool/team?x=1", None);
+    assert_eq!(st, 400, "no arguments");
+    // a statistics site that answers rubbish: the pool stays as it was and keeps answering
+    let (site, asked) = stats_site(b"<html>log in</html>".to_vec());
+    n.team.watch(("http".into(), "127.0.0.1".into(), site), &d);
+    for _ in 0..200 {
+        team_call_until(port, false);
+        if asked.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    team_call_until(port, false);
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "a failed read is not tried again at once");
+    // the real file (packed): the team's place, read once however often the call is made
+    let hex = include_str!("data/team.dynamic.hex").trim();
+    let (site, asked) = stats_site((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect());
+    let d2 = dir("team-again");
+    let again = pool_node(&d2, NetLimits::default());
+    again.team.watch(("http".into(), "127.0.0.1".into(), site), &d2);
+    let v = team_call_until(again.port(), true);
+    assert_eq!((v["rank"].clone(), v["teams"].clone(), v["credit"].clone()), (json!(2), json!(4), json!(11_504_327)), "{v}");
+    assert_eq!((v["created"].clone(), v["gap_ahead"].clone(), v["rank_recent"].clone()), (json!(1_795_981_784u64), json!(1_231_711), json!(1)), "{v}");
+    assert_eq!(v["history"].as_array().map(Vec::len), Some(1), "{v}");
+    assert_eq!(v["first"]["rank"], json!(2));
+    for _ in 0..5 {
+        team_call_until(again.port(), true);
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "the file is read once and kept");
+    assert!(d2.join("team.json").exists() && !d.join("team.json").exists(), "the day's sample is written down");
+    n.stop();
+    again.stop();
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&d2);
+}
+
 #[test]
 fn the_stats_call_answers_the_miners_numbers_to_a_web_page() {
     let d = dir("stats");

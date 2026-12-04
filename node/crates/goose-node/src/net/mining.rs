@@ -692,6 +692,24 @@ pub fn pool_stats(n: &Arc<Node>) -> W<(u16, Value)> {
     Ok((200, v))
 }
 
+/// `GET /pool/team` (Rust node addition, read-only): where Kessler@Home team 79 stands (mine/team.rs). The
+/// answer is what the pool has; when a read of the statistics file is due it starts on a thread of its own,
+/// so no caller ever waits for the statistics site.
+pub fn pool_team(n: &Arc<Node>) -> (u16, Value) {
+    let now = n.clock.now();
+    if let Some(source) = n.team.due(now) {
+        let me = n.clone();
+        let read = move || {
+            let got = std::panic::catch_unwind(|| crate::mine::team::read(&source, &me.lim)).unwrap_or(None);
+            me.team.done(me.clock.now(), got);
+        };
+        if std::thread::Builder::new().name("team-stats".into()).spawn(read).is_err() {
+            n.team.done(now, None);
+        }
+    }
+    (200, n.team.answer(now))
+}
+
 pub fn pool_hello(n: &Arc<Node>, a: &Map<String, Value>, peer: &str) -> W<(u16, Value)> {
     let h = read_hello(a)?;
     let peer = peer_key(peer);
