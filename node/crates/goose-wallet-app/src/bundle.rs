@@ -632,9 +632,9 @@ mod tests {
         if let Some(pidfile) = me {
             let mut cmd = Command::new(&setpriv);
             cmd.args(["--pdeathsig", "KILL", "--"]).arg(&sleep).arg("300");
-            let child = std::thread::spawn(move || job::spawn(cmd, true)).join().unwrap().unwrap();
+            let mut child = std::thread::spawn(move || job::spawn(cmd, true)).join().unwrap().unwrap();
             std::fs::write(&pidfile, child.id().to_string()).unwrap();
-            std::thread::sleep(Duration::from_secs(300));
+            let _ = child.wait(); // this "wallet" is killed while it waits here
             return;
         }
         let dir = temp("pdeath");
@@ -686,7 +686,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("boinc.exe"), b"not boinc").unwrap();
         std::fs::write(dir.join("boinccmd.exe"), b"not boinccmd").unwrap();
-        let b = Bundle { boinc: dir.join("boinc.exe"), boinccmd: dir.join("boinccmd.exe"), data: dir.join("data"), check: true };
+        let b = Bundle::find_checked_for_test(dir.join("boinc.exe"), dir.join("boinccmd.exe"), dir.join("data"));
         assert!(b.verify().unwrap_err().contains("not the BOINC file"));
         assert!(b.start().is_err());
         assert!(!dir.join("data").exists(), "nothing is written for a client that will not run");
