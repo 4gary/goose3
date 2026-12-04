@@ -15,6 +15,10 @@ pub const DAY: u64 = 86_400;
 /// The most blocks one answer reads (a day is 2,880 blocks of 30 s; this leaves room for a faster chain).
 pub const MAX_BLOCKS: u64 = 10_000;
 
+/// The most bytes of blocks one answer reads: the scan runs on the core thread, so it is bounded by
+/// bytes, not only by blocks (a block body can be large). A day that does not fit is `complete: false`.
+pub const MAX_BYTES: usize = 64 << 20;
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ChainDay {
     pub blocks: u64,
@@ -32,8 +36,9 @@ pub fn day(core: &Core, now: u64) -> Result<ChainDay, Fault> {
     let mut d = ChainDay { complete: true, ..ChainDay::default() };
     let mut seen: HashSet<Addr> = HashSet::new();
     let mut h = core.tip.height;
+    let mut bytes = 0usize;
     while h > core.g0 {
-        if d.blocks >= MAX_BLOCKS {
+        if d.blocks >= MAX_BLOCKS || bytes > MAX_BYTES {
             d.complete = false;
             break;
         }
@@ -42,6 +47,7 @@ pub fn day(core: &Core, now: u64) -> Result<ChainDay, Fault> {
             d.complete = false; // a body that was dropped: the day is not whole
             break;
         };
+        bytes += raw.len();
         let Ok((hdr, body)) = decode_block(&core.params, &raw) else {
             return Err(Fault(format!("the block at height {h} cannot be read")));
         };

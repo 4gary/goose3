@@ -374,14 +374,22 @@ const STATS_CACHE: u64 = 20;
 fn api_stats(n: &Arc<Node>, req: &Request) -> Ans {
     no_args(req)?;
     let now = n.clock.now();
-    if let Some((t, v)) = n.stats_cache.lock().unwrap().as_ref() {
+    let cached = n.stats_cache.lock().unwrap().clone();
+    if let Some((t, v)) = &cached {
         if now >= *t && now - *t < STATS_CACHE {
             return Ok((200, v.clone()));
         }
     }
-    let day = n.run(Class::Reads, move |c| crate::chainstats::day(c, now))?;
-    let tip = n.tip();
-    let p = &n.params;
+    // one scan at a time: while one runs, the others get the last answer (or `busy` when there is none)
+    let Ok(_one) = n.stats_busy.try_lock() else {
+        return match cached {
+            Some((_, v)) => Ok((200, v)),
+            None => Err(Refused::new("busy", "the numbers are being made, try again", 503)),
+        };
+    };
+    // the day and the tip's numbers are read in one job, from the same tip
+    let p = n.params.clone();
+    let (day, tip) = n.run(Class::Reads, move |c| Ok((crate::chainstats::day(c, now)?, c.tip.clone())))?;
     let burned_all = tip.state.get(&goose_rules::hash::BURN).balance;
     let mut d = Map::new();
     d.insert("ok".into(), json!(true));

@@ -127,6 +127,8 @@ pub struct Node {
     pub pool_mode: AtomicBool,
     /// The last answer of `GET /api/stats` and its time (kept for a few seconds).
     pub stats_cache: Mutex<Option<(u64, Value)>>,
+    /// Held while one `GET /api/stats` scan runs, so that a flood starts one scan, not many.
+    pub stats_busy: Mutex<()>,
 }
 
 /// INTERFACE §2: SHA3-256("goosecoin|versions|" || u32(count) || count x (u64 height || u16 version)).
@@ -283,6 +285,7 @@ impl Node {
             mining_io_stop: AtomicBool::new(false),
             pool_mode: AtomicBool::new(false),
             stats_cache: Mutex::new(None),
+            stats_busy: Mutex::new(()),
             params,
             lim,
         });
