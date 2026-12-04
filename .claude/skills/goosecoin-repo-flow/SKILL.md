@@ -11,7 +11,9 @@ If you can't name the issue a change belongs to, stop and make the issue first.
 ## Watchdog: tell g when things get crazy
 
 g wants to hear it from you, early and plainly, when the repo is getting messy. Run
-`python health.py <owner/repo>` (read-only; `--json` for data; thresholds in `thresholds.json`):
+`python health.py <owner/repo>` (read-only; `--json` for data; thresholds in `thresholds.json`).
+It reads GitHub only through the REST API (`gh api`, or plain HTTPS when gh is missing or blocked), so it also
+works in cloud sessions where `gh pr list` is blocked. Exit 3 / UNKNOWN means it could not read GitHub at all:
 
 - **When:** at the start of every GOOSECOIN session, before opening a PR, before merging, after a merge
   burst, and whenever g asks "status" or "how's it going".

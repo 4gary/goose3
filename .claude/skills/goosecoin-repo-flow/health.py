@@ -2,10 +2,14 @@
 """GOOSECOIN repo health: is too much going on, is the flow being followed, do the numbers add up?
 
 Read-only. Usage: python health.py owner/repo [--ops owner/goose3-ops] [--json]
+Talks to GitHub only through its REST API (GraphQL, and so `gh pr list`, is blocked in cloud sessions):
+`gh api` when gh works, else plain HTTPS with GH_TOKEN / GITHUB_TOKEN if set (unauthenticated works for public
+repos, 60 calls an hour). Set HEALTH_NO_GH=1 to skip gh.
+Exit code 3: GitHub could not be read, nothing was checked.
 Exit code: 0 green, 1 yellow (warnings), 2 red (stop items).
 Thresholds live in thresholds.json next to this file: WARN at the first number, STOP at the second.
 """
-import base64, datetime as dt, json, os, re, subprocess, sys
+import base64, datetime as dt, json, os, re, subprocess, sys, urllib.error, urllib.request
 from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,15 +20,59 @@ VER = re.compile(r"\b(\d+\.\d+\.\d+)\b")
 findings = []  # (level, group, text)
 
 
-def gh(*args, default=None):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
-    if r.returncode != 0:
-        return None
-    out = r.stdout.strip()
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.I)
+_use_gh = os.environ.get("HEALTH_NO_GH") != "1"
+
+
+def rest(path):
+    """GET one REST API path ("repos/o/r/pulls?state=open"). Parsed JSON, or None if it can't be read."""
+    global _use_gh
+    if _use_gh:
+        try:
+            r = subprocess.run(["gh", "api", path], capture_output=True, text=True, encoding="utf-8")
+            if r.returncode == 0:
+                return json.loads(r.stdout or "null")
+            if "404" in r.stderr or "Not Found" in r.stderr:
+                return None
+        except (OSError, json.JSONDecodeError):
+            pass
+        _use_gh = False  # gh missing or blocked: use plain HTTPS from here on
+    req = urllib.request.Request("https://api.github.com/" + path, headers={
+        "Accept": "application/vnd.github+json", "User-Agent": "goose-repo-health",
+        "X-GitHub-Api-Version": "2022-11-28"})
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
     try:
-        return json.loads(out) if out[:1] in "[{" else out
-    except json.JSONDecodeError:
-        return out
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, json.JSONDecodeError):
+        return None
+
+
+def rest_all(path, pages=5):
+    """GET every page of a list endpoint (100 per page). None if the first page can't be read."""
+    out, sep = [], "&" if "?" in path else "?"
+    for page in range(1, pages + 1):
+        got = rest(f"{path}{sep}per_page=100&page={page}")
+        if got is None:
+            return None if page == 1 else out
+        out += got
+        if len(got) < 100:
+            break
+    return out
+
+
+def pr_shape(p, files=None, reviews=None):
+    """REST pull request -> the fields the checks below use."""
+    body = p.get("body") or ""
+    return {"number": p["number"], "title": p["title"], "body": body,
+            "headRefName": p["head"]["ref"], "baseRefName": p["base"]["ref"],
+            "createdAt": p["created_at"], "mergedAt": p.get("merged_at"), "labels": p.get("labels", []),
+            "files": [{"path": f["filename"], "additions": f["additions"], "deletions": f["deletions"]}
+                      for f in files or []],
+            "closingIssuesReferences": [{"number": int(n)} for n in CLOSES.findall(body)],
+            "reviews": reviews or []}
 
 
 def when(s):
@@ -67,8 +115,9 @@ def reviewed(pr):
 
 
 def file_text(repo, path, ref="main"):
-    c = gh("api", f"repos/{repo}/contents/{path}?ref={ref}", "--jq", ".content")
-    return base64.b64decode(c).decode("utf-8", "replace") if isinstance(c, str) and c else None
+    c = rest(f"repos/{repo}/contents/{path}?ref={ref}")
+    c = c.get("content") if isinstance(c, dict) else None
+    return base64.b64decode(c).decode("utf-8", "replace") if c else None
 
 
 def main():
@@ -77,22 +126,22 @@ def main():
     repo = sys.argv[1]
     ops = sys.argv[sys.argv.index("--ops") + 1] if "--ops" in sys.argv else f"{repo.split('/')[0]}/goose3-ops"
     as_json = "--json" in sys.argv
-    if gh("repo", "view", repo, "--json", "name") is None:
+    if not isinstance(rest(f"repos/{repo}"), dict):
         print(f"Repo health for {repo}: UNKNOWN. The health check could not read GitHub "
-              "(wrong repo name, not signed in to gh, or rate limited). Nothing was checked.")
+              "(wrong repo name, no network, or rate limited). Nothing was checked.")
         sys.exit(3)
     start = when(TH.get("flow_start"))
 
-    open_prs = gh("pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json",
-                  "number,title,body,headRefName,baseRefName,createdAt,labels,additions,deletions,files,"
-                  "closingIssuesReferences,isDraft")
-    merged = gh("pr", "list", "-R", repo, "--state", "merged", "--limit", "100", "--json",
-                "number,title,body,headRefName,createdAt,mergedAt,reviews,closingIssuesReferences")
-    if open_prs is None or merged is None:
+    raw_open = rest_all(f"repos/{repo}/pulls?state=open")
+    raw_closed = rest(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100")
+    if raw_open is None or raw_closed is None:
         print(f"Repo health for {repo}: UNKNOWN. Could not read its pull requests. Nothing was checked.")
         sys.exit(3)
-    branches = gh("api", "--paginate", f"repos/{repo}/branches?per_page=100", "--jq", ".[].name", default="")
-    branches = [b for b in branches.splitlines() if b] if isinstance(branches, str) else []
+    open_prs = [pr_shape(p, rest_all(f"repos/{repo}/pulls/{p['number']}/files") or []) for p in raw_open]
+    merged = sorted((pr_shape(p) for p in raw_closed if p.get("merged_at")),
+                    key=lambda m: m["mergedAt"], reverse=True)
+    branches = [b["name"] for b in rest_all(f"repos/{repo}/branches") or []]
+    open_issues = rest_all(f"repos/{repo}/issues?state=open") or []  # includes open PRs
 
     # ---------- 1. Too much going on ----------
     G = "Too much going on"
@@ -111,13 +160,11 @@ def main():
     stale = [b for b in branches if b not in keep and b not in open_heads]
     grade(len(stale), TH["stale_branches"], G,
           f"{len(stale)} branches with no open PR: {', '.join(stale[:5])}{' ...' if len(stale) > 5 else ''}")
-    for kind in ("issue", "pr"):
-        waiting = gh(kind, "list", "-R", repo, "--state", "open", "--label", "needs-g", "--json", "number,title,createdAt",
-                     default=[]) or []
-        for w in waiting:
-            age = (NOW - when(w["createdAt"])).days
+    for w in open_issues:
+        if any(l["name"] == "needs-g" for l in w.get("labels", [])):
+            age = (NOW - when(w["created_at"])).days
             grade(age, TH["needs_g_age_days"], G, f"#{w['number']} has waited {age} days for g: {w['title'][:60]}")
-    plans = gh("api", f"repos/{ops}/contents/plans", default=None)
+    plans = rest(f"repos/{ops}/contents/plans")
     if isinstance(plans, list):
         busy = []
         for d in plans:
@@ -153,6 +200,9 @@ def main():
             add("WARN", G, f"PR #{n_} says 'do not merge' only in its title. Add the do-not-merge label so it really can't.")
     week = [m for m in merged if NOW - when(m["mergedAt"]) < dt.timedelta(days=7)
             and (start is None or when(m["mergedAt"]) >= start)]
+    for m in week:  # REST lists reviews per PR: only ask when the body doesn't already record one
+        if not reviewed(m):
+            m["reviews"] = rest(f"repos/{repo}/pulls/{m['number']}/reviews") or []
     unrev = [m for m in week if not reviewed(m)]
     grade(len(unrev), TH["unreviewed_merges_7d"], G,
           f"{len(unrev)} of {len(week)} merges this week had no review: " + ", ".join(f"#{m['number']}" for m in unrev[:8]))
@@ -175,8 +225,8 @@ def main():
         if mv:
             main_ver = mv.group(1)
             break
-    rel = gh("release", "list", "-R", repo, "--limit", "1", "--json", "tagName", default=[]) or []
-    tag_ver = (VER.search(rel[0]["tagName"]).group(1) if rel and VER.search(rel[0]["tagName"]) else None)
+    rel = rest(f"repos/{repo}/releases?per_page=1") or []
+    tag_ver = (VER.search(rel[0]["tag_name"]).group(1) if rel and VER.search(rel[0]["tag_name"]) else None)
     cl = file_text(repo, "CHANGELOG.md") or ""
     head = re.search(r"^##\s+(.+)$", cl, re.M)
     cl_ver = VER.search(head.group(1)).group(1) if head and VER.search(head.group(1)) else None
@@ -207,16 +257,15 @@ def main():
             code = [f for f in files if not is_doc(f)]
             if code:
                 add("WARN", G, f"PR #{p['number']} says docs only but changes {len(code)} other files, e.g. {code[0]}.")
+    still_open = {i["number"] for i in open_issues}
     for m in week:
         for i in m.get("closingIssuesReferences") or []:
-            st = gh("issue", "view", str(i["number"]), "-R", repo, "--json", "state", "--jq", ".state", default="")
-            if st == "OPEN":
+            if i["number"] in still_open:
                 add("WARN", G, f"#{m['number']} merged to close issue #{i['number']}, but that issue is still open.")
-    runs = gh("run", "list", "-R", repo, "--branch", "main", "--limit", "30", "--json",
-              "workflowName,conclusion,status", default=[]) or []
+    runs = (rest(f"repos/{repo}/actions/runs?branch=main&per_page=30") or {}).get("workflow_runs", [])
     latest = {}
     for r in runs:
-        latest.setdefault(r["workflowName"], r)
+        latest.setdefault(r["name"], r)
     for wf, r in latest.items():
         if r.get("conclusion") == "failure":
             add("STOP", G, f"main is red: the latest '{wf}' run failed. Fix main before merging anything else.")
