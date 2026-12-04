@@ -100,7 +100,7 @@ BOINC's own command-line tool (`boinccmd`, which finds that BOINC's password its
 - **"bundled"**: the BOINC client the wallet runs as its own. Windows: it comes with the wallet (`boinc.exe`
   and `boinccmd.exe` sit in the `boinc` folder beside the wallet, and the wallet checks them against their
   known hashes before it runs them). Linux: the distribution's own client (`/usr/bin/boinc`, else
-  `/usr/bin/boinc_client` or `/usr/local/bin/boinc`), run only if it is a regular file owned by root that
+  `/usr/bin/boinc_client`), run only if it is a regular file owned by root that
   nobody else can write, started through `setpriv --pdeathsig KILL` so that it ends when the wallet does,
   even if the wallet is killed (without `setpriv` there is no own client: "installed" below). It has its own
   data folder (Linux: `$XDG_DATA_HOME/GOOSECOIN-3/science`, else `~/.local/share/GOOSECOIN-3/science`) and

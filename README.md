@@ -23,7 +23,8 @@ its coins have no value.
 
 You need Rust (stable), cmake and a C/C++ compiler. On Linux the wallet app also needs the WebKitGTK and GTK 3
 development files (`libwebkit2gtk-4.1-dev libgtk-3-dev` on Debian and Ubuntu). RandomX and ML-DSA-44 are built from
-pinned source in `node/vendor` (git submodules, checked against `node/vendor/PINS`).
+pinned source in `node/vendor` (git submodules, checked against `node/vendor/PINS`). On Linux,
+[docs/LINUX.md](docs/LINUX.md) has the package command for each distribution and what GPU science needs.
 
     git clone --recurse-submodules https://github.com/4gary/goose3
     cd goose3/node

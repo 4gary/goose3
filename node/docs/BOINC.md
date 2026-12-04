@@ -58,12 +58,12 @@ and refuses a folder that does not match. The wallet itself checks both programs
 
 ## Linux: the distribution's client
 
-The wallet runs the BOINC client of the PC's own package (`boinc-client` on Debian, Ubuntu and Fedora, `boinc`
-on Arch), the same way the Windows wallet runs its bundled one. The package's service is not used and never
+The wallet runs the BOINC client of the PC's own package (`boinc-client` on Debian, Ubuntu, Fedora and openSUSE,
+`boinc-nox` on Arch), the same way the Windows wallet runs its bundled one. The package's service is not used and never
 touched; it may run beside the wallet's client (the wallet starts its own with `--allow_multiple_clients`, in
 its own folder and on its own port).
 
-- **Which file.** `/usr/bin/boinc`, else `/usr/bin/boinc_client`, else `/usr/local/bin/boinc`. Every
+- **Which file.** `/usr/bin/boinc`, else `/usr/bin/boinc_client` (`/usr/local/bin` is not looked in). Every
   distribution builds its own client, so there is no hash to pin (the SHA-256 pin is Windows only). Instead the
   wallet runs the file only if it is a regular file (a link is judged by its target) owned by root that neither
   its group nor anyone else can write, and checks that again before every start. Whoever can replace such a

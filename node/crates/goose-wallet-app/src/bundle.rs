@@ -5,7 +5,7 @@
 //!   beside the wallet. The wallet runs them only if both are exactly the pinned official BOINC files (SHA-256,
 //!   `node/tools/boinc-pins.json`), checked again just before every start.
 //! - Linux: the wallet ships no BOINC; it runs the one the distribution installed (`/usr/bin/boinc`, else
-//!   `/usr/bin/boinc_client` or `/usr/local/bin/boinc`). Every distribution builds its own, so there is no pin
+//!   `/usr/bin/boinc_client`). Every distribution builds its own, so there is no pin
 //!   to compare with. The wallet runs the file only if it is a regular file owned by root that neither its group
 //!   nor anyone else can write (checked again just before every start): whoever could swap such a file is
 //!   already root. The package is used as a program, never as the service it also sets up.
