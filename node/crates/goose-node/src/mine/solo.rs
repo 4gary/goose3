@@ -109,7 +109,9 @@ impl SoloMining {
             blk.extend_from_slice(&nonce.to_le_bytes());
             blk.extend_from_slice(b);
             let res = core.offer_block(&None, &blk, now)?;
-            self.found += 1;
+            if res.status == "accepted" {
+                self.found += 1; // only a block the node took counts as found
+            }
             self.last = Some((res.status, res.code.clone()));
             if res.status != "accepted" && res.status != "known" {
                 log::error(&format!(
