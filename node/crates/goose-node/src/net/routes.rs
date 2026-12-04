@@ -565,6 +565,11 @@ fn pool_info(n: &Arc<Node>, req: &Request) -> Ans {
     }
 }
 
+fn pool_stats(n: &Arc<Node>, req: &Request) -> Ans {
+    no_args(req)?;
+    mining::pool_stats(n)
+}
+
 fn pool_work(n: &Arc<Node>, req: &Request) -> Ans {
     let a = q(req, &["session"])?;
     let s = mining::session_text(&Value::String(a["session"].clone()), "session", 64)?;
@@ -644,6 +649,12 @@ pub fn all(l: &NetLimits) -> Vec<Route> {
     };
     let pools = vec![
         pool(r("GET", "/pool/info", pool_info, 0)),
+        {
+            // read-only numbers for web pages (the website, MiningBoard): a page may read them
+            let mut x = pool(r("GET", "/pool/stats", pool_stats, 0));
+            x.cors = true;
+            x
+        },
         pool(r("POST", "/pool/hello", pool_hello, l.body_small)),
         pool(r("GET", "/pool/work", pool_work, 0)),
         pool(r("POST", "/pool/share", pool_share, l.body_small)),

@@ -229,6 +229,17 @@ Only on a node started as a pool.
 name, which a sign-in signs) and `share_work`. A wallet with no node of its own (the Mini) learns the
 name there before it signs in.
 
+**Rust node addition:** `GET /pool/stats` (pool mode only, 404 otherwise; read-only; answers to web pages too)
+answers the pool's numbers: `coin` ("GOOSE"), `name`, `time`, and `pool` with `hashrate` (H/s, a number),
+`miners` (addresses with shares in the window, a number), `sessions`, `miners_all_time`, `window_shares`,
+`blocks_found` and `shares` and `blocks` as `{day, week, all}`. `miners` lists up to 200 addresses with the
+most shares: for each `shares`, `blocks` and `active_seconds` as `{day, week, all}`, `uptime` as
+`{day, week}` (a fraction from 0 to 1) and `last_share`. "day" is the UTC day so far, "week" the last
+7 UTC days with today. Time at work counts the gap between two shares of an address (all its sessions together) when it is at most 120 s.
+`pool.hashrate` and `pool.miners` keep the names MiningBoard's listing format asks for. The numbers come from
+the table `miner_days` in the pool's file (made when missing; the Python reference does not read it), and the
+answer is kept for 15 s. It changes no rule of the chain.
+
 ## 5. The node's own controls (`/local/`), 07 §8
 
 Answered only to requests that (a) come from the same machine, (b) carry the header

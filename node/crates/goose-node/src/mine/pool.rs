@@ -20,7 +20,7 @@ use goose_rules::hash::{address_of, is_reserved, Addr, Hash};
 use goose_rules::params::Params;
 use goose_rules::pow::work_of_target;
 
-use super::poolstore::PoolStore;
+use super::poolstore::{PoolStore, StatsReader};
 use super::rx::Checker;
 use crate::core::Core;
 use crate::net::guard::log;
@@ -141,6 +141,17 @@ pub struct Work {
     pub height: u64,
 }
 
+/// A gap between two shares of a session longer than this is not counted as time at work.
+pub const ACTIVE_GAP: u64 = 120;
+
+/// Addresses whose last share time is kept in memory (cleared when full: a miner then loses one gap).
+const ADDR_LAST_MAX: usize = 10_000;
+
+pub const STATS_CACHE: u64 = 15;
+
+/// The most miners `/pool/stats` lists (those with the most shares).
+pub const STATS_MINERS: usize = 200;
+
 pub struct Status {
     pub members: usize,
     pub shares: usize,
@@ -235,6 +246,9 @@ pub struct Pool {
     pub template_faults: u64,
     pub hashes: u64,
     heard: bool,
+    /// The last answer of `/pool/stats` and its time: asked again within STATS_CACHE seconds, it is reused.
+    pub stats_cache: Option<(u64, Value)>,
+    addr_last: HashMap<Addr, u64>,
 }
 
 fn random_bits(n: usize) -> Vec<u8> {
@@ -299,6 +313,8 @@ impl Pool {
             template_faults: 0,
             hashes: 0,
             heard: false,
+            stats_cache: None,
+            addr_last: HashMap::new(),
             params,
             operator,
             name: name.to_string(),
@@ -791,12 +807,22 @@ impl Pool {
         if let Some(ti) = ti.filter(|_| h[..] <= target[..] && self.ready(core)) {
             taken = self.offer(core, ti, &hdr, addr, now)?; // PS-3, P-3: no block while not ready
         }
+        // time at work for `/pool/stats`: the gap since this address's last share (all its sessions count once)
+        // when it is at most ACTIVE_GAP, else none
+        let active = self
+            .addr_last
+            .get(&addr)
+            .map_or(0, |t| Some(now.saturating_sub(*t)).filter(|g| *g <= ACTIVE_GAP).unwrap_or(0));
+        if self.addr_last.len() >= ADDR_LAST_MAX {
+            self.addr_last.clear();
+        }
+        self.addr_last.insert(addr, now);
         // PP-5: share and block count in one commit. A failed write is answered `busy` and the node goes
         // on, as at the Python's border: nothing of the share was written, and its nonce can be handed
         // in again. A block the core has taken is still announced, as it is on the chain whatever the
         // pool's file says; its share is then not in the window, and the block count on disk stays one
         // behind the count of this run
-        let seq = match self.store.add_share(&addr, now, taken) {
+        let seq = match self.store.add_share(&addr, now, taken, active) {
             Ok(s) => Some(s),
             Err(e) => {
                 log::error(&format!("the pool could not write a share: {}", e.0));
@@ -834,7 +860,6 @@ impl Pool {
         }
         Ok(Ok(taken))
     }
-
 
     /// A checker for one share's hash off the core thread: at most `check_vms` of them are out at
     /// once (07 §5: a fixed number of VMs, whatever the number of sessions); None means busy.
@@ -967,6 +992,11 @@ impl Pool {
             faults: self.faults,
             window,
         }
+    }
+
+    /// What `GET /pool/stats` needs from memory, and the reader that scans the file (outside the pool's lock).
+    pub fn stats_parts(&mut self, now: u64) -> (Status, StatsReader) {
+        (self.status(now), self.store.reader())
     }
 
     pub fn store_ok(&self) -> bool {

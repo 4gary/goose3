@@ -491,3 +491,29 @@ fn the_client_tells_a_request_never_sent_from_one_sent_and_not_answered() {
     t.join().unwrap();
     assert!(e.sent, "{e}");
 }
+
+#[test]
+fn the_stats_call_answers_the_miners_numbers_to_a_web_page() {
+    let d = dir("stats");
+    let n = pool_node(&d, NetLimits::default());
+    let port = n.port();
+    let (session, job, header, target, share_target) = sign_in_and_work(port);
+    // a share that is not a block (the hash may by chance meet the block target too)
+    let nonce = find(&header, &share_target, Some((&target, false)), 0);
+    let (st, v) = share(port, &session, &job, nonce);
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = call(port, "GET", "/pool/stats", None);
+    assert_eq!(st, 200, "{v}");
+    assert_eq!((v["ok"].clone(), v["coin"].clone()), (json!(true), json!("GOOSE")));
+    assert!(v["pool"]["hashrate"].is_u64() && v["pool"]["miners"].is_u64(), "{v}");
+    assert_eq!(v["pool"]["miners"], json!(1));
+    assert_eq!(v["pool"]["shares"]["all"], json!(1));
+    let m = &v["miners"][0];
+    assert_eq!(m["shares"], json!({"day": 1, "week": 1, "all": 1}), "{v}");
+    assert_eq!(m["blocks"]["all"], json!(0));
+    assert!(m["uptime"]["day"].is_f64() || m["uptime"]["day"].is_u64(), "{v}");
+    let (st, _) = call(port, "GET", "/pool/stats?x=1", None);
+    assert_eq!(st, 400, "no arguments");
+    n.stop();
+    let _ = std::fs::remove_dir_all(&d);
+}

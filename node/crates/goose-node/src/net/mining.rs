@@ -644,6 +644,54 @@ fn pool_call<T: Send + 'static>(
     r.map_err(refused)
 }
 
+/// `GET /pool/stats` (Rust node addition, read-only). The field names of `pool` follow MiningBoard's
+/// listing JSON (`coin`, `pool.hashrate` in H/s, `pool.miners`). Days are UTC days: "day" is today so
+/// far, "week" the last 7 days with today. Uptime is the share of that time in which shares came in.
+pub fn pool_stats(n: &Arc<Node>) -> W<(u16, Value)> {
+    let now = n.clock.now();
+    // under the lock only what is in memory; the scans of the file run on a connection of their own
+    let (st, reader, name) = {
+        let mut g = n.mining();
+        let Some(pool) = g.pool.as_mut() else {
+            return Err(Refused::new("not_found", "no such call", 404));
+        };
+        if let Some((t, v)) = &pool.stats_cache {
+            if now >= *t && now - *t < crate::mine::pool::STATS_CACHE {
+                return Ok((200, v.clone()));
+            }
+        }
+        let (st, reader) = pool.stats_parts(now);
+        (st, reader, pool.name.clone())
+    };
+    let s = reader
+        .read(now, crate::mine::pool::STATS_MINERS)
+        .map_err(|e| Refused::new("busy", format!("the pool cannot read its numbers now: {}", e.0), 503))?;
+    let today = now % crate::mine::poolstore::DAY;
+    let day_span = today.max(1) as f64;
+    let week_span = (6 * crate::mine::poolstore::DAY + today).max(1) as f64;
+    let part = |a: u64, span: f64| ((a as f64 / span).min(1.0) * 10_000.0).round() / 10_000.0;
+    let three = |x: [u64; 3]| json!({"day": x[0], "week": x[1], "all": x[2]});
+    let miners: Vec<Value> = s
+        .miners
+        .iter()
+        .map(|m| {
+            json!({"addr": crate::hex(&m.addr), "shares": three(m.shares), "blocks": three(m.blocks),
+                   "active_seconds": three(m.active),
+                   "uptime": {"day": part(m.active[0], day_span), "week": part(m.active[1], week_span)},
+                   "last_share": m.last})
+        })
+        .collect();
+    let v = json!({"ok": true, "coin": "GOOSE", "name": name, "time": now,
+                   "pool": {"hashrate": st.hashrate.round() as u64, "miners": st.members, "sessions": st.sessions,
+                            "miners_all_time": s.miners_all, "window_shares": st.shares,
+                            "shares": three(s.shares), "blocks": three(s.blocks), "blocks_found": st.blocks_found},
+                   "miners": miners});
+    if let Some(pool) = n.mining().pool.as_mut() {
+        pool.stats_cache = Some((now, v.clone()));
+    }
+    Ok((200, v))
+}
+
 pub fn pool_hello(n: &Arc<Node>, a: &Map<String, Value>, peer: &str) -> W<(u16, Value)> {
     let h = read_hello(a)?;
     let peer = peer_key(peer);
