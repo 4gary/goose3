@@ -58,13 +58,12 @@
   const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
   // Toasts never pile up: three show at most (two on a phone), each goes away by itself, and one with the same key
   // as one that is showing takes its place ("3 goose pool payouts"). They stand at the bottom of the stage; on a phone
-  // at the top, away from the buttons at the end of the page. A sheet always lies above them.
+  // just above the tab bar, so they never cover the page header or the update bar. A sheet always lies above them.
   const TOASTS = [];
   const liveToast = key => TOASTS.find(t => t.key === key);
   function placeToasts() {
     const box = $('#toasts'); if (!box) return;
-    const bar = mq.matches && $('#upbar:not([hidden])');
-    box.style.top = bar ? Math.round(Math.max(10, bar.getBoundingClientRect().bottom + 8)) + 'px' : '';   // under the bar, never on its button
+    box.style.top = '';   // the place comes from the style sheet (bottom of the stage, above the tab bar on a phone)
   }
   function dropToast(t, fade) { const i = TOASTS.indexOf(t); if (i < 0) return; TOASTS.splice(i, 1); clearTimeout(t.timer); if (!fade) return t.el.remove(); t.el.classList.add('out'); setTimeout(() => t.el.remove(), 350); }
   function toast(title, sub, ms = 6000, cls = '', key = '', tally = null) {
@@ -1352,7 +1351,7 @@
   function upBar() {
     const bar = $('#upbar'); if (!bar) return;
     const k = upShown(), on = !!k && k.withdrawn && S.mode != null, was = bar.hidden;
-    bar.hidden = !on; if (was === on) placeToasts();   // the bar came or went: on a phone the toasts stand under it
+    bar.hidden = !on; if (was === on) placeToasts();   // the bar came or went
     if (!on) return swap(bar, '');
     const ver = k.latest ? 'version ' + k.latest : 'the newer version', Ver = ver.charAt(0).toUpperCase() + ver.slice(1), inst = upInstalling(k);
     const words = inst ? `${Ver} is being installed now.`
