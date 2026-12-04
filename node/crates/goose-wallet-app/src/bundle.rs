@@ -1,16 +1,24 @@
-//! The BOINC client that comes with the wallet (Windows): where its files are, what they must be, how it is
-//! started and how it ends. See UI-CONTRACT.md ("Science") and node/docs/BOINC.md.
+//! The BOINC client the wallet runs as its own: where it is, what it must be, how it is started and how it
+//! ends. See UI-CONTRACT.md ("Science") and node/docs/BOINC.md.
 //!
-//! - `boinc.exe` (the client) and `boinccmd.exe` (its own command-line tool) sit in the `boinc` folder beside
-//!   the wallet. The wallet runs them only if both are exactly the pinned official BOINC files (SHA-256,
+//! - Windows: `boinc.exe` (the client) and `boinccmd.exe` (its own command-line tool) sit in the `boinc` folder
+//!   beside the wallet. The wallet runs them only if both are exactly the pinned official BOINC files (SHA-256,
 //!   `node/tools/boinc-pins.json`), checked again just before every start.
+//! - Linux: the wallet ships no BOINC; it runs the one the distribution installed (`/usr/bin/boinc`, else
+//!   `/usr/bin/boinc_client`). Every distribution builds its own, so there is no pin
+//!   to compare with. The wallet runs the file only if it is a regular file owned by root that neither its group
+//!   nor anyone else can write (checked again just before every start): whoever could swap such a file is
+//!   already root. The package is used as a program, never as the service it also sets up.
 //! - The client has its own data folder and its own control port. It never touches a BOINC the person
-//!   installed (`C:\Program Files\BOINC`, `C:\ProgramData\BOINC`).
+//!   installed (`C:\Program Files\BOINC`, `C:\ProgramData\BOINC`, the Linux service and its `/var/lib/boinc*`).
 //! - It is started hidden, with the PC's name and address kept from the project's server, and no contact
 //!   with BOINC's reference site. Its settings are written by the wallet into its own folder: the CPU is
-//!   never used (the wallet sets the CPU mode to "never"), GPU science follows the wallet's switch only.
-//! - It ends with the wallet, even when the wallet is killed: on Windows the client belongs to a job object
-//!   that ends it when the wallet's last handle to the job closes.
+//!   never used (the wallet ends every CPU task), GPU science follows the wallet's switch only.
+//! - It ends with the wallet, even when the wallet is killed. Windows: the client belongs to a job object
+//!   that ends it when the wallet's last handle to the job closes. Linux: the client is started through
+//!   util-linux's `setpriv --pdeathsig KILL`, so the kernel kills it when the wallet is gone (see `job`
+//!   for why that is correct). Without `setpriv` the wallet has no client of its own on Linux, because it could
+//!   not promise that, and `Bundle::find` says "none" (the BOINC already on the PC is then driven as before).
 //!
 //! - The wallet talks to it over its control port (BOINC's GUI RPC on 127.0.0.1:31428) with a password the
 //!   wallet makes itself, fresh before every start, and writes into the client's own folder for the client to
@@ -75,58 +83,161 @@ fn write_password(dir: &Path, pw: &str) -> Result<(), String> {
 const CC_CONFIG: &str = "<cc_config>\n  <options>\n    <dont_contact_ref_site>1</dont_contact_ref_site>\n  \
     </options>\n</cc_config>\n";
 
-/// The bundled client: its two programs and its data folder.
+/// The client the wallet runs: its program(s) and its data folder.
 #[derive(Clone, Debug)]
 pub struct Bundle {
     pub boinc: PathBuf,
-    /// BOINC's command-line tool, shipped and checked with the client; the wallet itself talks to the port.
+    /// BOINC's command-line tool. Windows: shipped and checked with the client. Linux: the distribution's, beside
+    /// the client, neither checked nor run. The wallet itself talks to the port.
     pub boinccmd: PathBuf,
     /// The client's data folder.
     pub data: PathBuf,
-    /// Whether the two programs are checked against the pinned hashes (always, except in tests).
+    /// Whether the program(s) are checked before every start (always, except in tests): Windows against the
+    /// pinned hashes, Linux for owner and permissions.
     check: bool,
+    /// Linux: the `setpriv` that starts the client so that it ends with the wallet (None: started directly, as
+    /// the stand-ins of tests are).
+    guard: Option<PathBuf>,
 }
 
+#[cfg(windows)]
 fn sha_hex(path: &Path) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
     Some(goose_update::hex(&goose_update::sha256(&bytes)))
 }
 
+/// A program the wallet may run from a system folder: a regular file that `owner` (root: 0) owns and that nobody
+/// else can write (neither group nor others). Whoever could replace such a file could do anything on the PC
+/// already, so running it adds no risk. The owner is a parameter only so that a test can stand in for root.
+/// Symbolic links are followed (a link is judged by what it leads to).
+#[cfg(unix)]
+fn trusted_as(path: &Path, owner: u32) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).map_err(|_| format!("{} cannot be read", path.display()))?;
+    // the folder too: whoever can change it can swap the file (a test stands in for root only by `owner`)
+    let parent_ok = path.parent().and_then(|d| std::fs::metadata(d).ok()).is_some_and(|d| d.uid() == owner && d.mode() & 0o022 == 0);
+    if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 || !parent_ok {
+        return Err(format!(
+            "{} is not a program this wallet will run (it must be a plain file owned by root that nobody else can change)",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn trusted(path: &Path) -> Result<(), String> {
+    trusted_as(path, 0)
+}
+
+/// The first of these that is a file.
+#[cfg(target_os = "linux")]
+fn first_file(names: &[&str]) -> Option<PathBuf> {
+    names.iter().map(PathBuf::from).find(|p| p.is_file())
+}
+
+/// Like `first_file`, but one that passes `trusted` wins over an earlier one that does not.
+#[cfg(target_os = "linux")]
+fn first_trusted(names: &[&str]) -> Option<PathBuf> {
+    names.iter().map(PathBuf::from).find(|p| trusted(p).is_ok()).or_else(|| first_file(names))
+}
+
+/// Where the distribution's BOINC client may be, best first (Debian, Fedora, Arch and openSUSE put it in
+/// `/usr/bin`, as `boinc` and sometimes `boinc_client`; `/usr/local/bin` is left out: on Debian it is not root-only).
+#[cfg(target_os = "linux")]
+const DISTRO_CLIENTS: [&str; 2] = ["/usr/bin/boinc", "/usr/bin/boinc_client"];
+
+/// util-linux's `setpriv` (in `/usr/bin` or `/usr/sbin`, merged `/usr` or not).
+#[cfg(target_os = "linux")]
+const SETPRIV: [&str; 4] = ["/usr/bin/setpriv", "/usr/sbin/setpriv", "/bin/setpriv", "/sbin/setpriv"];
+
+/// Under WSL the Windows driver's CUDA library lives here. It is in the loader's cache under `libcuda.so.1`, but
+/// BOINC looks its GPUs up by opening `libcuda.so`, which the cache does not list: with the folder in the client's
+/// library path the PC's NVIDIA GPU is found, without it BOINC says "No usable GPUs found" (tested, WSL2 Fedora).
+#[cfg(target_os = "linux")]
+const WSL_LIBS: &str = "/usr/lib/wsl/lib";
+
+/// `LD_LIBRARY_PATH` for the client with the WSL folder added at its end, or None when nothing is to change (not
+/// WSL: no `libcuda.so` there; or the folder is in it already). Native Linux is not touched.
+#[cfg(target_os = "linux")]
+fn with_wsl_libs(current: Option<std::ffi::OsString>, wsl: bool) -> Option<std::ffi::OsString> {
+    if !wsl {
+        return None;
+    }
+    let mut v = current.unwrap_or_default();
+    if v.to_string_lossy().split(':').any(|d| d == WSL_LIBS) {
+        return None;
+    }
+    if !v.is_empty() {
+        v.push(":");
+    }
+    v.push(WSL_LIBS);
+    Some(v)
+}
+
 impl Bundle {
-    /// The wallet's own BOINC, if this build comes with one: Windows, with the `boinc` folder beside the
-    /// program holding exactly the pinned files. Anything else is "no bundle" (the installed BOINC is used).
+    /// Whether the client is started through `setpriv` (so that it ends with the wallet).
+    pub fn guarded(&self) -> bool {
+        self.guard.is_some()
+    }
+
+    /// The wallet's own BOINC client, if this PC has one to give it. Windows: the `boinc` folder beside the
+    /// program, holding exactly the pinned files. Linux: the distribution's client, if `setpriv` is there to tie
+    /// it to the wallet. Anything else is "no bundle" (the BOINC installed on the PC is then driven instead).
     pub fn find() -> Option<Bundle> {
-        if !cfg!(windows) {
-            return None;
-        }
+        Self::find_here()
+    }
+
+    #[cfg(windows)]
+    fn find_here() -> Option<Bundle> {
         let dir = std::env::current_exe().ok()?.parent()?.join("boinc");
-        let b = Bundle { boinc: dir.join("boinc.exe"), boinccmd: dir.join("boinccmd.exe"), data: data_dir()?, check: true };
+        let b = Bundle { boinc: dir.join("boinc.exe"), boinccmd: dir.join("boinccmd.exe"), data: data_dir()?, check: true, guard: None };
         // a folder that is there but wrong is still the bundle (its start refuses it with words): the wallet must
         // never fall back to driving a BOINC the person installed
         dir.is_dir().then_some(b)
     }
 
-    /// Stand-ins for the real programs (tests): not checked against the pinned hashes.
+    #[cfg(target_os = "linux")]
+    fn find_here() -> Option<Bundle> {
+        let guard = first_trusted(&SETPRIV)?;
+        // a client that is there but not trusted is still the client (its start refuses it with words)
+        let boinc = first_trusted(&DISTRO_CLIENTS)?;
+        let boinccmd = boinc.with_file_name("boinccmd");
+        Some(Bundle { boinc, boinccmd, data: data_dir()?, check: true, guard: Some(guard) })
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    fn find_here() -> Option<Bundle> {
+        None
+    }
+
+    /// Stand-ins for the real programs (tests): not checked, and started directly.
     pub fn at(boinc: PathBuf, boinccmd: PathBuf, data: PathBuf) -> Bundle {
-        Bundle { boinc, boinccmd, data, check: false }
+        Bundle { boinc, boinccmd, data, check: false, guard: None }
     }
 
-    /// A bundle of these programs that IS checked against the pinned hashes (a test of the check itself).
+    /// A bundle of these programs that IS checked as a real one is (a test of the check itself).
     pub fn find_checked_for_test(boinc: PathBuf, boinccmd: PathBuf, data: PathBuf) -> Bundle {
-        Bundle { boinc, boinccmd, data, check: true }
+        Bundle { boinc, boinccmd, data, check: true, guard: None }
     }
 
-    /// Both programs are the pinned ones (always true for a test bundle).
+    /// The program(s) are what the wallet will run (always true for a test bundle). Windows: both are the pinned
+    /// files. Elsewhere: the client (and `setpriv`) is a root-owned file nobody else can write.
     pub fn verify(&self) -> Result<(), String> {
         if !self.check {
             return Ok(());
         }
+        #[cfg(windows)]
         for (p, want) in [(&self.boinc, BOINC_EXE_SHA256), (&self.boinccmd, BOINCCMD_EXE_SHA256)] {
             match sha_hex(p) {
                 Some(h) if h == want => {}
                 Some(_) => return Err(format!("{} is not the BOINC file this wallet was made for", p.display())),
                 None => return Err(format!("{} cannot be read", p.display())),
             }
+        }
+        #[cfg(unix)]
+        for p in std::iter::once(&self.boinc).chain(self.guard.as_ref()) {
+            trusted(p)?;
         }
         Ok(())
     }
@@ -135,6 +246,13 @@ impl Bundle {
     /// is the wallet's own), with `pw` as the control password the client loads when it starts.
     fn prepare(&self, pw: &str) -> Result<(), String> {
         std::fs::create_dir_all(&self.data).map_err(|e| format!("cannot make the science folder: {e}"))?;
+        #[cfg(unix)]
+        {
+            // this account only: the folder holds the client's account key and its password file
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.data, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| format!("cannot protect the science folder: {e}"))?;
+        }
         for (name, text) in [("global_prefs_override.xml", GLOBAL_PREFS_OVERRIDE), ("cc_config.xml", CC_CONFIG)] {
             std::fs::write(self.data.join(name), text).map_err(|e| format!("cannot write {name}: {e}"))?;
         }
@@ -146,7 +264,15 @@ impl Bundle {
         self.verify()?;
         let password = Arc::new(new_password()?);
         self.prepare(&password)?;
-        let mut cmd = Command::new(&self.boinc);
+        // Linux: `setpriv --pdeathsig KILL -- boinc ...` (setpriv sets the signal, then becomes the client, same pid)
+        let mut cmd = match &self.guard {
+            Some(setpriv) => {
+                let mut c = Command::new(setpriv);
+                c.args(["--pdeathsig", "KILL", "--"]).arg(&self.boinc);
+                c
+            }
+            None => Command::new(&self.boinc),
+        };
         cmd.arg("--dir")
             .arg(&self.data)
             .arg("--gui_rpc_port")
@@ -161,28 +287,53 @@ impl Bundle {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        #[cfg(target_os = "linux")]
+        if self.guard.is_some() {
+            if let Some(v) = with_wsl_libs(std::env::var_os("LD_LIBRARY_PATH"), Path::new(WSL_LIBS).join("libcuda.so").is_file()) {
+                cmd.env("LD_LIBRARY_PATH", v);
+            }
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000 | 0x0000_0200); // no window, own process group
         }
-        let child = cmd.spawn().map_err(|e| format!("BOINC would not start: {e}"))?;
-        let tied = job::tie(&child);
+        let tied_by_launch = self.guard.is_some();
+        let child = job::spawn(cmd, tied_by_launch).map_err(|e| format!("BOINC would not start: {e}"))?;
+        let tied = tied_by_launch || job::tie(&child);
         Ok(Proc { child, started: Instant::now(), tied, quit_asked: None, password })
     }
 }
 
 /// The client's data folder: `%LOCALAPPDATA%\GOOSECOIN-3\science` (not in the roaming folder: it holds gigabytes
 /// that must not follow a person around a domain).
+#[cfg(windows)]
 fn data_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|a| PathBuf::from(a).join("GOOSECOIN-3").join("science"))
+}
+
+/// The client's data folder: `$XDG_DATA_HOME/GOOSECOIN-3/science`, else `~/.local/share/GOOSECOIN-3/science`.
+/// Never BOINC's own `/var/lib/boinc*` or `~/BOINC`.
+#[cfg(not(windows))]
+fn data_dir() -> Option<PathBuf> {
+    data_dir_in(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
+}
+
+#[cfg(not(windows))]
+fn data_dir_in(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let base = xdg
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute()) // the XDG rule: a relative value is ignored
+        .or_else(|| home.map(|h| PathBuf::from(h).join(".local").join("share")))?;
+    Some(base.join("GOOSECOIN-3").join("science"))
 }
 
 /// A client this wallet started.
 pub struct Proc {
     child: Child,
     pub started: Instant,
-    /// Whether the client belongs to the wallet's job object (it then ends with the wallet whatever happens).
+    /// Whether the client ends with the wallet whatever happens (Windows: it belongs to the wallet's job
+    /// object; Linux: it was started with a parent-death signal).
     pub tied: bool,
     /// When the client was last asked to exit.
     pub quit_asked: Option<Instant>,
@@ -194,6 +345,11 @@ impl Proc {
     /// The control password this client was started with.
     pub fn password(&self) -> Arc<Zeroizing<String>> {
         self.password.clone()
+    }
+
+    /// The client's process id (the same process that was started, also after `setpriv` has become the client).
+    pub fn id(&self) -> u32 {
+        self.child.id()
     }
 
     pub fn running(&mut self) -> bool {
@@ -315,12 +471,57 @@ mod job {
         // SAFETY: both handles are valid; the process handle belongs to `child`
         unsafe { AssignProcessToJobObject(j.0, child.as_raw_handle() as Handle) != 0 }
     }
+
+    /// Windows starts the client in this thread; the job does the rest (`tie`).
+    pub fn spawn(mut cmd: std::process::Command, _tied_by_launch: bool) -> std::io::Result<Child> {
+        cmd.spawn()
+    }
 }
 
 #[cfg(not(windows))]
 mod job {
-    pub fn tie(_: &std::process::Child) -> bool {
+    //! Linux: the kernel ties the client to the wallet. The client is started as `setpriv --pdeathsig KILL --
+    //! boinc ...` by a thread that lives as long as the wallet. Nothing else is needed: no crate, no library call.
+    //!
+    //! `pdeathsig` is the signal the kernel sends a process when its PARENT THREAD ends, not its parent process.
+    //! The wallet starts the client from many threads (the science timer, a Kessler sign-in job, the person's
+    //! click), most of which end soon after; a client started from one of those would be killed with it. So every
+    //! client is started by one thread of its own, which never ends before the wallet's process does, and the
+    //! kernel kills the client exactly when the wallet is gone (a normal exit, a crash, `kill -9`). A client that
+    //! is not tied this way (a stand-in in a test) is started in the calling thread.
+    use std::io;
+    use std::process::{Child, Command};
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::{Mutex, OnceLock};
+
+    type Job = (Command, Sender<io::Result<Child>>);
+
+    static SPAWNER: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
+
+    pub fn tie(_: &Child) -> bool {
         false
+    }
+
+    pub fn spawn(mut cmd: Command, tied_by_launch: bool) -> io::Result<Child> {
+        if !tied_by_launch {
+            return cmd.spawn();
+        }
+        let tx = SPAWNER
+            .get_or_init(|| {
+                let (tx, rx) = channel::<Job>();
+                let t = std::thread::Builder::new().name("science-spawner".into()).spawn(move || {
+                    // ends only when the wallet's process does (the sender lives in a static)
+                    for (mut cmd, reply) in rx {
+                        let _ = reply.send(cmd.spawn());
+                    }
+                });
+                t.ok().map(|_| Mutex::new(tx))
+            })
+            .as_ref()
+            .ok_or_else(|| io::Error::other("the wallet could not make the thread that starts the client"))?;
+        let (reply, got) = channel();
+        tx.lock().unwrap_or_else(|e| e.into_inner()).send((cmd, reply)).map_err(|_| io::Error::other("the thread that starts the client has ended"))?;
+        got.recv().map_err(|_| io::Error::other("the thread that starts the client has ended"))?
     }
 }
 
@@ -338,6 +539,151 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("goose-bundle-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Linux and the like: a client is run only if root owns the file and nobody else can write it. The owner is
+    /// a parameter, so the test (which is not root) stands in with its own user.
+    #[cfg(unix)]
+    #[test]
+    fn a_client_is_run_only_if_root_owns_it_and_nobody_else_can_write_it() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = temp("trust");
+        let f = dir.join("boinc");
+        std::fs::write(&f, b"#!/bin/sh\n").unwrap();
+        let me = std::fs::metadata(&f).unwrap().uid();
+        let mode = |m: u32| std::fs::set_permissions(&f, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o755);
+        assert!(trusted_as(&f, me).is_ok());
+        mode(0o700);
+        assert!(trusted_as(&f, me).is_ok());
+        assert!(trusted_as(&f, me + 1).unwrap_err().contains("owned by root"), "another owner");
+        for bad in [0o775, 0o757, 0o777, 0o666, 0o620] {
+            mode(bad);
+            assert!(trusted_as(&f, me).is_err(), "mode {bad:o}");
+        }
+        mode(0o755);
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&f, &link).unwrap();
+        assert!(trusted_as(&link, me).is_ok(), "a link is judged by its target");
+        mode(0o777);
+        assert!(trusted_as(&link, me).is_err(), "also through a link");
+        assert!(trusted_as(&dir, me).is_err(), "a folder is not a program");
+        assert!(trusted_as(&dir.join("none"), me).unwrap_err().contains("cannot be read"));
+        // this test is not root: the real check refuses a file of its own
+        mode(0o755);
+        assert_eq!(trusted(&f).is_ok(), me == 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A checked client that is not trusted is not started, and nothing is written for it.
+    #[cfg(unix)]
+    #[test]
+    fn a_client_that_anyone_can_change_is_not_started() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("untrusted");
+        let f = dir.join("boinc");
+        std::fs::write(&f, b"#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let b = Bundle::find_checked_for_test(f.clone(), dir.join("boinccmd"), dir.join("data"));
+        assert!(b.verify().unwrap_err().contains("will run"));
+        assert!(b.start().is_err());
+        assert!(!dir.join("data").exists(), "nothing is written for a client that will not run");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn under_wsl_the_clients_library_path_gets_the_cuda_folder_and_nowhere_else() {
+        use std::ffi::OsString;
+        assert_eq!(with_wsl_libs(None, false), None, "native Linux is not touched");
+        assert_eq!(with_wsl_libs(Some("/x".into()), false), None);
+        assert_eq!(with_wsl_libs(None, true), Some(OsString::from("/usr/lib/wsl/lib")));
+        assert_eq!(with_wsl_libs(Some("".into()), true), Some(OsString::from("/usr/lib/wsl/lib")));
+        assert_eq!(with_wsl_libs(Some("/x:/y".into()), true), Some(OsString::from("/x:/y:/usr/lib/wsl/lib")), "added last");
+        assert_eq!(with_wsl_libs(Some("/x:/usr/lib/wsl/lib".into()), true), None, "already there");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_clients_folder_is_the_wallets_own() {
+        use std::ffi::OsString;
+        let os = |s: &str| Some(OsString::from(s));
+        let want = |p: &str| Some(PathBuf::from(p).join("GOOSECOIN-3").join("science"));
+        assert_eq!(data_dir_in(os("/x/share"), os("/home/a")), want("/x/share"));
+        assert_eq!(data_dir_in(None, os("/home/a")), want("/home/a/.local/share"));
+        assert_eq!(data_dir_in(os(""), os("/home/a")), want("/home/a/.local/share"));
+        assert_eq!(data_dir_in(os("relative"), os("/home/a")), want("/home/a/.local/share"), "XDG: relative is ignored");
+        assert_eq!(data_dir_in(None, None), None);
+        for d in ["/var/lib/boinc", "/var/lib/boinc-client"] {
+            assert!(!data_dir_in(os("/x/share"), os("/home/a")).unwrap().starts_with(d));
+        }
+    }
+
+    /// The client of a wallet that is killed ends with it, though the wallet started it from a thread that had
+    /// ended by then. This test process plays the wallet: run again (`--exact`, with the variable below set) it
+    /// starts a long sleep through the same launcher, from a thread that ends at once, and waits.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_client_ends_when_the_wallet_is_killed() {
+        let Some(setpriv) = first_file(&SETPRIV) else { return };
+        let sleep = first_file(&["/usr/bin/sleep", "/bin/sleep"]).expect("sleep");
+        let me = std::env::var_os("GOOSE_TEST_LAUNCH_PIDFILE");
+        if let Some(pidfile) = me {
+            let mut cmd = Command::new(&setpriv);
+            cmd.args(["--pdeathsig", "KILL", "--"]).arg(&sleep).arg("300");
+            let mut child = std::thread::spawn(move || job::spawn(cmd, true)).join().unwrap().unwrap();
+            std::fs::write(&pidfile, child.id().to_string()).unwrap();
+            let _ = child.wait(); // this "wallet" is killed while it waits here
+            return;
+        }
+        let dir = temp("pdeath");
+        let pidfile = dir.join("pid");
+        // kills and collects the wallet when the test ends in any way, so a failed assertion leaves no `sleep 300`
+        struct Reap(std::process::Child);
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut wallet = Reap(Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "bundle::tests::a_client_ends_when_the_wallet_is_killed", "--test-threads=1"])
+            .env("GOOSE_TEST_LAUNCH_PIDFILE", &pidfile)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap());
+        let until = |what: &str, mut f: Box<dyn FnMut() -> bool>| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !f() {
+                assert!(Instant::now() < end, "timed out: {what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let pf = pidfile.clone();
+        until("the stand-in client is started", Box::new(move || pf.exists() && !std::fs::read_to_string(&pf).unwrap_or_default().is_empty()));
+        let pid: u32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+        let alive = move || {
+            // a zombie (not yet collected by its new parent) is gone too
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit(") ").next().is_some_and(|r| !r.starts_with('Z')))
+        };
+        assert!(alive(), "the client is up");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(alive(), "the thread that started the client has ended, the client has not");
+        wallet.0.kill().unwrap(); // SIGKILL: no handler, no destructor runs
+        let _ = wallet.0.wait();
+        until("the client ends with the wallet", Box::new(move || !alive()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn only_the_pinned_files_are_run() {
         let dir = std::env::temp_dir().join(format!("goose-bundle-check-{}", std::process::id()));
@@ -345,7 +691,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("boinc.exe"), b"not boinc").unwrap();
         std::fs::write(dir.join("boinccmd.exe"), b"not boinccmd").unwrap();
-        let b = Bundle { boinc: dir.join("boinc.exe"), boinccmd: dir.join("boinccmd.exe"), data: dir.join("data"), check: true };
+        let b = Bundle::find_checked_for_test(dir.join("boinc.exe"), dir.join("boinccmd.exe"), dir.join("data"));
         assert!(b.verify().unwrap_err().contains("not the BOINC file"));
         assert!(b.start().is_err());
         assert!(!dir.join("data").exists(), "nothing is written for a client that will not run");

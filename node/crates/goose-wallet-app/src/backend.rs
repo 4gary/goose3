@@ -2179,8 +2179,13 @@ impl Backend {
 
     /// Points the science look at another control port than BOINC's own. For tests: a test run must
     /// never change the GPU mode of a real BOINC on the PC that runs it.
+    ///
+    /// Also drops the wallet's own client that  found (on Linux, the distribution's): a test must not
+    /// start a real one. A test that wants a stand-in for it sets that after this ().
     pub fn set_science_port(&self, port: u16) {
-        lock(&self.science).port = Some(port);
+        let mut s = lock(&self.science);
+        s.port = Some(port);
+        s.bundle = None;
     }
 
     /// Uses another `boinccmd` than the installed one. For tests (a stand-in that records its calls).

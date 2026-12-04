@@ -100,10 +100,14 @@ client's control port (127.0.0.1:31428), with a password it makes fresh for ever
 writes into the client's own folder before starting it; it drives a BOINC already on the PC only through
 BOINC's own command-line tool (`boinccmd`, which finds that BOINC's password itself). Which BOINC (`client`):
 
-- **"bundled"**: the BOINC client that comes with the wallet (Windows; `boinc.exe` and `boinccmd.exe`
-  sit in the `boinc` folder beside the wallet, and the wallet checks them against their known hashes
-  before it runs them). It has its own data folder and its own port, and never touches a BOINC the
-  person installed. The wallet starts it only while science is on (or paused) or while the person signs
+- **"bundled"**: the BOINC client the wallet runs as its own. Windows: it comes with the wallet (`boinc.exe`
+  and `boinccmd.exe` sit in the `boinc` folder beside the wallet, and the wallet checks them against their
+  known hashes before it runs them). Linux: the distribution's own client (`/usr/bin/boinc`, else
+  `/usr/bin/boinc_client`), run only if it is a regular file owned by root that
+  nobody else can write, started through `setpriv --pdeathsig KILL` so that it ends when the wallet does,
+  even if the wallet is killed (without `setpriv` there is no own client: "installed" below). It has its own
+  data folder (Linux: `$XDG_DATA_HOME/GOOSECOIN-3/science`, else `~/.local/share/GOOSECOIN-3/science`) and
+  its own port, and never touches a BOINC the person installed (nor the BOINC service, nor `/var/lib/boinc`). The wallet starts it only while science is on (or paused) or while the person signs
   in or out, with its GPU following the rule below, and stops it when
   science is turned off and when the wallet quits. A client that does not answer the wallet is ended
   (at once when science is off or the wallet quits, after a minute otherwise), `boinc` then says why in
@@ -115,8 +119,8 @@ BOINC's own command-line tool (`boinccmd`, which finds that BOINC's password its
   CPU mode to "auto"; a CPU task that arrives later is ended at the next look. The CPU mode is not "never"
   while science runs, because in BOINC that holds the GPU's tasks too. Each task ended counts at Kessler as a
   failed one: when Kessler keeps sending them (3 or more), or one cannot be ended, `note` says so.
-- **"installed"**: a BOINC already on this PC (Linux for now, or a build of the wallet without the
-  bundle). The wallet drives it as above and never installs, starts, signs in or stops it.
+- **"installed"**: a BOINC already on this PC (Linux where the distribution's BOINC client or `setpriv` is
+  missing, or a build of the wallet without the bundle). The wallet drives it as above and never installs, starts, signs in or stops it.
 - **"none"**: no BOINC was found. `boinc` says so in plain words.
 
 A stop is "never" in BOINC and stays until the person turns science on or resumes it in the wallet: off,
