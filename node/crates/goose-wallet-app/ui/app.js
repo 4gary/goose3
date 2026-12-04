@@ -970,7 +970,7 @@
      minutes, so a block the chain dropped does not stay). Back and every note lead somewhere. Every word that
      comes from the node or the pool goes through esc(), every height and time through int(). */
   const EX_PAGE = 20, EX_HOME = 10, HEX64 = /^[0-9a-f]{64}$/;
-  const EX = { r: { page: 'home', top: null }, key: '', seq: 0, d: null, err: '', busy: false };
+  const EX = { r: { page: 'home', top: null }, key: '', seq: 0, d: null, next: null, err: '', busy: false };   // next: the height the answer gives for the page under this one
   const exRoute = p => p[0] === 'blocks' ? { page: 'blocks', top: /^\d{1,12}$/.test(p[1] || '') ? int(p[1]) : null } : { page: 'home', top: null };
   const exLive = () => EX.r.top == null, exSize = () => EX.r.page === 'home' ? EX_HOME : EX_PAGE;
   const exList = d => (d && Array.isArray(d.blocks) ? d.blocks : []).filter(b => b && typeof b === 'object').map(b => ({ id: HEX64.test(b.id) ? b.id : '', height: int(b.height), time: int(b.time),
@@ -982,10 +982,10 @@
       <nav class="ex-bar" aria-label="Explorer pages">${r.page === 'home' ? '' : `<a class="btn sm" href="#explorer">${A.glyph('back')}Back</a>`}
         <div class="ex-seg">${seg('explorer', 'Overview', r.page === 'home')}${seg('explorer/blocks', 'Blocks', r.page === 'blocks')}</div></nav>
       ${r.page === 'home' ? `<section class="card key ex-hero" aria-labelledby="ex-h">
-        <div class="ex-hero-top"><div class="ex-hero-txt"><p class="eyebrow">The chain now</p><h2 class="ex-big" id="ex-h" data-b="ex-tip">Block …</h2><p class="st-sub" data-b="ex-src"></p></div>${A.explorerScene()}</div>
+        <div class="ex-hero-top"><div class="ex-hero-txt"><p class="eyebrow">The chain now</p><h2 class="ex-big" id="ex-h" data-b="ex-tip" tabindex="-1">Block …</h2><p class="st-sub" data-b="ex-src"></p></div>${A.explorerScene()}</div>
         <div class="ex-stats" id="ex-stats"></div></section>
       <section class="card" aria-labelledby="ex-new-h"><h3 id="ex-new-h">Newest blocks<a class="link" href="#explorer/blocks">See all <span>→</span></a></h3><div id="ex-list"></div></section>`
-      : `<section class="card key" aria-labelledby="ex-bl-h"><h2 id="ex-bl-h"><span data-b="ex-range">Blocks</span><span class="btns" id="ex-pg1"></span></h2><p class="mut" data-b="ex-of"></p>
+      : `<section class="card key" aria-labelledby="ex-bl-h"><div class="ex-head"><h2 id="ex-bl-h" data-b="ex-range" tabindex="-1">Blocks</h2><div class="btns" id="ex-pg1"></div></div><p class="mut" data-b="ex-of"></p>
         <div id="ex-list"></div><div class="btns ex-pg2" id="ex-pg2" hidden></div></section>`}</div>`;
   };
   const setHTML = (el, h) => { if (el && el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } };
@@ -1008,10 +1008,13 @@
   }
   function exPager() {
     const bs = EX.d || [], tip = tipHeight(), hi = bs.length ? bs[0].height : null, lo = bs.length ? bs[bs.length - 1].height : null;
-    const newer = !exLive() && hi != null && tip != null && hi < tip, older = lo != null && lo > 0;
-    const btn = (on, to, label, aria) => on ? `<a class="btn sm" href="#${to}" aria-label="${aria}">${label}</a>` : `<span class="btn sm" aria-disabled="true">${label}</span>`;
-    const h = btn(newer, newer && hi + EX_PAGE < tip ? 'explorer/blocks/' + (hi + EX_PAGE) : 'explorer/blocks', '‹ Newer', 'Newer blocks') + btn(older, 'explorer/blocks/' + (lo - 1), 'Older ›', 'Older blocks');
+    const newer = !exLive() && hi != null && tip != null && hi < tip, older = bs.length > 0 && EX.next != null && EX.next > 0;
+    const btn = (on, to, label, aria) => on ? `<a class="btn sm" href="#${to}" aria-label="${aria}">${label}</a>` : `<button class="btn sm" aria-label="${aria}" disabled>${label}</button>`;
+    const h = btn(newer, newer && hi + EX_PAGE < tip ? 'explorer/blocks/' + (hi + EX_PAGE) : 'explorer/blocks', '‹ Newer', 'Newer blocks') + btn(older, 'explorer/blocks/' + (EX.next - 1), 'Older ›', 'Older blocks');
+    // a pager button that has the keyboard keeps it when the buttons are drawn again (a new block moves "Older")
+    const f = document.activeElement, box = f && f.closest('#ex-pg1,#ex-pg2'), held = box ? `#${box.id} [aria-label="${f.getAttribute('aria-label')}"]` : '';
     setHTML($('#ex-pg1'), h); setHTML($('#ex-pg2'), h); const p2 = $('#ex-pg2'); if (p2) p2.hidden = bs.length < 10;
+    if (held && !f.isConnected && $(held)) $(held).focus({ preventScroll: true });
     put('ex-range', bs.length ? `Blocks ${num(lo)} to ${num(hi)}` : 'Blocks');
     put('ex-of', tip == null ? '' : `of ${num(tip + 1)}, newest first${exLive() ? ', following the tip' : ''}`);
   }
@@ -1023,20 +1026,26 @@
       : (EX.err ? `<p class="mut bad">The newest block could not be read just now: ${esc(EX.err)}</p>` : '') + `<table class="ex-t"><thead><tr><th scope="col">Block</th><th scope="col">Age</th><th scope="col">Found by</th><th scope="col" class="r">Sends</th><th scope="col" class="ex-id">Block id</th></tr></thead><tbody>${bs.map(exRow).join('')}</tbody></table>`);
     exHead(); if (r.page === 'home') exStats(); else exPager();
   }
+  const exNext = d => d && d.next_before != null && int(d.next_before) > 0 ? int(d.next_before) : null;
   async function exPull() {
     const seq = ++EX.seq, a = { count: exSize() }; if (EX.r.top != null) a.before = EX.r.top + 1;
     EX.busy = true;
-    try { const d = exList(await call('chain.blocks', a)); if (seq !== EX.seq) return; EX.d = d; EX.err = ''; }
+    try { const d = await call('chain.blocks', a); if (seq !== EX.seq) return; EX.d = exList(d); EX.next = exNext(d); EX.err = ''; }
     catch (e) { if (seq !== EX.seq) return; EX.err = exWhy(e); }   // a list already on show stays, under a note
     EX.busy = false; exPaint();
   }
-  // the chain moved while a page that follows the tip is on show: only the blocks that are missing are read
+  // The chain moved while a page that follows the tip is on show: only the blocks that are missing are read, from
+  // the tip the wallet knows down to the block on top of the list. That block comes back too: when it is no longer
+  // the same one (the chain dropped it), or a height is missing, the whole page is read again.
   async function exFollow() {
     if (S.tab !== 'explorer' || !exLive() || EX.busy) return;
     const bs = EX.d, tip = tipHeight(); if (!bs || !bs.length) return exPull();
-    const miss = tip - bs[0].height; if (!(miss > 0)) return; if (miss >= exSize()) return exPull();
+    const top = bs[0], miss = tip - top.height; if (!(miss > 0)) return; if (miss >= exSize()) return exPull();
     const seq = ++EX.seq; EX.busy = true;
-    try { const d = exList(await call('chain.blocks', { count: miss })); if (seq !== EX.seq) return; EX.d = d.filter(b => b.height > bs[0].height).concat(bs).slice(0, exSize()); EX.err = ''; }
+    try { const d = exList(await call('chain.blocks', { count: miss + 1, before: tip + 1 })); if (seq !== EX.seq) return;
+      const fits = d.length === miss + 1 && d.every((b, i) => b.height === tip - i) && d[miss].id === top.id && !!top.id;
+      if (!fits) { EX.busy = false; return exPull(); }
+      const all = d.slice(0, miss).concat(bs); EX.d = all.slice(0, exSize()); if (all.length > exSize()) EX.next = EX.d[EX.d.length - 1].height; EX.err = ''; }
     catch (e) { if (seq !== EX.seq) return; EX.err = exWhy(e); }
     EX.busy = false; exPaint();
   }
@@ -1045,8 +1054,10 @@
   ACT['ex-again'] = () => { EX.err = ''; exPaint(); exPull(); };
   WIRE.explorer = came => {
     const key = EX.r.page + ':' + EX.r.top, moved = key !== EX.key;
-    if (moved) { EX.key = key; EX.d = null; EX.err = ''; EX.seq++; EX.busy = false; if (!came) $('#stage').scrollTop = 0; }
-    exPaint(); if (!EX.d) exPull(); else exFollow();
+    if (moved) { EX.key = key; EX.d = null; EX.next = null; EX.err = ''; EX.seq++; EX.busy = false; }
+    exPaint();
+    // another page of this tab: the top of the page, and its heading gets the keyboard (and is read out)
+    if (moved && !came) { $('#stage').scrollTop = 0; const h = $('#ex-h, #ex-bl-h'); if (h) h.focus({ preventScroll: true }); } if (!EX.d) exPull(); else exFollow();
     every(() => { exAges(); exFollow(); }, 10000); every(() => { if (exLive() && !EX.busy) exPull(); }, 300000);
   };
 
