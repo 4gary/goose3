@@ -702,3 +702,32 @@ fn a_restart_into_an_update_carries_science_on_as_it_was_and_never_turns_it_on()
     assert!(!restart_ok(true, false, true));
     assert!(!restart_ok(false, false, false));
 }
+
+#[test]
+fn the_gpu_work_dial_is_kept_checked_and_never_turns_science_on() {
+    let dir = std::env::temp_dir().join(format!("goose-app-gpu-pct-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    assert_eq!(b.call("science.status", &json!({}))["gpu_pct"], 100); // default: all of the time
+    b.call("science.set", &json!({"gpu": "off"}));
+    // a move while science is off leaves it off
+    let s = b.call("science.set", &json!({"gpu_pct": 30}));
+    assert_eq!((s["gpu_pct"].as_u64(), s["gpu"].as_str()), (Some(30), Some("off")));
+    // out of range (or not a number) is refused and changes nothing
+    for bad in [json!(29), json!(101), json!(0), json!(-5), json!("60"), json!(55.5)] {
+        assert_eq!(b.call("science.set", &json!({"gpu_pct": bad}))["ok"], Value::Bool(false), "{bad}");
+    }
+    assert_eq!(b.call("science.status", &json!({}))["gpu_pct"], 30);
+    // a move during a pause leaves the pause in force
+    b.call("science.set", &json!({"gpu": "on", "pause_hours": 2}));
+    let s = b.call("science.set", &json!({"gpu_pct": 60}));
+    assert_eq!((s["gpu_pct"].as_u64(), s["gpu"].as_str()), (Some(60), Some("paused")));
+    assert!(s["paused_until"].as_u64().is_some());
+    // kept across a restart
+    b.call("science.set", &json!({"gpu": "off", "gpu_pct": 45}));
+    b.close();
+    drop(b);
+    let b = mini(&dir);
+    let s = b.call("science.status", &json!({}));
+    assert_eq!((s["gpu_pct"].as_u64(), s["gpu"].as_str()), (Some(45), Some("off")));
+}

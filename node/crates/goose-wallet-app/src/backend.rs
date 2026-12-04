@@ -1157,10 +1157,10 @@ impl Backend {
     fn science_status(&self) -> R {
         use crate::science::Want;
         let w = self.science_step(false);
-        let (paused_until, pause_on_battery, temp_limit_c) = {
+        let (paused_until, pause_on_battery, temp_limit_c, gpu_pct) = {
             let i = lock(&self.inner);
             let s = &i.settings;
-            (s.paused_until, s.pause_on_battery, s.temp_limit_c)
+            (s.paused_until, s.pause_on_battery, s.temp_limit_c, s.gpu_pct)
         };
         let t = now();
         let sc = lock(&self.science);
@@ -1186,7 +1186,7 @@ impl Backend {
         let sc = lock(&self.science);
         Ok(
             json!({"gpu": gpu, "paused_until": if paused_until > t { json!(paused_until) } else { Value::Null },
-                  "pause_on_battery": pause_on_battery, "temp_limit_c": temp_limit_c,
+                  "pause_on_battery": pause_on_battery, "temp_limit_c": temp_limit_c, "gpu_pct": gpu_pct,
                   "on_battery": crate::power::on_battery(), "temp_c": sc.temp_c, "boinc": sc.boinc,
                   "running": sc.running, "progress": sc.progress.map(|p| (p * 1000.0).round() / 1000.0), "linked": link == "linked" || link == "move waiting", "user": user,
                   "link": link, "code": code, "link_note": link_note, "allow_move_to": self.allowed_move(),
@@ -1304,6 +1304,12 @@ impl Backend {
                     .as_u64()
                     .filter(|t| (60..=95).contains(t))
                     .ok_or("temp_limit_c is 60 to 95")?;
+            }
+            if let Some(p) = a.get("gpu_pct") {
+                s.gpu_pct = p
+                    .as_u64()
+                    .filter(|p| (30..=100).contains(p))
+                    .ok_or("gpu_pct is 30 to 100")?;
             }
             s.save(&self.cfg.data)?;
         }
