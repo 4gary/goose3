@@ -50,12 +50,12 @@ const GOOSE_POOL = (() => {
     const run = !!sci && sci.running, prog = run && sci.progress != null ? sci.progress : null;
     set('#pSci', `<span class="k">SCIENCE · KESSLER TEAM 79</span>` + (t && t.ready ? `<span class="pbig">#${x.num(t.rank)}<small>of ${x.num(t.teams)} teams</small></span><span class="pt">${big(t.recent_credit)} credit a day, lately</span>` : `<span class="pbig ghost">#–</span><span class="pt">The pool has not read the team's place yet</span>`)
       + (prog != null ? `<span class="pm g"><i style="width:${pct(prog)}"></i></span>` : '') + `<span class="ps">${run ? 'your GPU: task ' + (prog != null ? pct(prog) + ' done' : 'running') : 'your GPU: no science task now'}</span>`);
-    set('#pStrip', !s ? st('GOOSE POOL', '–', P.err ? 'not answering' : 'asking…') : st('MINERS ONLINE', x.num(s.miners), `${x.num(s.sessions)} connection${s.sessions === 1 ? '' : 's'}`) + st('BLOCKS TODAY', x.num(s.blocks.day), `${x.num(s.blocks.all)} all time`) + soon('LUCK, 24 H', 'found against expected')
+    set('#pStrip', !s ? st('GOOSE POOL', '–', P.err ? 'not answering' : 'asking…') : st('MINERS ONLINE', x.num(s.miners), `${x.num(s.sessions)} connection${s.sessions === 1 ? '' : 's'}`) + st('BLOCKS TODAY', x.num(s.blocks.day), `${x.num(s.blocks_found)} all time`) + soon('LUCK, 24 H', 'found against expected')
       + st('PAY WINDOW', x.num(s.window_shares), 'newest shares') + st('YOU', `${myHp[0]}<small>${myHp[1]}</small>`, m && s.shares.day ? (m.shares.day / s.shares.day * 100).toFixed(1) + '% of today\'s shares' : 'no shares today', 'me')
       + soon('NEXT CUT', 'your part of a block') + st('YOUR UPTIME', m ? pct(m.uptime.day) : '–', m ? pct(m.uptime.week) + ' over 7 days' : 'today', 'me') + soon('PAID TODAY', 'to miners'));
     const rows = s ? s.list.filter(r => r.shares.day > 0).sort((a, b) => b.shares.day - a.shares.day).slice(0, 40) : [];
     set('#pMinersK', s ? `MINERS · ${x.num(s.miners)} ONLINE · ${x.num(s.miners_all_time)} EVER` : 'MINERS');
-    set('#pMiners', rows.length ? rows.map(r => `<button class="lr${r.you ? ' me' : ''}" data-act="pool-miner" data-a="${x.esc(r.address)}"><i class="av" style="background:${hue(r.address)}"></i><span class="ad">${r.you ? 'You' : x.esc(x.shortA(r.address))}</span><span>${x.num(r.shares.day)} sh</span><span>${pct(r.uptime.day)}</span><span>${x.num(r.blocks.day)} blk</span></button>`).join('')
+    set('#pMiners', rows.length ? rows.map(r => `<button class="lr${r.you ? ' me' : ''}" data-act="pool-miner" data-a="${x.esc(r.address)}"><i class="av" style="background:${hue(r.address)}"></i><span class="ad">${r.you ? 'You' : `<i>${x.esc(r.address.slice(0, 9))}</i><u>…${x.esc(r.address.slice(-4))}</u>`}</span><span>${x.num(r.shares.day)} sh</span><span class="ut">${pct(r.uptime.day)}</span><span>${x.num(r.blocks.day)} blk</span></button>`).join('')
       : `<p class="pnote">${s ? 'No shares yet today.' : P.err ? 'The goose pool is not answering.' : 'Asking the goose pool…'}</p>`);
     const on = sci && sci.gpu === 'on', gpuWord = !sci ? '–' : sci.gpu === 'on' ? 'On' : sci.gpu === 'paused' ? 'Paused' : 'Off';
     set('#pSciStrip', (t && t.ready ? st('TEAM PLACE', '#' + x.num(t.rank), `of ${x.num(t.teams)} teams`) + st('TEAM CREDIT', big(t.credit), 'all time') + st('LATELY', big(t.recent_credit), `credit a day · #${x.num(t.rank_recent)} by pace`)
@@ -117,7 +117,7 @@ const GOOSE_POOL = (() => {
      pings, one piece of debris bursts, a satellite crosses. Under reduced motion it is one still picture. ---------- */
   function scene(cv, toast, still) {
     const g = cv.getContext('2d'), TAU = Math.PI * 2, t0 = performance.now();
-    let raf = 0, last = t0, coins = [], rip = [], sparks = [], sat = null, honkT = -9, zapT = -9, sayT = 0;
+    let raf = 0, last = t0, tick = 0, gap = [0, 0], coins = [], rip = [], sparks = [], sat = null, honkT = -9, zapT = -9, sayT = 0;
     const debris = Array.from({ length: 9 }, (_, i) => ({ x: 0.52 + i * 0.05 + Math.random() * 0.03, y: 0.08 + Math.random() * 0.28, r: 2 + Math.random() * 2.5, a: Math.random() * 6, v: 0.004 + Math.random() * 0.006, on: 1, back: 0 }));
     const COL = { ink: '#2B2A3A', white: '#FFFDF7', shade: '#E6DCC8', mint: '#7FC8B2', mintDk: '#2F7F6C', yolk: '#F4B728', clay: '#E07A4F', ground: 'rgba(0,0,0,0)' };
     const T = () => (performance.now() - t0) / 1000;
@@ -133,16 +133,19 @@ const GOOSE_POOL = (() => {
       const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W || !H) return;
       if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
       g.setTransform(dpr, 0, 0, dpr, 0, 0); const ph = W < 520, wy = H * (ph ? 0.66 : 0.6), cx = W * 0.5;
+      // where the two boxes end and begin, so the umbrella and the dish stand in the open between them
+      if (!(tick++ % 60)) { const l = cv.parentNode.querySelector('.pst.l'), r = cv.parentNode.querySelector('.pst.r'); gap = [l ? l.offsetLeft + l.offsetWidth : 0, r ? r.offsetLeft : W]; }
       // sky and sun, the debris the science tracks, two paper hills
       g.fillStyle = '#F1E3CB'; g.fillRect(0, 0, W, H); ell(cx, H * 0.2, 46, 46, '#F7CF6A'); ell(cx, H * 0.2, 34, 34, '#F4B728');
       for (const d of debris) { if (!d.on && t > d.back) d.on = 1; if (!d.on) continue; d.a += d.v * dt * 60; g.save(); g.translate((d.x + 0.01 * Math.sin(d.a)) * W, (d.y + 0.006 * Math.cos(d.a)) * H); g.rotate(d.a); g.fillStyle = '#5E5A66'; g.fillRect(-d.r, -d.r * 0.6, d.r * 2, d.r * 1.2); g.fillStyle = '#7FC8B2'; g.fillRect(d.r, -d.r * 0.3, d.r * 1.3, d.r * 0.6); g.restore(); }
       for (const [c, up, amp, wl] of [['#E6D3B3', 58, 18, 120], ['#D9C6A8', 30, 10, 80]]) { g.fillStyle = c; g.beginPath(); g.moveTo(0, wy - up); for (let x = 0; x <= W + 30; x += 30) g.lineTo(x, wy - up - amp * Math.sin(x / wl + 1)); g.lineTo(W, wy); g.lineTo(0, wy); g.fill(); }
       // the deck, with an umbrella and the radar dish (wide windows only)
       const deck = wy - 14; g.fillStyle = '#FFFDF7'; g.fillRect(0, deck, W, 14); g.fillStyle = '#E6DCC8'; for (let x = 0; x < W; x += 28) g.fillRect(x, deck, 2, 14);
-      if (!ph) { const ux = W * 0.3, dx = W * 0.7, zap = t - zapT; g.strokeStyle = '#2B2A3A'; g.lineWidth = 3; g.beginPath(); g.moveTo(ux, deck); g.lineTo(ux + 6, deck - 74); g.stroke();
-        for (let k = 0; k < 6; k++) { g.fillStyle = k % 2 ? '#FFFDF7' : '#E07A4F'; g.beginPath(); g.moveTo(ux + 6, deck - 80); g.arc(ux + 6, deck - 74, 58, Math.PI + k * Math.PI / 6, Math.PI + (k + 1) * Math.PI / 6); g.closePath(); g.fill(); }
-        g.fillStyle = '#44435A'; g.fillRect(dx - 4, deck - 40, 8, 40); g.save(); g.translate(dx, deck - 44); g.rotate(-0.6 + 0.15 * Math.sin(t * 0.7) + (zap < 0.6 ? 0.2 : 0)); ell(0, 0, 26, 12, '#FFFDF7', Math.PI, TAU); ell(0, 0, 26, 5, '#E6DCC8'); g.strokeStyle = '#2B2A3A'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -22); g.stroke(); ell(0, -24, 3.5, 3.5, '#E07A4F'); g.restore();
-        if (zap < 0.6) { g.strokeStyle = `rgba(47,127,108,${0.6 - zap})`; g.lineWidth = 3; for (let k = 1; k < 4; k++) { g.beginPath(); g.arc(dx, deck - 68, k * 18 + zap * 80, -2.6, -1.2); g.stroke(); } } }
+      if (!ph) { const ux = Math.max(W * 0.3, gap[0] + 58), dx = Math.min(W * 0.7, gap[1] - 34), zap = t - zapT, um = ux + 64 < cx - 36, dish = dx - 30 > cx + 76;
+        if (um) { g.strokeStyle = '#2B2A3A'; g.lineWidth = 3; g.beginPath(); g.moveTo(ux, deck); g.lineTo(ux + 6, deck - 74); g.stroke(); }
+        for (let k = 0; um && k < 6; k++) { g.fillStyle = k % 2 ? '#FFFDF7' : '#E07A4F'; g.beginPath(); g.moveTo(ux + 6, deck - 80); g.arc(ux + 6, deck - 74, 58, Math.PI + k * Math.PI / 6, Math.PI + (k + 1) * Math.PI / 6); g.closePath(); g.fill(); }
+        if (dish) { g.fillStyle = '#44435A'; g.fillRect(dx - 4, deck - 40, 8, 40); g.save(); g.translate(dx, deck - 44); g.rotate(-0.6 + 0.15 * Math.sin(t * 0.7) + (zap < 0.6 ? 0.2 : 0)); ell(0, 0, 26, 12, '#FFFDF7', Math.PI, TAU); ell(0, 0, 26, 5, '#E6DCC8'); g.strokeStyle = '#2B2A3A'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -22); g.stroke(); ell(0, -24, 3.5, 3.5, '#E07A4F'); g.restore(); }
+        if (dish && zap < 0.6) { g.strokeStyle = `rgba(47,127,108,${0.6 - zap})`; g.lineWidth = 3; for (let k = 1; k < 4; k++) { g.beginPath(); g.arc(dx, deck - 68, k * 18 + zap * 80, -2.6, -1.2); g.stroke(); } } }
       // the water, its wave lines and a lane rope
       g.fillStyle = '#8FD3C4'; g.fillRect(0, wy, W, H - wy); g.fillStyle = '#7CC6B6'; g.fillRect(0, wy + (H - wy) * 0.55, W, H);
       g.strokeStyle = 'rgba(255,253,247,.75)'; g.lineWidth = 2.5; for (let r = 0; r < 4; r++) { const y = wy + 12 + r * ((H - wy) / 4); g.beginPath(); for (let x = -20; x <= W + 20; x += 8) g.lineTo(x, y + 3 * Math.sin(x / 26 + t * (1.4 + r * 0.3) + r)); g.stroke(); }

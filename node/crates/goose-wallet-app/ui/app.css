@@ -1131,9 +1131,9 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .poolview .legend{display:grid;grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 8px;font-size:12px;align-items:center}
 .poolview .legend i{width:10px;height:10px;border-radius:3px;display:block} .poolview .legend b{font:500 12px var(--mono);text-align:right}
 .poolview .lst{margin-top:6px;overflow-y:auto;min-height:0;flex:1}
-.poolview .lr{display:grid;grid-template-columns:18px minmax(0,1.6fr) repeat(3,minmax(0,1fr));gap:8px;align-items:center;width:100%;min-height:30px;padding:5px 2px;border:0;border-top:2px solid var(--line);background:none;font:500 11.5px var(--mono);text-align:right;white-space:nowrap}
+.poolview .lr{display:grid;grid-template-columns:18px minmax(0,1fr) 88px 40px 58px;gap:8px;align-items:center;width:100%;min-height:30px;padding:5px 2px;border:0;border-top:2px solid var(--line);background:none;font:500 11.5px var(--mono);text-align:right;white-space:nowrap}
 .poolview .lr:hover{background:var(--paper)} .poolview .lr.me{background:#F7E4B4;border-radius:8px}
-.poolview .lr .ad{text-align:left;overflow:hidden;text-overflow:ellipsis} .poolview .av{width:18px;height:18px;border-radius:6px;display:block}
+.poolview .lr .ad{display:flex;min-width:0;text-align:left;overflow:hidden} .poolview .lr .ad i{font-style:normal;min-width:0;overflow:hidden} .poolview .lr .ad u{flex:none;text-decoration:none} .poolview .av{width:18px;height:18px;border-radius:6px;display:block}
 .poolview .tm{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px;align-items:center}
 .poolview .tr{font:800 40px/1 var(--display);letter-spacing:-.03em;margin-top:4px} .poolview .tr small{font:600 13px var(--sans);color:var(--mute);margin-left:6px;letter-spacing:0}
 .poolview .fig{position:relative;height:104px} .poolview .fig svg{position:absolute;inset:0;width:100%;height:100%} .poolview .fig text{font:10px var(--mono);fill:var(--mute)}
@@ -1155,6 +1155,8 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .poolview .tm{grid-template-columns:1fr} .poolview .legend{grid-template-columns:auto 1fr auto}
   .poolview .lst{max-height:340px} .poolview .lr{min-height:40px}
 }
+/* a narrow column keeps the address whole: time at work is in the miner's sheet */
+@media (min-width:761px) and (max-width:880px),(max-width:420px){.poolview .lr{grid-template-columns:18px minmax(0,1fr) 88px 58px} .poolview .lr .ut{display:none}}
 @media (prefers-reduced-motion:reduce){.poolview .ptoast{transition:none}}
 
 @media (forced-colors:active){
