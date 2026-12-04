@@ -192,11 +192,11 @@ fn build(a: &Args) -> Result<Plan, Usage> {
     if a.data.is_none() {
         return usage(format!("--data is required\n{USAGE}"));
     }
-    // goosecoin-3 starts once its constants are pinned (06 §2); until then this program refuses it
+    // goosecoin-3 starts only in a build that has its constants pinned (06 §2); this program refuses it without
     if net == "goosecoin-3" && goose_rules::pinned::pin_of(net) == Some(goose_rules::pinned::Pinned::NotYet) {
         return usage(
-            "goosecoin-3 has launch values that do not exist yet (06 §1: its first time is set at launch), \
-             so this node does not start on it. Use goosecoin-3-test or goosecoin-3-rehearsal.",
+            "this build does not have the goosecoin-3 values pinned (06 §1), so this node does not start on it. \
+             Use goosecoin-3-test or goosecoin-3-rehearsal.",
         );
     }
     if !NETS.contains(&net) {
