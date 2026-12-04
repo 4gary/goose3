@@ -6,3 +6,5 @@ spec/vectors-2proj/** text eol=lf
 *.sh text eol=lf
 # goose-update test files: the exact bytes that were signed, never line-end converted
 node/crates/goose-update/tests/vectors/** -text
+# The pool's team stats test files: the gzip samples hold team.xml with LF line ends, so keep them on every checkout
+node/crates/goose-node/tests/data/** text eol=lf
