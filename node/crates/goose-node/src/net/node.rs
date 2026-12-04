@@ -129,6 +129,8 @@ pub struct Node {
     pub stats_cache: Mutex<Option<(u64, Value)>>,
     /// Held while one `GET /api/stats` scan runs, so that a flood starts one scan, not many.
     pub stats_busy: Mutex<()>,
+    /// Kessler@Home team 79's standing, for `GET /pool/team` (off until `team.watch`).
+    pub team: crate::mine::team::TeamStats,
 }
 
 /// INTERFACE §2: SHA3-256("goosecoin|versions|" || u32(count) || count x (u64 height || u16 version)).
@@ -286,6 +288,7 @@ impl Node {
             pool_mode: AtomicBool::new(false),
             stats_cache: Mutex::new(None),
             stats_busy: Mutex::new(()),
+            team: Default::default(),
             params,
             lim,
         });

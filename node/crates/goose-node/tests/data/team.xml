@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<teams>
+<team>
+ <id>3</id>
+ <type>1</type>
+ <name>Alpha &amp; Co</name>
+ <userid>21</userid>
+ <total_credit>12000000.400000</total_credit>
+ <expavg_credit>1200.500000</expavg_credit>
+ <expavg_time>1796400000.000000</expavg_time>
+ <nusers>40</nusers>
+ <founder_name>founder 3</founder_name>
+ <url></url>
+ <name_html></name_html>
+ <description>A team. total_credit is not here.</description>
+ <country>International</country>
+</team>
+<team>
+ <id>79</id>
+ <type>1</type>
+ <name>GOOSECOIN</name>
+ <userid>553</userid>
+ <total_credit>11572720.123456</total_credit>
+ <expavg_credit>905425.750000</expavg_credit>
+ <expavg_time>1796400000.000000</expavg_time>
+ <nusers>24</nusers>
+ <founder_name>founder 79</founder_name>
+ <url></url>
+ <name_html></name_html>
+ <description>A team. total_credit is not here.</description>
+ <country>International</country>
+</team>
+<team>
+ <id>5</id>
+ <type>1</type>
+ <name>Beta</name>
+ <userid>35</userid>
+ <total_credit>400.000000</total_credit>
+ <expavg_credit>0.000000</expavg_credit>
+ <expavg_time>1796400000.000000</expavg_time>
+ <nusers>1</nusers>
+ <founder_name>founder 5</founder_name>
+ <url></url>
+ <name_html></name_html>
+ <description>A team. total_credit is not here.</description>
+ <country>International</country>
+</team>
+<team>
+ <id>12</id>
+ <type>1</type>
+ <name>Gamma &lt;team&gt;</name>
+ <userid>84</userid>
+ <total_credit>0.000000</total_credit>
+ <expavg_credit>0.000000</expavg_credit>
+ <expavg_time>1796400000.000000</expavg_time>
+ <nusers>3</nusers>
+ <founder_name>founder 12</founder_name>
+ <url></url>
+ <name_html></name_html>
+ <description>A team. total_credit is not here.</description>
+ <country>International</country>
+</team>
+</teams>
