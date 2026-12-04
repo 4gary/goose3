@@ -20,12 +20,16 @@ VER = re.compile(r"\b(\d+\.\d+\.\d+)\b")
 findings = []  # (level, group, text)
 
 
-CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.I)
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+((?:#\d+(?:\s*,\s*|\s+and\s+|\s+)?)+)", re.I)
 _use_gh = os.environ.get("HEALTH_NO_GH") != "1"
+UNREADABLE = []  # API paths that failed for a reason other than "not found"
 
 
 def rest(path):
-    """GET one REST API path ("repos/o/r/pulls?state=open"). Parsed JSON, or None if it can't be read."""
+    """GET one REST API path ("repos/o/r/pulls?state=open"). Parsed JSON, or None.
+
+    None for "not found" is a normal answer. Any other failure is also recorded in UNREADABLE, so the
+    report says it is incomplete instead of looking GREEN."""
     global _use_gh
     if _use_gh:
         try:
@@ -34,9 +38,11 @@ def rest(path):
                 return json.loads(r.stdout or "null")
             if "404" in r.stderr or "Not Found" in r.stderr:
                 return None
-        except (OSError, json.JSONDecodeError):
+            # any other gh failure: try plain HTTPS for this one call, keep using gh after
+        except OSError:
+            _use_gh = False  # gh is not installed: plain HTTPS from here on
+        except json.JSONDecodeError:
             pass
-        _use_gh = False  # gh missing or blocked: use plain HTTPS from here on
     req = urllib.request.Request("https://api.github.com/" + path, headers={
         "Accept": "application/vnd.github+json", "User-Agent": "goose-repo-health",
         "X-GitHub-Api-Version": "2022-11-28"})
@@ -46,7 +52,12 @@ def rest(path):
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, json.JSONDecodeError):
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            UNREADABLE.append(f"{path.split('?')[0]} (HTTP {e.code})")
+        return None
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
+        UNREADABLE.append(f"{path.split('?')[0]} ({type(e).__name__})")
         return None
 
 
@@ -71,7 +82,8 @@ def pr_shape(p, files=None, reviews=None):
             "createdAt": p["created_at"], "mergedAt": p.get("merged_at"), "labels": p.get("labels", []),
             "files": [{"path": f["filename"], "additions": f["additions"], "deletions": f["deletions"]}
                       for f in files or []],
-            "closingIssuesReferences": [{"number": int(n)} for n in CLOSES.findall(body)],
+            "closingIssuesReferences": [{"number": int(n)} for grp in CLOSES.findall(body)
+                                        for n in re.findall(r"#(\d+)", grp)],
             "reviews": reviews or []}
 
 
@@ -257,7 +269,7 @@ def main():
             code = [f for f in files if not is_doc(f)]
             if code:
                 add("WARN", G, f"PR #{p['number']} says docs only but changes {len(code)} other files, e.g. {code[0]}.")
-    still_open = {i["number"] for i in open_issues}
+    still_open = {i["number"] for i in open_issues if "pull_request" not in i}
     for m in week:
         for i in m.get("closingIssuesReferences") or []:
             if i["number"] in still_open:
@@ -270,6 +282,10 @@ def main():
         if r.get("conclusion") == "failure":
             add("STOP", G, f"main is red: the latest '{wf}' run failed. Fix main before merging anything else.")
 
+    if UNREADABLE:
+        add("WARN", "Health check incomplete",
+            f"{len(UNREADABLE)} GitHub reads failed, so some checks were skipped: {', '.join(UNREADABLE[:4])}"
+            f"{' ...' if len(UNREADABLE) > 4 else ''}. Run it again before trusting a GREEN.")
     stops = [f for f in findings if f[0] == "STOP"]
     warns = [f for f in findings if f[0] == "WARN"]
     level = "RED" if stops else "YELLOW" if warns else "GREEN"
