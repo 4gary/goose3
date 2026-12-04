@@ -1111,7 +1111,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .poolview .wfh{margin:0;font:800 20px/1.2 var(--display);padding:4px 2px 2px;border-bottom:3px solid var(--clay)} .poolview .wfh.sci{border-color:var(--mint-d)}
 .poolview .wfh small{font:500 12.5px var(--sans);color:var(--mute);margin-left:6px}
 .poolview .card{padding:12px 14px;border-radius:18px;overflow:hidden}
-.poolview .h1{min-height:150px} .poolview .h2{height:168px} .poolview .h3{height:132px} .poolview .h4{height:112px} .poolview .h5{height:300px;display:flex;flex-direction:column}
+.poolview .h1{min-height:150px} .poolview .h2{min-height:168px} .poolview .h3{min-height:132px} .poolview .h4{min-height:112px} .poolview .h5{height:300px;display:flex;flex-direction:column}
 .poolview .k{font:500 11px var(--mono);letter-spacing:.03em;color:var(--mute);display:flex;gap:6px;align-items:center}
 .poolview .tap{margin-left:auto;color:var(--faint)}
 .poolview .soon{font:600 9.5px var(--mono);letter-spacing:.04em;background:var(--yolk);color:var(--ink);border-radius:6px;padding:2px 6px;white-space:nowrap}
@@ -1135,8 +1135,8 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .poolview .lr:hover{background:var(--paper)} .poolview .lr.me{background:#F7E4B4;border-radius:8px}
 .poolview .lr .ad{display:flex;min-width:0;text-align:left;overflow:hidden} .poolview .lr .ad i{font-style:normal;min-width:0;overflow:hidden} .poolview .lr .ad u{flex:none;text-decoration:none} .poolview .av{width:18px;height:18px;border-radius:6px;display:block}
 .poolview .tm{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px;align-items:center}
-.poolview .tr{font:800 40px/1 var(--display);letter-spacing:-.03em;margin-top:4px} .poolview .tr small{font:600 13px var(--sans);color:var(--mute);margin-left:6px;letter-spacing:0}
-.poolview .fig{position:relative;height:104px} .poolview .fig svg{position:absolute;inset:0;width:100%;height:100%} .poolview .fig text{font:10px var(--mono);fill:var(--mute)}
+.poolview .tr{font:800 40px/1 var(--display);letter-spacing:-.03em;margin-top:4px} .poolview .tr small{font:600 13px var(--sans);color:var(--mute);margin-left:6px;letter-spacing:0;white-space:nowrap}
+.poolview .fig{position:relative;height:104px} .poolview .fig.none{height:auto} .poolview .fig svg{position:absolute;inset:0;width:100%;height:100%} .poolview .fig text{font:10px var(--mono);fill:var(--mute)}
 .poolview .asof{color:var(--faint)}
 .plink{color:inherit;text-decoration:none} .plink:hover{background:var(--line-d)}
 .poolview .gn .sd:first-of-type{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
@@ -1156,7 +1156,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .poolview .lst{max-height:340px} .poolview .lr{min-height:40px}
 }
 /* a narrow column keeps the address whole: time at work is in the miner's sheet */
-@media (min-width:761px) and (max-width:880px),(max-width:420px){.poolview .lr{grid-template-columns:18px minmax(0,1fr) 88px 58px} .poolview .lr .ut{display:none}}
+@media (min-width:761px) and (max-width:980px),(max-width:420px){.poolview .lr{grid-template-columns:18px minmax(0,1fr) 88px 58px} .poolview .lr .ut{display:none} .poolview .lr .ad i{max-width:6ch} .poolview .tm{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.poolview .ptoast{transition:none}}
 
 @media (forced-colors:active){

@@ -80,7 +80,7 @@ const GOOSE_POOL = (() => {
   function drawRank(t) {
     const a = P.x.$('#pRank'), hs = t && t.ready ? (t.history || []).slice(-14) : [], rk = hs.map(d => d.rank), days = hs.length ? hs[hs.length - 1].day - hs[0].day + 1 : 0; if (!a) return;
     const W = a.clientWidth, H = a.clientHeight, key = rk.join() + '|' + W + '|' + H; if (a.dataset.k === key) return; a.dataset.k = key;
-    if (rk.length < 2 || W < 40) { a.innerHTML = rk.length < 2 ? '<p class="pnote">A line of the team\'s place grows here, one point a day.</p>' : ''; return; }
+    a.classList.toggle('none', rk.length < 2); if (rk.length < 2 || W < 40) { a.innerHTML = rk.length < 2 ? '<p class="pnote">A line of the team\'s place grows here, one point a day.</p>' : ''; return; }
     const lo = Math.min(...rk), hi = Math.max(...rk), X = i => 6 + i * (W - 12) / (rk.length - 1), Y = v => 8 + (hi === lo ? 0.5 : (v - lo) / (hi - lo)) * (H - 30);
     a.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${rk.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join('')}" fill="none" stroke="#2F7F6C" stroke-width="3" stroke-linejoin="round"/>${rk.map((v, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${i === rk.length - 1 ? 5 : 2.5}" fill="${i === rk.length - 1 ? '#E07A4F' : '#2F7F6C'}"/>`).join('')}<text x="6" y="${H - 4}">place, ${days} days</text><text x="${W - 6}" y="${H - 4}" text-anchor="end">today #${rk[rk.length - 1]}</text></svg>`;
   }
