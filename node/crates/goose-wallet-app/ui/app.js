@@ -166,7 +166,7 @@
   // what comes from the wallet is made into plain numbers once, here, before any screen uses it
   const tidyMining = m => Object.assign({}, m, { on: !!m.on, threads: int(m.threads), max_threads: Math.max(1, int(m.max_threads)), hashrate: Number(m.hashrate) || 0, shares: int(m.shares), blocks: int(m.blocks), state: String(m.state || '') });
   const tidySettings = s => Object.assign({}, s, { threads: int(s.threads), max_threads: Math.max(1, int(s.max_threads)), proxy: String(s.proxy || ''), start_mining: !!s.start_mining, own_node: !!s.own_node });
-  const tidyScience = s => Object.assign({}, s, { temp_limit_c: int(s.temp_limit_c) || 80, team: s.team == null ? 79 : int(s.team), paused_until: s.paused_until == null ? null : int(s.paused_until),
+  const tidyScience = s => Object.assign({}, s, { temp_limit_c: int(s.temp_limit_c) || 80, gpu_pct: Math.max(30, Math.min(100, int(s.gpu_pct) || 100)), team: s.team == null ? 79 : int(s.team), paused_until: s.paused_until == null ? null : int(s.paused_until),
     temp_c: s.temp_c == null || !Number.isFinite(Number(s.temp_c)) ? null : Math.round(Number(s.temp_c)), boinc: String(s.boinc == null ? 'connected' : s.boinc).slice(0, 90),
     link: LINKS.includes(s.link) ? s.link : s.linked ? 'linked' : 'none', user: s.user == null || s.user === '' ? null : String(s.user).slice(0, 20),
     code: typeof s.code === 'string' && s.code ? s.code.slice(0, 80) : null, allow_move_to: typeof s.allow_move_to === 'string' && s.allow_move_to ? s.allow_move_to.slice(0, 90) : null, link_note: String(s.link_note == null ? '' : s.link_note).slice(0, 900), note: String(s.note == null ? '' : s.note).slice(0, 900),
@@ -971,11 +971,11 @@
      is never rebuilt. The old wallet's GPU power dial has no command in the contract, so the GPU dial is the heat
      limit (science.set temp_limit_c), the same setting the Science tab has. Neither dial ever turns science on. */
   const NODE = { busy: false, want: false, err: '', at: 0 };
-  const ST = { adv: false, goUp: false, heatAt: 0 };   // adv: Advanced stays open when the page is drawn again. goUp: come in at the Updates card. heatAt: the heat dial was last moved
+  const ST = { adv: false, goUp: false, heatAt: 0, workAt: 0 };   // adv: Advanced stays open when the page is drawn again. goUp: come in at the Updates card. heatAt: the heat dial was last moved
   const PRESETS = [
-    { id: 'quiet', name: 'Quiet', txt: 'Fans stay low. Fine while you work or play.', th: () => 1 },
-    { id: 'balanced', name: 'Balanced', txt: 'Leaves half the PC for you.', th: max => Math.max(1, Math.round(max / 2)) },
-    { id: 'flat', name: 'Flat out', txt: 'Every thread but one goes to mining.', th: max => max },
+    { id: 'quiet', name: 'Quiet', gpu: 30, txt: 'Fans stay low. Fine while you work or play.', th: () => 1 },
+    { id: 'balanced', name: 'Balanced', gpu: 60, txt: 'Leaves half the PC for you.', th: max => Math.max(1, Math.round(max / 2)) },
+    { id: 'flat', name: 'Flat out', gpu: 100, txt: 'Every thread but one goes to mining.', th: max => max },
   ];
   const threadsW = n => n + (n === 1 ? ' thread' : ' threads');
   // the marks in front of each checklist line: a tick, a dark-clay mark, a quiet "waiting", a quiet "i"
@@ -1007,6 +1007,7 @@
         <div class="st-hero-top"><div class="st-hero-txt"><p class="eyebrow">Mining intensity</p><h2 class="st-h2" id="st-hero-h">How hard should this PC work?</h2>
           <p class="st-sub">Slide either dial, or pick a preset below. It takes effect straight away.</p></div>${A.settingsScene()}</div>
         <div class="st-dials">
+          ${stDial({ k: 'p', cls: 'gpu', id: 'st-gpu', eyebrow: 'Kessler@Home · GPU', title: 'GPU work', sub: 'How much of the graphics card Kessler may use.', u: '%', min: 30, max: 100, val: sc.gpu_pct || 100, label: 'GPU work, in percent of the time' })}
           ${stDial({ k: 'g', cls: 'gpu', id: 'st-heat', eyebrow: 'Kessler@Home · GPU', title: 'GPU heat limit', sub: 'How hot the graphics card may get.', u: '°C', min: 60, max: 95, val: sc.temp_limit_c || 80, label: 'GPU heat limit, in degrees Celsius' })}
           ${stDial({ k: 'c', cls: 'cpu', id: 'st-th', eyebrow: 'GOOSE mining · CPU', title: 'CPU intensity', sub: 'How many of the processor’s threads mining may use.', u: '', min: 1, max: Math.max(1, s.max_threads), val: s.threads, label: 'CPU intensity, in threads' })}
         </div>
@@ -1094,6 +1095,13 @@
     return s.gpu === 'on' ? `GPU science holds above ${v} °C and goes on by itself once the card has cooled.${now}`
       : `GPU science would hold above ${v} °C. It is ${s.gpu === 'paused' ? 'paused' : 'off'} now, and it stays off until you turn it on.${now}`;
   }
+  function workText(v) {
+    const s = S.sci; if (!s) return 'Asking the wallet…';
+    if (s.client === 'none') return 'No BOINC was found on this PC, so there is no GPU science to turn up or down.';
+    if (s.gpu_pct_live === false) return `The wallet keeps the dial at ${v}%, but it can only apply it to the science client it runs itself, on Windows. Science runs at full speed here.`;
+    const how = v >= 100 ? 'Kessler runs all the time.' : `Kessler runs ${v}% of the time, with short pauses: cooler and quieter, and science credit comes slower.`;
+    return how + (s.gpu === 'on' ? '' : ` Science is ${s.gpu === 'paused' ? 'paused' : 'off'} now, and this dial never turns it on.`);
+  }
   function cpuText(v) {
     const s = S.settings; if (!s) return 'Asking the wallet…';
     return `Mining may use ${v} of ${threadsW(s.max_threads)}. One thread of this PC always stays free.` + (S.mining && !S.mining.on ? ' Mining is stopped now.' : '');
@@ -1104,21 +1112,22 @@
     return vals.map((v, n) => `<span${n === vals.length - 1 ? ' class="end"' : ''} style="--x:${at(v)}%"><i></i><b>${v}${unit}</b></span>`).join('');
   }
   function paintDial(k) {
-    const g = k === 'g', el = $(g ? '#st-heat' : '#st-th'); if (!el) return;
+    const g = k === 'g', p = k === 'p', el = $(p ? '#st-gpu' : g ? '#st-heat' : '#st-th'); if (!el) return;
     const v = +el.value, min = +el.min, max = +el.max, rng = el.parentNode;
     rng.style.setProperty('--f', max > min ? (v - min) / (max - min) : 1); rng.classList.toggle('off', el.disabled);
-    el.setAttribute('aria-valuetext', g ? v + ' degrees Celsius' : threadsW(v));
-    put(`st-${k}-now`, el.disabled ? '–' : v); if (!g) put('st-c-u', el.disabled ? '' : 'of ' + max);
-    setH($(`#st-${k}-ticks`), ticksHTML(min, g ? 80 : Math.round((min + max) / 2), max, g ? '°' : ''));
-    const txt = $(`#st-${k}-txt`), words = g ? gpuText(v) : cpuText(v); if (txt.textContent !== words) txt.textContent = words;
+    el.setAttribute('aria-valuetext', p ? v + ' percent' : g ? v + ' degrees Celsius' : threadsW(v));
+    put(`st-${k}-now`, el.disabled ? '–' : v); if (k === 'c') put('st-c-u', el.disabled ? '' : 'of ' + max);
+    setH($(`#st-${k}-ticks`), ticksHTML(min, p ? 60 : g ? 80 : Math.round((min + max) / 2), max, p ? '%' : g ? '°' : ''));
+    const txt = $(`#st-${k}-txt`), words = p ? workText(v) : g ? gpuText(v) : cpuText(v); if (txt.textContent !== words) txt.textContent = words;
   }
   // the preset that matches the CPU dial as it stands is shown selected (ink block, "now"); none when it matches none
   function markPresets() {
     const s = S.settings, t = s ? s.threads : 0, max = s ? s.max_threads : 0;
-    const on = s ? PRESETS.filter(p => p.th(max) === t).pop() : null;   // on a PC with few threads two presets are the same: the last one says it best
+    const gp = S.sci && S.sci.client !== 'none' ? S.sci.gpu_pct : null;   // no BOINC: the GPU dial matches nothing
+    const on = s ? PRESETS.filter(p => p.th(max) === t && (gp == null || p.gpu === gp)).pop() : null;   // on a PC with few threads two presets are the same: the last one says it best
     $$('.st-preset').forEach(b => { const p = PRESETS.find(x => x.id === b.dataset.preset), is = p === on;
       b.classList.toggle('on', is); b.setAttribute('aria-pressed', String(is)); $('.st-now', b).hidden = !is; b.disabled = !s;
-      put('st-p-' + p.id, s ? 'CPU ' + threadsW(p.th(max)) : 'CPU …'); });
+      put('st-p-' + p.id, s ? 'CPU ' + threadsW(p.th(max)) + ' · GPU ' + p.gpu + '%' : 'CPU …'); });
   }
   /* the checklist: every line is read from what the wallet already told the screens (chain.status, mining.status,
      science.status, app.info, update.check). A line the wallet has no data for is not shown. [state, html]: ok,
@@ -1175,6 +1184,7 @@
     const s = S.settings, sc = S.sci, c = S.chain;
     // while the heat dial is being moved it leads: an answer that was asked before the move must not pull it back
     const hr = $('#st-heat'); hr.disabled = !sc || sc.client === 'none'; if (sc) { if (Date.now() - ST.heatAt < 2500) sc.temp_limit_c = Math.max(60, Math.min(95, +hr.value | 0)); else hr.value = sc.temp_limit_c; } paintDial('g');
+    const wr = $('#st-gpu'); wr.disabled = !sc || sc.client === 'none'; if (sc) { if (Date.now() - ST.workAt < 2500) sc.gpu_pct = Math.max(30, Math.min(100, +wr.value | 0)); else wr.value = sc.gpu_pct; } paintDial('p');
     const tr = $('#st-th'); tr.disabled = !s; if (s) { tr.max = Math.max(1, s.max_threads); if (document.activeElement !== tr) tr.value = s.threads; } paintDial('c'); markPresets();
     paintChecks();
     put('st-acct-s', !sc ? 'Your science account.' : sc.client === 'none' ? 'Needs BOINC on this PC.' : sc.client === 'installed' ? 'Held by the BOINC on this PC.' : sc.account === 'signed in' ? `Signed in as ${sc.account_name || 'your account'}.` : 'Not signed in yet.');
@@ -1193,8 +1203,10 @@
   const sendSetThreads = debounce(() => setSet({ threads: S.settings.threads }), 300);
   function setSetThreads(v) { const s = S.settings; if (!s) return; v = Math.max(1, Math.min(s.max_threads, v | 0)); if (v === s.threads) return; s.threads = v; setUpd(); sendSetThreads(); }
   IN['st-th'] = t => setSetThreads(+t.value);
+  const sendWork = debounce(v => sciSet({ gpu_pct: v }), 350);
+  IN['st-gpu'] = t => { if (!S.sci) return; const v = Math.max(30, Math.min(100, +t.value | 0)); ST.workAt = Date.now(); S.sci.gpu_pct = v; paintDial('p'); markPresets(); sendWork(v); };
   IN['st-heat'] = t => { if (!S.sci) return; const v = Math.max(60, Math.min(95, +t.value | 0)); ST.heatAt = Date.now(); S.sci.temp_limit_c = v; paintDial('g'); paintChecks(); sendTemp(v); };
-  ACT['st-preset'] = t => { const p = PRESETS.find(x => x.id === t.dataset.preset), s = S.settings; if (p && s) { $('#st-th').value = p.th(s.max_threads); setSetThreads(p.th(s.max_threads)); } };
+  ACT['st-preset'] = t => { const p = PRESETS.find(x => x.id === t.dataset.preset), s = S.settings; if (p && s) { $('#st-th').value = p.th(s.max_threads); setSetThreads(p.th(s.max_threads)); if (S.sci && S.sci.client !== 'none') { ST.workAt = Date.now(); S.sci.gpu_pct = p.gpu; $('#st-gpu').value = p.gpu; paintDial('p'); sendWork(p.gpu); } } };
   ACT['st-acct'] = () => { location.hash = 'science'; };
   ACT['st-backup'] = () => into($('#st-security'));
   // About sits inside Advanced: open that, then bring the text into view

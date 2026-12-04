@@ -25,6 +25,9 @@ pub struct Settings {
     pub paused_until: u64,
     pub pause_on_battery: bool,
     pub temp_limit_c: u64,
+    /// How much of the time the science client's GPU task runs, 30 to 100 (100: all of it). It is a dial
+    /// only: it never turns science on, never ends a pause, and nothing in the wallet changes it back.
+    pub gpu_pct: u64,
     /// BOINC's GPU is stopped by the wallet (so the wallet may give it back).
     pub science_held: bool,
     /// The Kessler@Home user ID the person asked to link to this wallet (0: none).
@@ -78,6 +81,7 @@ impl Settings {
                 .and_then(Value::as_u64)
                 .unwrap_or(80)
                 .clamp(60, 95),
+            gpu_pct: v.get("gpu_pct").and_then(Value::as_u64).unwrap_or(100).clamp(30, 100),
             science_held: v.get("science_held").and_then(Value::as_bool).unwrap_or(false),
             sci_user: v
                 .get("sci_user")
@@ -103,7 +107,7 @@ impl Settings {
             &dir.join("settings.json"),
             &json!({"threads": self.threads, "proxy": self.proxy, "start_mining": self.start_mining, "own_node": self.own_node,
                     "pool_url": self.pool_url, "gpu_on": self.gpu_on, "paused_until": self.paused_until,
-                    "pause_on_battery": self.pause_on_battery, "temp_limit_c": self.temp_limit_c,
+                    "pause_on_battery": self.pause_on_battery, "temp_limit_c": self.temp_limit_c, "gpu_pct": self.gpu_pct,
                     "science_held": self.science_held, "sci_user": self.sci_user, "fetchers": self.fetchers,
                     "allow_move_to": self.allow_move_to}),
         )

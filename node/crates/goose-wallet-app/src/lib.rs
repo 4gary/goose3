@@ -17,6 +17,7 @@ pub mod science;
 #[cfg(feature = "gui")]
 pub mod shell;
 pub mod store;
+pub mod throttle;
 pub mod tracker;
 pub mod update;
 
