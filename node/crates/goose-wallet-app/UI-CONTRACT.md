@@ -201,6 +201,10 @@ screen shows `note` plainly and offers nothing to click.
 - Every tab has the same bar at the bottom: a Mining switch and a Science switch (`mining.set`, `science.set`), each
   showing its slider while it is on (CPU threads; GPU work, `gpu_pct`). Nothing is sent before the first status answer.
   Science turns on only from the person's click on its switch; a paused switch stays on and only "Resume" ends the pause.
+- The Wallet tab fits its first window (1100 x 720) with no scrolling: the balance with Send, Receive and Copy address,
+  a status card that only shows (it has no mining button: the bar has the switch), four tiles (unlocking, science vault,
+  earned today, miner) and activity, one line a row, which scrolls inside its card. "Earned today" is summed in the page
+  from `wallet.activity` (mined, pool and vault lines since local midnight). A phone scrolls the page as one.
 - The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.

@@ -261,85 +261,73 @@
   const balParts = () => { const m = /^(\d+)(?:\.(\d+))?$/.exec(String(S.bal ? S.bal.balance_goose : '0').trim()); return m ? [grp(m[1]), '.' + ((m[2] || '') + '0000').slice(0, 4)] : ['?', '']; };
   // where the numbers come from. In light mode every balance says "reported by the pool", also before the first answer.
   const srcWords = () => S.bal ? src() : mini() ? 'reported by the pool' : '';
-  V.wallet = () => {
-    const addr = S.info.address || '';
-    return head('Wallet', 'Everything he has brought back so far.') + `<div class="page">
+  V.wallet = () => head('Wallet', 'Everything he has brought back so far.') + `<div class="page home">
       <div class="hero">
         <section class="bal" aria-label="Your balance">
           <div class="amtbox"><p class="eyebrow">Available<span class="src" data-b="src"></span></p>
             <div class="amt" id="w-bal"><span class="i" data-b="bal-i"></span><span class="f" data-b="bal-f"></span><small>GOOSE</small></div></div>
-          <div class="flow">
-            <p class="today" id="w-pend" hidden><span class="numchip" data-b="pend-n"></span><span data-b="pend-s"></span></p>
-            <div class="srcbar empty" id="w-bar" aria-hidden="true"><i class="k" hidden></i><i class="m" hidden></i><i class="y" hidden></i></div>
-            <div class="srcl"><span><i class="sq k"></i><b data-b="bal-sp"></b> to spend</span><span><i class="sq m"></i><b data-b="drip"></b> unlocking</span><span><i class="sq y"></i><b data-b="held"></b> in the science vault</span></div>
-            <p class="chainrow">${A.glyph('chain')}<span data-b="balsub"></span><span class="sep">·</span><span class="mono" title="${esc(addr)}">${esc(shortA(addr))}</span><button class="link" data-act="copy-addr">Copy address</button></p>
-          </div>
-          <div class="btns acts-hm"><button class="btn go" data-act="send">${A.glyph('send')}Send</button><button class="btn" data-act="receive">${A.glyph('recv')}Receive</button></div>
-          <section class="card later" aria-label="Not spendable yet">
-            <p class="eyebrow">Not spendable yet<span class="src" data-b="src"></span></p>
-            <div class="later-g">
-              <div class="ll" id="w-drip">${A.drip()}<div class="llt"><span class="n" data-b="drip"></span><span class="llx">unlocking from science payouts, a little more in every block</span></div></div>
-              <div class="ll" id="w-held">${A.vault()}<div class="llt"><span class="n" data-b="held"></span><span class="llx">set aside for you in the science vault, released after its hold</span></div></div>
-            </div>
-          </section>
+          <p class="today" id="w-pend" hidden><span class="numchip" data-b="pend-n"></span><span data-b="pend-s"></span></p>
+          <div class="srcbar empty" id="w-bar" aria-hidden="true"><i class="k" hidden></i><i class="m" hidden></i><i class="y" hidden></i></div>
+          <div class="srcl"><span><i class="sq k"></i><b data-b="bal-sp"></b> to spend</span><span><i class="sq m"></i><b data-b="drip"></b> unlocking</span><span><i class="sq y"></i><b data-b="held"></b> in the science vault</span></div>
+          <div class="btns acts-hm"><button class="btn go" data-act="send">${A.glyph('send')}Send</button><button class="btn" data-act="receive">${A.glyph('recv')}Receive</button><button class="btn" data-act="copy-addr" title="${esc(S.info.address || '')}">Copy address</button></div>
         </section>
         <section class="card key run" id="w-run" aria-label="Mining and science now">
-          <div class="band"><div class="scene" id="w-scene">${A.homeScene()}</div>
-            <div class="ctl"><h2 class="state"><i class="pulse"></i><span data-b="run-t"></span></h2>
-              <p class="hz"><i class="sqk"></i><span data-b="run-hz"></span></p>
-              <button class="go-btn" id="w-go" data-act="mine-toggle"><i></i><span data-b="run-btn"></span></button></div></div>
-          <div class="statusl">
-            <div class="lines">
-              <div class="line"><i id="w-sdot"></i><div class="lc"><span class="eyebrow">Kessler@Home · GPU</span><span class="lv" data-b="sci-t"></span><span class="ls" data-b="sci-s"></span></div></div>
-              <div class="line"><i class="sq" id="w-mdot"></i><div class="lc"><span class="eyebrow">GOOSE mining · CPU</span><span class="lv" data-b="min-t"></span><span class="ls" data-b="min-s"></span></div></div>
-            </div>
-            <p class="help">The button starts and stops mining on the CPU. GPU science has its own switch on the Science tab.</p>
-            <p class="more"><a class="link" href="#mine">Mine <span>→</span></a><a class="link" href="#science">Science <span>→</span></a></p>
+          <div class="band"><div class="scene" id="w-scene">${A.homeScene()}</div><h2 class="state"><i class="pulse"></i><span data-b="run-t"></span></h2></div>
+          <div class="lines">
+            <p class="line"><i class="sq" id="w-mdot"></i><b data-b="min-t"></b> <span data-b="min-s"></span></p>
+            <p class="line"><i id="w-sdot"></i><b data-b="sci-t"></b> <span data-b="sci-s"></span></p>
           </div>
         </section>
       </div>
-      <section class="card" aria-label="Activity"><h3>Activity<button class="link" data-act="activity">See all <span>→</span></button></h3><div class="feed" id="w-feed"></div></section>
+      <div class="tiles">
+        <div class="card tile" id="w-drip"><span class="eyebrow">Unlocking<span class="src" data-b="t-src"></span></span><b data-b="t-drip"></b></div>
+        <div class="card tile" id="w-held"><span class="eyebrow">Science vault<span class="src" data-b="t-src"></span></span><b data-b="t-held"></b></div>
+        <div class="card tile" id="w-day"><span class="eyebrow">Earned today</span><b data-b="t-day"></b></div>
+        <div class="card tile" id="w-min"><span class="eyebrow">Miner</span><b data-b="t-min"></b></div>
+      </div>
+      <section class="card act" aria-label="Activity"><h3>Activity<button class="link" data-act="activity">See all <span>→</span></button></h3><div class="feed" id="w-feed"></div></section>
     </div>`;
-  };
   // the big number takes the room it has: a long balance gets smaller instead of running out of its column
   function fitBal() {
     const a = $('#w-bal'); if (!a) return;
     const [i] = balParts(), box = a.parentElement.clientWidth;
-    a.style.fontSize = Math.max(40, Math.min(128, Math.floor((box - 118) / (i.length * .56 + 1.4)))) + 'px';
+    a.style.fontSize = Math.max(30, Math.min(56, Math.floor((box - 110) / (i.length * .56 + 1.4)))) + 'px';
   }
   const feedHTML = n => S.items.length ? S.items.slice(0, n).map(a => `<div class="item${a._new ? ' new' : ''}${actNo(a)}"><i style="--c:${kindC(a)}"></i><div class="l"><b>${esc(actLabel(a))}</b><span>${actStatus(a)}</span></div><div class="r"><span class="amt-s">${actAmt(a)}</span><span class="when">${actAgo(a)}</span></div></div>`).join('')
     : '<p class="none">Nothing yet. GOOSE you mine, receive or send shows up here.</p>';
-  // The status card: what this PC is doing now. Its button starts and stops mining and nothing else: GPU science has
-  // its own switch on the Science tab, and nothing on this tab ever turns science on.
+  // what mining, the pool and the science vault brought in since local midnight, as far as the activity list goes back
+  const earnedToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); const t0 = d.getTime() / 1000;
+    return S.items.reduce((n, a) => (a.kind === 'mined' || a.kind === 'pool' || a.kind === 'vault') && int(a.time) >= t0 ? n + toBase(a.amount_goose) : n, 0n); };
+  // The status card: what this PC is doing now, in two lines. It only shows: mining and science are switched in the
+  // bar at the bottom, and nothing on this tab ever turns science on.
   function paintRun() {
     const card = $('#w-run'); if (!card) return;
-    const m = S.mining, s = S.sci, st = s ? sciState(s) : '', mining = !!m && m.on && m.state === 'mining', sci = st === 'run', [v, u] = hashParts(m && m.on ? m.hashrate : 0);
+    const m = S.mining, s = S.sci, st = s ? sciState(s) : '', mining = !!m && m.on && m.state === 'mining', sci = st === 'run', [v, u] = hashParts(m && m.on ? m.hashrate : 0), p = sciProg();
     card.classList.toggle('on', mining || sci); card.classList.toggle('sci', sci);
     put('run-t', !m ? 'Looking…' : mining && sci ? 'Both running' : mining ? 'Mining' : sci ? 'Science running' : m.on ? 'Getting ready' : 'Resting');
-    put('run-hz', !m ? 'asking the miner' : mining ? `mining ${v} ${u}` : m.on ? m.state : 'mining is stopped');
-    const go = $('#w-go'); go.classList.toggle('on', !!m && m.on); go.disabled = !m; put('run-btn', m && m.on ? 'Stop mining' : 'Start mining');
-    $('#w-sdot').className = { run: 'm', idle: 'm', paused: 'y' }[st] || '';
-    put('sci-t', !s ? 'Asking the science client…' : { run: 'Kessler running on GPU', idle: 'GPU science is on, no task right now', paused: ('GPU science is paused ' + sciUntil(s)).trim(), off: 'GPU science is off' }[st]);
-    put('sci-s', !s ? '' : st === 'off' ? 'It stays off until you turn it on.' : st === 'paused' ? 'After the pause it stays off until you turn it on.' : s.boinc !== 'connected' ? cap(s.boinc)
-      : `${sciNote(s)} · the GOOSECOIN team (team ${s.team})`);
     $('#w-mdot').className = 'sq' + (mining ? ' c' : m && m.on ? ' y' : '');
-    put('min-t', !m ? 'Asking the miner…' : mining ? `Mining · ${v} ${u}` : m.on ? cap(m.state) : 'Mining is stopped');
-    put('min-s', !m ? '' : `${m.threads} of ${m.max_threads} CPU threads, ${m.mode === 'alone' ? 'alone on your own node' : 'with the goose pool'}`);
+    put('min-t', !m ? 'Asking the miner…' : mining ? `Mining ${v} ${u}` : m.on ? cap(m.state) : 'Mining is stopped');
+    put('min-s', m && m.on ? `${m.threads} of ${m.max_threads} threads` : '');
+    $('#w-sdot').className = { run: 'm', idle: 'm', paused: 'y' }[st] || '';
+    put('sci-t', !s ? 'Asking the science client…' : { run: 'Science running', idle: 'Science is on', paused: 'Science is paused', off: 'Science is off' }[st]);
+    put('sci-s', !s || st === 'off' ? '' : st === 'paused' ? sciUntil(s) : s.boinc !== 'connected' ? cap(s.boinc) : p != null ? `task ${Math.round(p * 100)}%` : st === 'run' ? '' : 'no task right now');
+    put('t-min', !m ? '…' : mining ? 'Running' : m.on ? 'Waiting' : 'Stopped'); $('#w-min').classList.toggle('zero', !mining);
   }
   function paintWallet() {
     if (S.tab !== 'wallet' || !$('#w-bal')) return;
     const b = S.bal || {}, [i, f] = balParts(), w = srcWords();
     put('bal-i', i); put('bal-f', f); fitBal();
-    put('src', w ? ' · ' + w : '');
-    put('balsub', !S.bal ? 'Counting your GOOSE…' : cap(src()) + (b.height != null ? ', block ' + num(b.height) : ''));
+    put('src', w ? ' · ' + w : S.bal ? '' : ' · counting your GOOSE…'); put('t-src', mini() ? w : '');   // light mode: the two balance tiles say so too
     const parts = [toBase(b.balance_goose), toBase(b.dripping_goose), toBase(b.held_goose)], all = parts[0] + parts[1] + parts[2], bar = $('#w-bar');
     put('bal-sp', fmt(b.balance_goose)); put('drip', fmt(b.dripping_goose)); put('held', fmt(b.held_goose));
     bar.classList.toggle('empty', all === 0n);
     parts.forEach((p, k) => { const seg = bar.children[k]; seg.hidden = p === 0n; seg.style.flexGrow = all > 0n ? String(Number(p * 10000n / all)) : '0'; });
-    $('#w-drip').classList.toggle('zero', parts[1] === 0n); $('#w-held').classList.toggle('zero', parts[2] === 0n);
+    const day = earnedToday(); put('t-drip', fmt(b.dripping_goose, 2, 2)); put('t-held', fmt(b.held_goose, 2, 2)); put('t-day', '+' + fmt(fromBase(day), 2, 2));
+    $('#w-drip').classList.toggle('zero', parts[1] === 0n); $('#w-held').classList.toggle('zero', parts[2] === 0n); $('#w-day').classList.toggle('zero', day === 0n);
     const p = pending(); $('#w-pend').hidden = !p.length;
     if (p.length) { put('pend-n', '−' + fmt(fromBase(p.reduce((n, a) => n + toBase(a.amount_goose), 0n)))); put('pend-s', (p.length === 1 ? 'on its way' : `on its way in ${p.length} sends`) + ', lands in the next block'); }
-    const fd = $('#w-feed'), h = feedHTML(6); if (fd.dataset.h !== h) { fd.dataset.h = h; fd.innerHTML = h; }
+    // one line a row: the card scrolls inside (a phone shows seven), and "See all" has every line
+    const fd = $('#w-feed'), h = feedHTML(30); if (fd.dataset.h !== h) { fd.dataset.h = h; fd.innerHTML = h; }
     S.items.forEach(a => { delete a._new; });
     if ($('#act-rows')) $('#act-rows').innerHTML = actRows();
     paintRun();
@@ -680,7 +668,6 @@
   // which of the four link states the card shows. A science_move event counts at once, before the next status says so.
   const lkState = s => S.moved != null ? 'move waiting' : s && LINKS.includes(s.link) ? s.link : 'none';
   const lkUser = s => S.moved != null && !(s && s.link === 'move waiting') ? S.moved : s ? s.user : null;
-  const sciNote = s => ({ none: 'Not linked yet', 'waiting for the code': 'Waiting for the code', linked: 'Linked as user ' + (lkUser(s) || ''), 'move waiting': 'Change your Kessler@Home password' }[lkState(s)]);
   // why GPU science rests, in the wallet's words. What the link has to say is on the link card.
   const sciSub = s => s && s.note && s.note !== s.link_note ? s.note : '';
   const CHECK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.4 5 8.8l4.6-5.6"/></svg>';
