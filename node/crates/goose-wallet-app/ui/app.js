@@ -102,7 +102,7 @@
   const V = Object.create(null), WIRE = Object.create(null);   // no inherited names: a tab is only what is listed here
   const testnet = () => !!S.info && /test/.test(S.info.net || '');
   const pills = (more = '') => `<div class="status">${more}<span class="pill" id="pill-chain"><i></i><span data-b="chain">Block …</span></span><span class="pill hide-ph" id="pill-src" style="--d:var(--clay)" hidden><i></i><span data-b="peers"></span></span></div>`;
-  const head = (title, lede, sub = '', more = '') => `<header class="top"><div class="title-wrap"><h1 class="title">${title}</h1><p class="sub" id="sub">${sub}</p></div><p class="lede" id="sent">${lede}</p>${pills(more)}</header>`;
+  const head = (title, lede, more = '') => `<header class="top"><h1 class="title">${title}</h1><p class="lede">${lede}</p>${pills(more)}</header>`;
   // the wallet's own three links (app.info links). The address never goes into the page: only its name does,
   // and the click hands that exact address to app.open_link, which opens it in the person's own browser.
   const link = k => { const l = S.info && S.info.links; return l && typeof l[k] === 'string' && l[k] ? l[k] : null; };
@@ -713,7 +713,7 @@
   const setupPill = cls => `<button class="pill sx-setup-pill ${cls}" type="button" data-act="sx-setup" hidden>${A.mark(18)}<span data-b="sx-pill">Kessler set up</span></button>`;
   V.science = () => {
     const s = S.sci || { temp_limit_c: 80 };
-    return head('Science <em>on Kessler@Home</em>', 'He is eating the debris. Kessler keeps score.', '', setupPill('in-top')) + `<div class="page sx" id="v-science">
+    return head('Science <em>on Kessler@Home</em>', 'He is eating the debris. Kessler keeps score.', setupPill('in-top')) + `<div class="page sx" id="v-science">
       ${setupPill('in-view')}
       <section class="card key sx-setup" id="sx-setup" aria-labelledby="sx-setup-title" hidden>
         <div class="sx-setup-head">

@@ -54,12 +54,12 @@ button:disabled{cursor:default;opacity:.5}
 .stage::-webkit-scrollbar-thumb{background:var(--line);border-radius:10px;border:3px solid var(--paper)}
 /* the top is one slim row, 56 px: the tab's name, its one line beside it, the chain pills on the right. The name and
    the pills take the room they need; the line gets what is left and shows only where it fits whole: when it would
-   not, it wraps under the row's height and is not seen (never cut in the middle). */
+   not, it wraps under the row's height and is not seen (never cut in the middle). "clip" so nothing can scroll the
+   hidden line into view (find in page, a selection); "hidden" is for a webview that does not know clip. */
 .top{display:flex;align-items:center;gap:14px;min-height:56px;padding:8px 0;background:var(--paper)}
-.title-wrap{flex:none;min-width:0}
 .eyebrow{margin:0;font:400 12px/1.3 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
-.title{margin:0;font:800 28px/34px var(--display);letter-spacing:-.03em;white-space:nowrap}
-.lede{flex:1 1 0;min-width:0;height:34px;overflow:hidden;display:flex;flex-wrap:wrap;margin:0;padding-top:4px;color:var(--mute);font-size:14.5px;line-height:34px;white-space:nowrap}
+.title{flex:none;margin:0;font:800 28px/34px var(--display);letter-spacing:-.03em;white-space:nowrap}
+.lede{flex:1 1 0;min-width:0;height:34px;overflow:hidden;overflow:clip;display:flex;flex-wrap:wrap;margin:0;padding-top:4px;color:var(--mute);font-size:14.5px;line-height:34px;white-space:nowrap}
 .lede::before{content:"";width:0;height:34px}
 .status{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex:0 1 auto;min-width:0}
 .pill{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:500;line-height:1.2;padding:7px 13px;border-radius:999px;background:var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -388,13 +388,12 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
   .rail{display:none}
   .stage{display:flex;flex-direction:column;height:auto;overflow:visible;gap:12px;padding:0 max(16px,env(safe-area-inset-right,0px)) 8px max(16px,env(safe-area-inset-left,0px))}
   .top{position:static!important;flex-wrap:wrap;gap:6px 16px;padding:10px 0 4px}
-  .title-wrap{flex:1 1 auto}
   .lede{flex:1 0 100%;display:block;height:auto;padding:0;white-space:normal;line-height:1.3}   /* a phone has the room downwards: the line goes under the name */
   .lede::before{content:none}
-  .status{max-width:100%;margin-left:0;justify-content:flex-start;gap:6px}
+  .status{margin-left:0;justify-content:flex-start;gap:6px}
   .pill{font-size:13px;padding:6px 12px}
   .pill.hide-ph{display:none}
-  .title{font-size:24px;line-height:30px;white-space:normal}
+  .title{flex:1 1 100%;min-width:0;font-size:24px;line-height:30px;white-space:normal}
   .tabbar{display:flex;justify-content:space-around;position:fixed;z-index:30;left:0;right:0;bottom:0;background:var(--paper2);box-shadow:0 -4px 0 var(--line);
     padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px))}
   .tabbar .nav{width:auto;flex:1;padding:6px 0;font-size:11px;gap:4px}
@@ -486,7 +485,7 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
      --bleed   how far the stage's side padding is, so the scene can reach the edges
      --scene-h the scene's height ---- */
 body[data-tab=mine] .top{position:relative;z-index:4;background:none;align-items:flex-start;pointer-events:none}
-body[data-tab=mine] .top .title-wrap,body[data-tab=mine] .top .status{pointer-events:auto}
+body[data-tab=mine] .top .title,body[data-tab=mine] .top .status{pointer-events:auto}
 .mineview{display:flow-root;min-width:0}      /* so the scene's negative top margin moves the scene and not the whole view */
 .raid{position:relative;margin:calc(-1 * var(--lift,0px)) calc(-1 * var(--bleed,0px)) 0;--edge:44px}
 .raid-scene{position:relative;height:var(--scene-h,560px);overflow:hidden;-webkit-user-select:none;user-select:none}
@@ -609,7 +608,9 @@ a.btn{text-decoration:none}
    (what the GPU does now, what the science vault holds for this wallet), the GPU switch with its pause, and the list
    of science projects with the link to this wallet. One key block: the setup card, or the switch once setup is done. ---- */
 body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 var(--paper)}   /* the shadow of a key card never shows beside the title */
-/* the pill in the title row: opens the setup sheet */
+/* the pill in the title row: opens the setup sheet. While it is there, a window under 1240 px has no room for the
+   second half of the tab's name beside three pills, and the pill says Kessler itself. */
+@media (min-width:761px) and (max-width:1240px){.top:has(.sx-setup-pill.in-top:not([hidden])) .title em{display:none}}
 .sx-setup-pill{border:0;background:var(--ink);color:var(--paper);box-shadow:var(--shadow-sm);cursor:pointer;font-family:inherit;transition:transform .15s var(--bounce)}
 .sx-setup-pill:hover{transform:translate(-1px,-1px)}
 .sx-setup-pill:active{transform:scale(.97)}
@@ -770,7 +771,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   /* the science vault drops under the task, still in the mint */
   .sx-hero{grid-template-columns:minmax(0,1fr)}
   .sx-stage{padding-bottom:6px}
-  .sx-earn{margin:0 26px 20px;padding:14px 0 0;border-left:0;border-top:2px solid rgba(47,127,108,.45)}
+  .sx-earn{margin:0 16px 14px;padding:12px 0 0;border-left:0;border-top:2px solid rgba(47,127,108,.45)}
 }
 @media (max-width:900px){
   .sx-rules{grid-template-columns:minmax(0,1fr)}
