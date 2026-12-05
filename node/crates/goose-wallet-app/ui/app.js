@@ -55,7 +55,11 @@
   const every = (fn, ms) => { TM.i.push(setInterval(fn, ms)); };
   const onLeave = fn => { TM.off.push(fn); };   // runs once, when the tab on show is left or drawn again
   const clearTimers = () => { TM.t.forEach(clearTimeout); TM.i.forEach(clearInterval); const off = TM.off; TM.t = []; TM.i = []; TM.off = []; off.forEach(fn => fn()); };
-  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+  const debounce = (fn, ms) => { let t; const d = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; d.cancel = () => clearTimeout(t); return d; };
+  // a button whose command is on its way: one in the bar stays enabled and keeps the keyboard (its clicks are ignored
+  // until the answer), any other is disabled as before
+  const hold = t => { if (!t) return; if (t.closest('#runbar')) { t.dataset.busy = '1'; t.setAttribute('aria-busy', 'true'); } else t.disabled = true; };
+  const unhold = t => { if (!t) return; if (t.dataset.busy) { delete t.dataset.busy; t.removeAttribute('aria-busy'); } else if (t.isConnected) t.disabled = false; };
   // Toasts never pile up: three show at most (two on a phone), each goes away by itself, and one with the same key
   // as one that is showing takes its place ("3 goose pool payouts"). They stand at the bottom of the stage; on a phone
   // just above the tab bar, so they never cover the page header or the update bar. A sheet always lies above them.
@@ -183,7 +187,7 @@
     catch (e) {} finally { if (seq === wSeq) wPulling = false; }
   }
   async function pullMining() { try { setMining(await call('mining.status')); } catch (e) {} }
-  async function pullScience() { try { S.sci = tidyScience(await call('science.status')); S.moved = null; if (S.tab === 'science') sciUpd(); else if (S.tab === 'wallet') paintRun(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); rbPaint(); } catch (e) {} }
+  async function pullScience() { const seq = ++sciSeq; try { const s = await call('science.status'); if (seq !== sciSeq) return; S.sci = tidyScience(s); S.moved = null; if (S.tab === 'science') sciUpd(); else if (S.tab === 'wallet') paintRun(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); rbPaint(); } catch (e) {} }
   async function pullSettings() { try { S.settings = tidySettings(await call('settings.get')); if (S.tab === 'settings') setUpd(); } catch (e) {} }
 
   const itemKey = a => a.id || [a.kind, a.height, a.amount_goose, a.time].join('|');
@@ -565,7 +569,7 @@
      sky) and the two cards and the block tape lie along its bottom. In a narrow one, the cards go under it. */
   function mineLayout() {
     const raid = $('#raid'), view = $('#v-mine'), sc = MINE.scene; if (!raid || !view || !sc || S.tab !== 'mine') return;
-    const stage = $('#stage'), phone = mq.matches, w = stage.clientWidth, h = phone ? innerHeight - 70 - rbH() : stage.clientHeight, full = raid.classList.contains('full');
+    const stage = $('#stage'), phone = mq.matches, w = stage.clientWidth, h = phone ? innerHeight - tbH() - rbH() : stage.clientHeight, full = raid.classList.contains('full');
     const over = !full && !phone && w >= OVER_W && h >= OVER_H, y0 = view.offsetTop, lift = over ? y0 : 0;
     const sceneH = over ? Math.max(OVER_H, h - (y0 - lift)) : Math.round(Math.max(330, Math.min(h - 96, w * 0.5)));
     raid.classList.toggle('over', over); raid.classList.toggle('lifted', lift > 0);
@@ -637,11 +641,13 @@
     const m = S.mining; if (m && m.on && m.mode === 'alone') pullMining(); else mineUpd();
   }
   const sendThreads = debounce(async () => { const m = S.mining; try { const r = await call('mining.set', { on: m.on, threads: m.threads }); S.thLock = 0; setMining(r); if (S.settings) S.settings.threads = S.mining.threads; } catch (e) { S.thLock = 0; oops(e); pullMining(); } }, 300);
-  function setThreads(v) { const m = S.mining; if (!m) return; v = Math.max(1, Math.min(m.max_threads, v | 0)); if (v === m.threads) return; S.thLock = Date.now() + 2500; m.threads = v; mineUpd(); rbPaint(); sendThreads(); }
+  function setThreads(v) { const m = S.mining; if (!m || S.mBusy) return; v = Math.max(1, Math.min(m.max_threads, v | 0)); if (v === m.threads) return; S.thLock = Date.now() + 2500; m.threads = v; mineUpd(); rbPaint(); sendThreads(); }
   IN.th = t => setThreads(+t.value);
   ACT['th-dn'] = () => S.mining && setThreads(S.mining.threads - 1);
   ACT['th-up'] = () => S.mining && setThreads(S.mining.threads + 1);
-  ACT['mine-toggle'] = async t => { const m = S.mining; if (!m) return; t.disabled = true; try { setMining(await call('mining.set', { on: !m.on })); } catch (e) { oops(e); } t.disabled = false; };
+  ACT['mine-toggle'] = async t => { const m = S.mining; if (!m || t.dataset.busy || S.mBusy) return; const on = t.getAttribute('role') === 'switch' ? t.getAttribute('aria-checked') === 'true' : m.on;
+    sendThreads.cancel(); S.thLock = 0; S.mBusy = true; hold(t);
+    try { setMining(await call('mining.set', { on: !on, threads: m.threads })); } catch (e) { oops(e); } S.mBusy = false; unhold(t); };
   WIRE.mine = () => {
     // one canvas and one scene for as long as the app runs: the campus keeps its bites and its eggs between visits
     if (!MINE.scene) {
@@ -813,16 +819,20 @@
     $('#sx-tbar').style.width = p != null ? pct + '%' : '0';
     lkPaint();
   }
+  let sciSeq = 0;
+  function setSci(s) { sciSeq++; S.sci = tidyScience(s); rbPaint(); }
   async function sciCmd(name, args, t) {
-    if (t) t.disabled = true;
-    let ok = false; try { S.sci = tidyScience(await call(name, args)); ok = true; } catch (e) { oops(e); }
-    if (t && t.isConnected) t.disabled = false; if (S.tab === 'science') sciUpd(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); rbPaint();
+    if (t && t.dataset.busy) return false;
+    hold(t); sciSeq++;
+    let ok = false; try { setSci(await call(name, args)); ok = true; } catch (e) { oops(e); }
+    sciSeq++; unhold(t); if (S.tab === 'science') sciUpd(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); rbPaint();
     return ok;
   }
   const sciSet = (args, t) => sciCmd('science.set', args, t);
   const tomorrowHours = () => { const n = new Date(), t = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 8); return Math.max(1, Math.min(24, Math.ceil((t - n) / 3600000))); };
   // Until the wallet has said what the state is (S.sci), none of these sends anything: a click can never turn science on by mistake.
-  ACT['sci-toggle'] = t => { if (S.sci) sciSet({ gpu: sciState(S.sci) === 'off' ? 'on' : 'off' }, t); };
+  const shows = t => t.getAttribute('role') === 'switch' ? t.getAttribute('aria-checked') === 'true' : null;
+  ACT['sci-toggle'] = t => { if (!S.sci) return; const on = shows(t); sciSet({ gpu: (on == null ? sciState(S.sci) !== 'off' : on) ? 'off' : 'on' }, t); };
   ACT['sci-pause'] = t => S.sci && sciSet({ pause_hours: t.dataset.h === 't' ? tomorrowHours() : +t.dataset.h }, t);
   CH['sci-bat'] = t => { if (S.sci) sciSet({ pause_on_battery: t.checked }); else t.checked = !t.checked; };
   const sendTemp = debounce(v => sciSet({ temp_limit_c: v }), 350);
@@ -864,7 +874,7 @@
     const email = em.value.trim(), password = pw.value;
     if (!email || !password) { err.textContent = 'Type the email and the password of your Kessler@Home account.'; return; }
     SX.signing = true; pw.value = ''; btn.disabled = true; btn.textContent = 'Signing in…'; err.textContent = '';   // the password leaves the field before the call
-    try { S.sci = tidyScience(await call('science.sign_in', { email, password })); if (f.isConnected) closeSheet(); if (S.tab === 'science') sciUpd(); sxWatch(); }
+    try { setSci(await call('science.sign_in', { email, password })); if (f.isConnected) closeSheet(); if (S.tab === 'science') sciUpd(); sxWatch(); }
     catch (e) { if (f.isConnected) { if (!coded(e)) err.textContent = dot(cap(e && e.message)) + ' Type the password again.'; btn.disabled = false; btn.textContent = 'Sign in'; pw.focus(); } }
     SX.signing = false;
   };
@@ -884,7 +894,7 @@
   ACT['sx-signout'] = () => openSheet('Sign out of Kessler@Home?', `<p>This PC is detached from Kessler@Home and GPU science is turned off. Your Kessler account itself is not touched.</p><p class="err" id="k-err" role="alert"></p>
     <div class="btns"><button class="btn" data-act="close">Stay signed in</button><button class="btn ink big grow" data-act="sx-signout-now" data-focus>Sign out</button></div>`);
   ACT['sx-signout-now'] = async t => { t.disabled = true;
-    try { S.sci = tidyScience(await call('science.sign_out')); closeSheet(); toast('Signed out of Kessler@Home', 'GPU science is off.', 6000, 'calm'); if (S.tab === 'science') sciUpd(); }
+    try { setSci(await call('science.sign_out')); closeSheet(); toast('Signed out of Kessler@Home', 'GPU science is off.', 6000, 'calm'); if (S.tab === 'science') sciUpd(); }
     catch (e) { const m = $('#k-err'); if (m && !coded(e)) m.textContent = dot(cap(e && e.message)); if (t.isConnected) t.disabled = false; } };
 
   /* ---------- the link, in the Kessler@Home row of the project list: this wallet's code goes into the Kessler@Home user
@@ -941,7 +951,7 @@
   // one link command at a time. A refusal shows in the card, in the wallet's own words.
   async function lkCall(name, args, t, slot, then) {
     if (LK.busy) return; LK.busy = true; LK[slot] = ''; if (t) t.disabled = true; lkMsgs();
-    try { S.sci = tidyScience(await call(name, args)); S.moved = null; if (then) then(); }
+    try { setSci(await call(name, args)); S.moved = null; if (then) then(); }
     catch (e) { if (!coded(e)) { const m = e && e.message ? String(e.message).slice(0, 300) : 'That did not work. Try again in a moment.'; LK[slot] = m.charAt(0).toUpperCase() + m.slice(1); } }
     LK.busy = false; if (t && t.isConnected) t.disabled = false;
     if (S.tab === 'science') sciUpd();
@@ -1416,7 +1426,7 @@
     put('st-n-status', !c ? '…' : c.peers == null ? (c.synced ? 'Chain from the goose pool' : 'The goose pool is catching up') : (c.synced ? 'In sync' : 'Catching up') + ', ' + c.peers + (c.peers === 1 ? ' peer' : ' peers'));
     put('st-n-height', tipHeight() == null ? '…' : num(tipHeight())); put('st-ed', edWords());
   }
-  async function setSet(args) { try { S.settings = tidySettings(await call('settings.set', args)); if (S.mining && args.threads) S.mining.threads = S.settings.threads; setUpd(); return true; } catch (e) { oops(e); pullSettings(); return false; } }
+  async function setSet(args) { try { S.settings = tidySettings(await call('settings.set', args)); if (S.mining && args.threads) S.mining.threads = S.settings.threads; setUpd(); rbPaint(); return true; } catch (e) { oops(e); pullSettings(); return false; } }
   const sendSetThreads = debounce(() => setSet({ threads: S.settings.threads }), 300);
   function setSetThreads(v) { const s = S.settings; if (!s) return; v = Math.max(1, Math.min(s.max_threads, v | 0)); if (v === s.threads) return; s.threads = v; setUpd(); sendSetThreads(); }
   IN['st-th'] = t => setSetThreads(+t.value);
@@ -1706,14 +1716,14 @@
      nothing is sent before the wallet has said what the state is; science only turns on from the person's own click on
      its switch; a pause is ended only by "Resume"; the GPU slider never turns science on (science.set gpu_pct). ---------- */
   const RB = { gAt: 0 };
-  const rbHTML = () => `<footer class="runbar" id="runbar" aria-label="Mining and science">
-    <div class="rb-grp" id="rb-m"><button class="rb-sw" role="switch" aria-checked="false" data-act="mine-toggle" disabled><i class="rb-tr"><i></i></i><span>Mining</span></button>
-      <span class="rb-v" data-b="rb-mv">…</span><label class="rb-sl" hidden><input type="range" id="rb-th" aria-label="CPU threads for mining" min="1" max="1" step="1" value="1"><output><span data-b="rb-mk"></span><span class="rb-u"> threads</span></output></label></div>
-    <div class="rb-grp" id="rb-s"><button class="rb-sw" role="switch" aria-checked="false" data-act="sci-toggle" disabled><i class="rb-tr"><i></i></i><span>Science</span></button>
-      <span class="rb-v" data-b="rb-sv">…</span><button class="btn sm go" data-act="sci-pause" data-h="0" hidden>Resume</button>
+  const rbHTML = () => `<section class="runbar" id="runbar" aria-label="Mining and science">
+    <div class="rb-grp" id="rb-m"><button class="rb-sw" role="switch" aria-checked="false" aria-describedby="rb-mv" data-act="mine-toggle" disabled><i class="rb-tr"><i></i></i><span>Mining</span></button>
+      <span class="rb-v" id="rb-mv" data-b="rb-mv">…</span><label class="rb-sl" hidden><input type="range" id="rb-th" aria-label="CPU threads for mining" min="1" max="1" step="1" value="1"><output><span data-b="rb-mk"></span><span class="rb-u"> threads</span></output></label></div>
+    <div class="rb-grp" id="rb-s"><button class="rb-sw" role="switch" aria-checked="false" aria-describedby="rb-sv" data-act="sci-toggle" disabled><i class="rb-tr"><i></i></i><span>Science</span></button>
+      <span class="rb-v" id="rb-sv" data-b="rb-sv">…</span><button class="btn sm go" data-act="sci-pause" data-h="0" hidden>Resume</button>
       <label class="rb-sl" hidden><input type="range" id="rb-gpu" aria-label="GPU work for science, in percent of the time" min="30" max="100" step="5" value="100"><output><span data-b="rb-sk"></span><span class="rb-u"> GPU</span></output></label></div>
     <a class="rb-pill" href="#science" hidden><i></i><span class="rb-long">Not connected to Kessler: this science may not be paid</span><span class="rb-short">Kessler not linked</span></a>
-  </footer>`;
+  </section>`;
   const rbFill = r => r.style.setProperty('--p', ((+r.value - +r.min) / Math.max(1, +r.max - +r.min) * 100) + '%');
   function rbPaint() {
     const bar = $('#runbar'); if (!bar) return;
@@ -1722,29 +1732,30 @@
     const mg = $('#rb-m'), mb = $('.rb-sw', mg), mon = !!m && m.on, live = mon && m.state === 'mining', [v, u] = hashParts(live ? m.hashrate : 0);
     mb.disabled = !m; mb.setAttribute('aria-checked', String(mon)); mg.classList.toggle('on', mon); mg.classList.toggle('wait', mon && !live);
     put('rb-mv', !m ? '…' : !mon ? 'Off' : live ? `${v} ${u}` : cap(m.state));
-    const ml = $('.rb-sl', mg), th = $('#rb-th'); ml.hidden = !mon; mg.classList.toggle('sl', mon && live);
-    if (m) { th.max = m.max_threads; if (document.activeElement !== th || Date.now() > S.thLock) th.value = m.threads; rbFill(th); put('rb-mk', `${m.threads} of ${m.max_threads}`); }
+    const ml = $('.rb-sl', mg), th = $('#rb-th'); ml.hidden = !mon; mg.classList.toggle('has-sl', mon); mg.classList.toggle('sl', mon && live);
+    if (m) { th.max = m.max_threads; if (document.activeElement !== th || Date.now() > S.thLock) th.value = m.threads; rbFill(th); put('rb-mk', `${m.threads} of ${m.max_threads}`); th.setAttribute('aria-valuetext', `${+th.value} of ${m.max_threads} CPU threads`); }
     // Science: on (running or waiting), paused, or off. A paused switch is still on: turning it off ends the pause too.
     const sg = $('#rb-s'), sb = $('.rb-sw', sg), son = st === 'run' || st === 'idle', held = st === 'paused', none = !!s && s.client === 'none';
     sb.disabled = !s || (none && st === 'off'); sb.setAttribute('aria-checked', String(son || held)); sg.classList.toggle('on', son); sg.classList.toggle('wait', held || (son && st !== 'run'));
     put('rb-sv', !s ? '…' : held ? ('Paused ' + sciUntil(s)).trim() : st === 'off' ? (none ? 'No BOINC found' : 'Off') : st === 'run' ? 'Running' : s.boinc !== 'connected' ? cap(s.boinc) : 'No task right now');
     $('[data-act="sci-pause"]', sg).hidden = !held;
-    const sl = $('.rb-sl', sg), g = $('#rb-gpu'); sl.hidden = !son || none; sg.classList.toggle('sl', !sl.hidden && (st === 'run' || s.boinc === 'connected'));
-    if (s) { if (Date.now() - RB.gAt > 2500 && document.activeElement !== g) g.value = s.gpu_pct; rbFill(g); put('rb-sk', `${+g.value}%`);
+    const sl = $('.rb-sl', sg), g = $('#rb-gpu'); sl.hidden = !son || none; sg.classList.toggle('has-sl', !sl.hidden); sg.classList.toggle('sl', !sl.hidden && (st === 'run' || s.boinc === 'connected'));
+    if (s) { if (document.activeElement !== g || Date.now() - RB.gAt > 2500) g.value = s.gpu_pct; rbFill(g); put('rb-sk', `${+g.value}%`); g.setAttribute('aria-valuetext', `${+g.value} percent of the time`);
       sl.title = s.gpu_pct_live === false ? 'The wallet keeps this, but can only apply it to the science client it runs itself, on Windows.' : ''; }
     // Kessler: while no Kessler user pays this wallet, say so once, small. It opens the Science tab, where the link is made.
-    $('.rb-pill', bar).hidden = !s || none || !!s.linked || S.tab === 'science';
+    $('.rb-pill', bar).hidden = !s || none || !!s.linked || !(son || held) || S.tab === 'science';
   }
   IN['rb-th'] = t => { rbFill(t); setThreads(+t.value); };
   IN['rb-gpu'] = t => { if (!S.sci) return; const v = Math.max(30, Math.min(100, +t.value | 0)); RB.gAt = Date.now(); S.sci.gpu_pct = v; rbPaint(); sendWork(v); };
   // the bar's height, so the toasts, the phone's page and the Mine tab's scene leave room for it
   const rbH = () => { const b = $('#runbar'); return b ? b.offsetHeight : 0; };
+  const tbH = () => { const b = $('#tabbar'); return b && b.offsetHeight ? b.offsetHeight : 70; };
   let rbRO = null;
   function rbMount() {
     const old = $('#runbar'); if (old) old.remove();
     $('.app').insertAdjacentHTML('beforeend', rbHTML());
     if (rbRO) rbRO.disconnect();
-    rbRO = new ResizeObserver(() => document.body.style.setProperty('--rb', rbH() + 'px')); rbRO.observe($('#runbar'));
+    rbRO = new ResizeObserver(() => { document.body.style.setProperty('--rb', rbH() + 'px'); document.body.style.setProperty('--tb', tbH() + 'px'); if (S.tab === 'mine' && mq.matches && $('#raid')) mineLayout(); }); rbRO.observe($('#runbar')); rbRO.observe($('#tabbar'));
     rbPaint();
   }
 
@@ -1763,13 +1774,13 @@
     setInterval(() => { if (S.mode === 'app') pullChain(); }, 15000);
     setInterval(() => { if (S.mode === 'app') pullWallet(); }, 30000);
     setInterval(() => { if (S.mode === 'app' && S.tab !== 'mine' && Date.now() - S.miningAt > 12000) pullMining(); }, 12000);
-    // the Wallet, Mine and Science tabs ask for science themselves; on the others the bar asks, more slowly
-    setInterval(() => { if (S.mode === 'app' && !['wallet', 'mine', 'science'].includes(S.tab)) pullScience(); }, 20000);
+    // every tab but Explorer asks for science itself; there the bar asks
+    setInterval(() => { if (S.mode === 'app' && S.tab === 'explorer') pullScience(); }, 20000);
   }
   function route() {
     const w = S.info.wallet;
     if (w === 'open') return enterApp();
-    S.seen = null; S.items = []; S.bal = null; S.pend.clear(); S.moved = null; LK.err = LK.mvErr = ''; LK.other = false; SES.earned = 0n; SES.paid = 0; S.sci = null;
+    S.seen = null; S.items = []; S.bal = null; S.pend.clear(); S.moved = null; LK.err = LK.mvErr = ''; LK.other = false; SES.earned = 0n; SES.paid = 0; S.sci = null; S.mining = null; S.thLock = 0; S.miningAt = 0;
     gate(w === 'locked' ? 'unlock' : 'welcome');
   }
   async function boot() {
