@@ -869,7 +869,14 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .st-ar{display:inline-block;vertical-align:-3px;margin:0 -25px 0 7px;   /* no room of its own (the button pads for it), so the arrow never drops to a line by itself */
   width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
-/* Security, with Backups and Updates beside it */
+/* Your wallet: three tiles in one row (the same card as the old links row), and the Kessler@Home setup under it */
+.st-secl{margin:6px 0 -6px 4px}
+.card.st-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
+.st-tile-h{margin:0;font:700 20px/1.2 var(--display);letter-spacing:-.02em}
+.st-tiles .st-link .btns{margin-top:auto;padding-top:4px}
+.st-kes .sx-setup{margin:0}
+
+/* Security, with Updates beside it */
 .st-sec{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;align-items:stretch;scroll-margin-top:14px}
 .st-side{display:flex;flex-direction:column;gap:12px;min-width:0}
 .st-seccard>h3{align-items:flex-start;margin-bottom:6px}
@@ -944,15 +951,20 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 
 /* narrower windows (the old sheet measured the view; the rail and the stage's padding take 180px of the window) */
 @media (max-width:1160px){
-  .card.st-links{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .card.st-links:not(.st-tiles){grid-template-columns:repeat(2,minmax(0,1fr))}
   .st-link:nth-child(odd){border-left:0}
   .st-link:nth-child(n+3){border-top:2px solid var(--line)}
+  .st-tiles .st-link:nth-child(odd){border-left:2px solid var(--line)}
+  .st-tiles .st-link:first-child{border-left:0}
+  .st-tiles .st-link:nth-child(n+3){border-top:0}
   .st-auto-cols{gap:36px}
 }
 @media (max-width:1000px){
   .st-dials,.st-cols,.st-sec{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:880px){
+  .card.st-tiles{grid-template-columns:minmax(0,1fr)}
+  .st-tiles .st-link:nth-child(n+2){border-left:0;border-top:2px solid var(--line)}
   .st-link-b{font-size:19px}
   .st-auto-cols{grid-template-columns:minmax(0,1fr);gap:32px}
   .st-ill{width:233px;height:93px}
@@ -965,8 +977,8 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .st-h2{font-size:23px}
   .st-auto-head{flex-wrap:wrap}
   .st-presets{grid-template-columns:minmax(0,1fr)}
-  .card.st-links{grid-template-columns:minmax(0,1fr)}
-  .st-link:nth-child(n+2){border-left:0;border-top:2px solid var(--line)}
+  .card.st-links,.card.st-tiles{grid-template-columns:minmax(0,1fr)}
+  .st-link:nth-child(n+2),.st-tiles .st-link:nth-child(n+2){border-left:0;border-top:2px solid var(--line)}
   .st-dial-top{gap:10px}
   .st-dial-key .eyebrow{font-size:11px;letter-spacing:.06em}
   .st-big{font-size:48px}
