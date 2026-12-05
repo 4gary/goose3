@@ -314,7 +314,7 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 .line span{display:inline-block;max-width:100%}   /* the second half goes to the next line whole */
 /* the tiles */
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.tile{display:flex;flex-direction:column;justify-content:center;gap:3px;padding:10px 14px;border-radius:18px}
+.tile{display:flex;flex-direction:column;justify-content:space-between;gap:3px;padding:10px 14px;border-radius:18px}
 .tile b{font:700 22px/1.1 var(--display);letter-spacing:-.025em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .tile .src{display:block}
 .tile.zero b{color:var(--mute)}
