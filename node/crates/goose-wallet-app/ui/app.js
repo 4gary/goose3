@@ -124,7 +124,7 @@
     S.tab = id; S.path = V[tab] ? path : []; closeSheet(); document.body.dataset.tab = id;
     const st = $('#stage'); st.innerHTML = V[id]();
     if (WIRE[id]) WIRE[id](came);
-    paintChain(); upBar(); placeToasts();
+    paintChain(); upBar(); placeToasts(); rbPaint();
     $$('[data-tab]').forEach(a => { const on = a.dataset.tab === id; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     if (came) { st.scrollTop = 0; st.classList.remove('in'); void st.offsetWidth; st.classList.add('in'); }
     if (mq.matches) scrollTo(0, 0);
@@ -183,7 +183,7 @@
     catch (e) {} finally { if (seq === wSeq) wPulling = false; }
   }
   async function pullMining() { try { setMining(await call('mining.status')); } catch (e) {} }
-  async function pullScience() { try { S.sci = tidyScience(await call('science.status')); S.moved = null; if (S.tab === 'science') sciUpd(); else if (S.tab === 'wallet') paintRun(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); } catch (e) {} }
+  async function pullScience() { try { S.sci = tidyScience(await call('science.status')); S.moved = null; if (S.tab === 'science') sciUpd(); else if (S.tab === 'wallet') paintRun(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); rbPaint(); } catch (e) {} }
   async function pullSettings() { try { S.settings = tidySettings(await call('settings.get')); if (S.tab === 'settings') setUpd(); } catch (e) {} }
 
   const itemKey = a => a.id || [a.kind, a.height, a.amount_goose, a.time].join('|');
@@ -239,6 +239,7 @@
     if (S.tab === 'mine') mineUpd();
     if (S.tab === 'wallet') paintRun();
     if (S.tab === 'settings') setUpd();
+    rbPaint();
   }
 
   /* ================= WALLET: the balance, the status card, what is not spendable yet, activity ================= */
@@ -564,7 +565,7 @@
      sky) and the two cards and the block tape lie along its bottom. In a narrow one, the cards go under it. */
   function mineLayout() {
     const raid = $('#raid'), view = $('#v-mine'), sc = MINE.scene; if (!raid || !view || !sc || S.tab !== 'mine') return;
-    const stage = $('#stage'), phone = mq.matches, w = stage.clientWidth, h = phone ? innerHeight - 70 : stage.clientHeight, full = raid.classList.contains('full');
+    const stage = $('#stage'), phone = mq.matches, w = stage.clientWidth, h = phone ? innerHeight - 70 - rbH() : stage.clientHeight, full = raid.classList.contains('full');
     const over = !full && !phone && w >= OVER_W && h >= OVER_H, y0 = view.offsetTop, lift = over ? y0 : 0;
     const sceneH = over ? Math.max(OVER_H, h - (y0 - lift)) : Math.round(Math.max(330, Math.min(h - 96, w * 0.5)));
     raid.classList.toggle('over', over); raid.classList.toggle('lifted', lift > 0);
@@ -636,7 +637,7 @@
     const m = S.mining; if (m && m.on && m.mode === 'alone') pullMining(); else mineUpd();
   }
   const sendThreads = debounce(async () => { const m = S.mining; try { const r = await call('mining.set', { on: m.on, threads: m.threads }); S.thLock = 0; setMining(r); if (S.settings) S.settings.threads = S.mining.threads; } catch (e) { S.thLock = 0; oops(e); pullMining(); } }, 300);
-  function setThreads(v) { const m = S.mining; if (!m) return; v = Math.max(1, Math.min(m.max_threads, v | 0)); if (v === m.threads) return; S.thLock = Date.now() + 2500; m.threads = v; mineUpd(); sendThreads(); }
+  function setThreads(v) { const m = S.mining; if (!m) return; v = Math.max(1, Math.min(m.max_threads, v | 0)); if (v === m.threads) return; S.thLock = Date.now() + 2500; m.threads = v; mineUpd(); rbPaint(); sendThreads(); }
   IN.th = t => setThreads(+t.value);
   ACT['th-dn'] = () => S.mining && setThreads(S.mining.threads - 1);
   ACT['th-up'] = () => S.mining && setThreads(S.mining.threads + 1);
@@ -815,7 +816,7 @@
   async function sciCmd(name, args, t) {
     if (t) t.disabled = true;
     let ok = false; try { S.sci = tidyScience(await call(name, args)); ok = true; } catch (e) { oops(e); }
-    if (t && t.isConnected) t.disabled = false; if (S.tab === 'science') sciUpd(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd();
+    if (t && t.isConnected) t.disabled = false; if (S.tab === 'science') sciUpd(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); rbPaint();
     return ok;
   }
   const sciSet = (args, t) => sciCmd('science.set', args, t);
@@ -1700,8 +1701,55 @@
   addEventListener('resize', debounce(() => { placeToasts(); fitBal(); }, 150));   // the big balance takes the room it has
   mq.addEventListener('change', () => { if (S.mode === 'app') show(); });
 
+  /* ---------- the bar at the bottom of every tab: a Mining switch and a Science switch. A switch that is on shows its
+     slider beside it (CPU threads, GPU work). It uses the same commands as the Mine and Science tabs and keeps their rules:
+     nothing is sent before the wallet has said what the state is; science only turns on from the person's own click on
+     its switch; a pause is ended only by "Resume"; the GPU slider never turns science on (science.set gpu_pct). ---------- */
+  const RB = { gAt: 0 };
+  const rbHTML = () => `<footer class="runbar" id="runbar" aria-label="Mining and science">
+    <div class="rb-grp" id="rb-m"><button class="rb-sw" role="switch" aria-checked="false" data-act="mine-toggle" disabled><i class="rb-tr"><i></i></i><span>Mining</span></button>
+      <span class="rb-v" data-b="rb-mv">…</span><label class="rb-sl" hidden><input type="range" id="rb-th" aria-label="CPU threads for mining" min="1" max="1" step="1" value="1"><output><span data-b="rb-mk"></span><span class="rb-u"> threads</span></output></label></div>
+    <div class="rb-grp" id="rb-s"><button class="rb-sw" role="switch" aria-checked="false" data-act="sci-toggle" disabled><i class="rb-tr"><i></i></i><span>Science</span></button>
+      <span class="rb-v" data-b="rb-sv">…</span><button class="btn sm go" data-act="sci-pause" data-h="0" hidden>Resume</button>
+      <label class="rb-sl" hidden><input type="range" id="rb-gpu" aria-label="GPU work for science, in percent of the time" min="30" max="100" step="5" value="100"><output><span data-b="rb-sk"></span><span class="rb-u"> GPU</span></output></label></div>
+    <a class="rb-pill" href="#science" hidden><i></i><span class="rb-long">Not connected to Kessler: this science may not be paid</span><span class="rb-short">Kessler not linked</span></a>
+  </footer>`;
+  const rbFill = r => r.style.setProperty('--p', ((+r.value - +r.min) / Math.max(1, +r.max - +r.min) * 100) + '%');
+  function rbPaint() {
+    const bar = $('#runbar'); if (!bar) return;
+    const m = S.mining, s = S.sci, st = s ? sciState(s) : '';
+    // Mining
+    const mg = $('#rb-m'), mb = $('.rb-sw', mg), mon = !!m && m.on, live = mon && m.state === 'mining', [v, u] = hashParts(live ? m.hashrate : 0);
+    mb.disabled = !m; mb.setAttribute('aria-checked', String(mon)); mg.classList.toggle('on', mon); mg.classList.toggle('wait', mon && !live);
+    put('rb-mv', !m ? '…' : !mon ? 'Off' : live ? `${v} ${u}` : cap(m.state));
+    const ml = $('.rb-sl', mg), th = $('#rb-th'); ml.hidden = !mon; mg.classList.toggle('sl', mon && live);
+    if (m) { th.max = m.max_threads; if (document.activeElement !== th || Date.now() > S.thLock) th.value = m.threads; rbFill(th); put('rb-mk', `${m.threads} of ${m.max_threads}`); }
+    // Science: on (running or waiting), paused, or off. A paused switch is still on: turning it off ends the pause too.
+    const sg = $('#rb-s'), sb = $('.rb-sw', sg), son = st === 'run' || st === 'idle', held = st === 'paused', none = !!s && s.client === 'none';
+    sb.disabled = !s || (none && st === 'off'); sb.setAttribute('aria-checked', String(son || held)); sg.classList.toggle('on', son); sg.classList.toggle('wait', held || (son && st !== 'run'));
+    put('rb-sv', !s ? '…' : held ? ('Paused ' + sciUntil(s)).trim() : st === 'off' ? (none ? 'No BOINC found' : 'Off') : st === 'run' ? 'Running' : s.boinc !== 'connected' ? cap(s.boinc) : 'No task right now');
+    $('[data-act="sci-pause"]', sg).hidden = !held;
+    const sl = $('.rb-sl', sg), g = $('#rb-gpu'); sl.hidden = !son || none; sg.classList.toggle('sl', !sl.hidden && (st === 'run' || s.boinc === 'connected'));
+    if (s) { if (Date.now() - RB.gAt > 2500 && document.activeElement !== g) g.value = s.gpu_pct; rbFill(g); put('rb-sk', `${+g.value}%`);
+      sl.title = s.gpu_pct_live === false ? 'The wallet keeps this, but can only apply it to the science client it runs itself, on Windows.' : ''; }
+    // Kessler: while no Kessler user pays this wallet, say so once, small. It opens the Science tab, where the link is made.
+    $('.rb-pill', bar).hidden = !s || none || !!s.linked || S.tab === 'science';
+  }
+  IN['rb-th'] = t => { rbFill(t); setThreads(+t.value); };
+  IN['rb-gpu'] = t => { if (!S.sci) return; const v = Math.max(30, Math.min(100, +t.value | 0)); RB.gAt = Date.now(); S.sci.gpu_pct = v; rbPaint(); sendWork(v); };
+  // the bar's height, so the toasts, the phone's page and the Mine tab's scene leave room for it
+  const rbH = () => { const b = $('#runbar'); return b ? b.offsetHeight : 0; };
+  let rbRO = null;
+  function rbMount() {
+    const old = $('#runbar'); if (old) old.remove();
+    $('.app').insertAdjacentHTML('beforeend', rbHTML());
+    if (rbRO) rbRO.disconnect();
+    rbRO = new ResizeObserver(() => document.body.style.setProperty('--rb', rbH() + 'px')); rbRO.observe($('#runbar'));
+    rbPaint();
+  }
+
   function enterApp() {
-    S.mode = 'app'; shell(); show();
+    S.mode = 'app'; shell(); rbMount(); show();
     pullChain(); pullWallet(); pullMining(); pullSettings(); pullScience();
     if (S.started) return; S.started = true;
     if (G.on) {
@@ -1715,6 +1763,8 @@
     setInterval(() => { if (S.mode === 'app') pullChain(); }, 15000);
     setInterval(() => { if (S.mode === 'app') pullWallet(); }, 30000);
     setInterval(() => { if (S.mode === 'app' && S.tab !== 'mine' && Date.now() - S.miningAt > 12000) pullMining(); }, 12000);
+    // the Wallet, Mine and Science tabs ask for science themselves; on the others the bar asks, more slowly
+    setInterval(() => { if (S.mode === 'app' && !['wallet', 'mine', 'science'].includes(S.tab)) pullScience(); }, 20000);
   }
   function route() {
     const w = S.info.wallet;

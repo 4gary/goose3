@@ -198,7 +198,10 @@ screen shows `note` plainly and offers nothing to click.
 ## Rules for the screens
 
 - Every tab has the goose on it. Words: "mining" (never "pecking"), "science vault", "goose pool".
-- The Pool tab only shows: it never switches science or mining. What the pool does not serve yet is marked COMING.
+- Every tab has the same bar at the bottom: a Mining switch and a Science switch (`mining.set`, `science.set`), each
+  showing its slider while it is on (CPU threads; GPU work, `gpu_pct`). Nothing is sent before the first status answer.
+  Science turns on only from the person's click on its switch; a paused switch stays on and only "Resume" ends the pause.
+- The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.
 - Never show a full secret anywhere but the words screen; never put a password or the words in a URL,
