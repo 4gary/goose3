@@ -53,21 +53,38 @@ pub fn load_peers(dir: &Path) -> Vec<String> {
 
 /// Writes the list through a temporary file, so a crash leaves the old one whole.
 pub fn save_peers(dir: &Path, urls: &[String]) {
+    use std::io::Write;
+    static ONE_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
     if urls.is_empty() {
         return;
     }
+    let _one = ONE_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = dir.join("peers.json.tmp");
-    if let Ok(text) = serde_json::to_string(urls) {
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, dir.join(PEERS_FILE));
+    let Ok(text) = serde_json::to_string(urls) else { return };
+    let wrote = File::create(&tmp).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.sync_all()));
+    if wrote.is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join(PEERS_FILE));
+    }
+}
+
+/// What to keep: the peers that answered in this run first, then earlier ones not yet tried
+/// (a run that reached only one peer must not shrink the list to one).
+pub fn merge_peers(answered: Vec<String>, earlier: &[String]) -> Vec<String> {
+    let mut v = answered;
+    for u in earlier {
+        if !v.contains(u) {
+            v.push(u.clone());
         }
     }
+    v.truncate(SAVE_MAX);
+    v
 }
 
 pub struct FullNode {
     pub node: Arc<Node>,
     pub url: String,
     dir: std::path::PathBuf,
+    earlier: Vec<String>,
     _lock: File,
 }
 
@@ -108,10 +125,12 @@ impl FullNode {
         };
         let node = Node::new(core, NetLimits::default(), opts, Some(&dir))
             .map_err(|e| format!("the node cannot open its loopback port: {e}"))?;
-        node.add_saved_peers(&load_peers(&dir));
+        let earlier = load_peers(&dir);
+        node.add_saved_peers(&earlier);
         node.start();
         let saver = node.clone();
         let save_dir = dir.clone();
+        let save_earlier = earlier.clone();
         std::thread::Builder::new()
             .name("save-peers".into())
             .spawn(move || {
@@ -121,13 +140,13 @@ impl FullNode {
                     waited += Duration::from_secs(1);
                     if waited >= SAVE_EVERY {
                         waited = Duration::ZERO;
-                        save_peers(&save_dir, &saver.peers.answered_urls(SAVE_MAX));
+                        save_peers(&save_dir, &merge_peers(saver.peers.answered_urls(SAVE_MAX), &save_earlier));
                     }
                 }
             })
             .ok();
         let url = format!("http://127.0.0.1:{}", node.port());
-        Ok(FullNode { node, url, dir, _lock: lock })
+        Ok(FullNode { node, url, dir, earlier, _lock: lock })
     }
 
     /// Mining to `miner` alone, or for the pool at `pool` with the wallet's sign-in.
@@ -166,7 +185,7 @@ impl FullNode {
     }
 
     pub fn stop(&self) {
-        save_peers(&self.dir, &self.node.peers.answered_urls(SAVE_MAX));
+        save_peers(&self.dir, &merge_peers(self.node.peers.answered_urls(SAVE_MAX), &self.earlier));
         self.node.close_mining();
         self.node.request_stop("the wallet closed");
         let _ = self.node.wait_stop(Duration::from_secs(5));
@@ -198,6 +217,12 @@ mod tests {
         );
         assert_eq!(start_peers(&[], &[], "http://pool:1"), s(&["http://pool:1"]));
         assert!(start_peers(&[], &[], "").is_empty());
+    }
+
+    #[test]
+    fn a_run_that_reached_one_peer_keeps_the_others() {
+        let m = merge_peers(s(&["http://b:2"]), &s(&["http://a:1", "http://b:2", "http://c:3"]));
+        assert_eq!(m, s(&["http://b:2", "http://a:1", "http://c:3"]));
     }
 
     #[test]
