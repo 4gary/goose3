@@ -50,8 +50,8 @@ pub const SIGNIN_HOURS: u64 = 6;
 
 /// A start on `net` when a plain start joins `default_net`: a program that joins goosecoin-3 by itself refuses
 /// every other network (the test and rehearsal networks) unless the person said `--dev-test-net`, so a released
-/// wallet cannot be pointed at the wrong chain by a stray flag. Before launch the plain start is the test
-/// network, so naming it changes nothing and nothing is refused.
+/// wallet cannot be pointed at the wrong chain by a stray flag. A program whose plain start is not
+/// goosecoin-3 (its constants not pinned) refuses nothing here.
 pub fn check_net(default_net: &str, net: &str, dev_test_net: bool) -> Result<(), String> {
     if net == default_net || dev_test_net || default_net != "goosecoin-3" {
         return Ok(());

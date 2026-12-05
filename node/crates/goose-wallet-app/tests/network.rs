@@ -13,8 +13,8 @@ fn a_wallet_that_joins_goosecoin_3_refuses_the_test_networks_without_the_dev_fla
 }
 
 #[test]
-fn before_launch_the_plain_start_is_the_test_network_and_nothing_is_refused() {
+fn a_program_whose_plain_start_is_not_goosecoin_3_refuses_nothing_here() {
     assert!(check_net("goosecoin-3-test", "goosecoin-3-test", false).is_ok());
     assert!(check_net("goosecoin-3-test", "goosecoin-3-rehearsal", false).is_ok());
-    assert!(check_net("goosecoin-3-test", "goosecoin-3", false).is_ok(), "goosecoin-3 itself is refused elsewhere (not pinned)");
+    assert!(check_net("goosecoin-3-test", "goosecoin-3", false).is_ok(), "goosecoin-3 itself is refused elsewhere when it is not pinned");
 }
