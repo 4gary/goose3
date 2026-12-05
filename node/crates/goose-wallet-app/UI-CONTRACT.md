@@ -205,6 +205,9 @@ screen shows `note` plainly and offers nothing to click.
   a status card that only shows (it has no mining button: the bar has the switch), four tiles (unlocking, science vault,
   earned today, miner) and activity, one line a row, which scrolls inside its card. "Earned today" is summed in the page
   from `wallet.activity` (mined, pool and vault lines since local midnight). A phone scrolls the page as one.
+- "See all" on the Wallet tab opens a sheet with every activity line and a filter row: All, Received (a line that came in
+  while the wallet was closed counts as received), Sent, Mined, Pool, Vault. One pick at a time; the sheet opens on All.
+  The filter only chooses which `wallet.activity` lines show; the "Not spendable yet" lines under it stay.
 - The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.

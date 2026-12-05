@@ -157,6 +157,10 @@ textarea.field{resize:vertical}
 .row .r span{display:block;font:400 12.5px var(--sans);color:var(--mute)}
 .row.total .l b,.row.total .r{font-weight:700;font-size:16px}
 .row.no .r{text-decoration:line-through;text-decoration-thickness:2px;color:var(--mute)}
+.filt{display:flex;flex-wrap:wrap;gap:6px}
+.fbtn{font:500 13px/1.2 var(--sans);padding:6px 10px;border:2px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);cursor:pointer;white-space:nowrap}
+.fbtn:hover:not([aria-pressed=true]){background:var(--line)}
+.fbtn[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--paper)}
 .lab{font:600 13px/1.2 var(--sans);color:var(--ink);margin:4px 0 -7px;display:block}
 .paperpad{background:var(--paper);border-radius:18px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .paperpad .lab{font:400 11.5px/1.2 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
