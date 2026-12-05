@@ -767,15 +767,20 @@
       </section>
     </div>`;
   };
+  // the setup card's title, score, steps and busy line: the Science tab and Settings both show it. Returns whether anything is left to do.
+  function setupPaint(s) {
+    const items = setupItems(s), done = items.filter(i => i.ok === true).length, left = items.filter(i => i.ok === false).length, busy = s.account === 'working';
+    put('sx-stitle', left > 0 ? `${left} ${left === 1 ? 'step' : 'steps'} left to set up Kessler@Home` : busy ? 'Signing in to Kessler@Home' : 'Kessler@Home is set up'); put('sx-score', `${done} of ${items.length} done`);
+    swap($('#sx-steps'), stepsHTML(items));
+    const bz = $('#sx-busy'); bz.textContent = busy ? s.setup_note || 'Signing in to Kessler@Home…' : 'Everything here happens inside the wallet.'; bz.classList.toggle('busy', busy);
+    return left > 0 || busy;
+  }
   function sciUpd() {
     const hero = $('#sx-hero'), s = S.sci; if (S.tab !== 'science' || !hero || !s) return;
     const st = sciState(s), p = sciProg(), down = s.boinc !== 'connected', pct = p != null ? (p * 100).toFixed(1) : '', bal = S.bal || {};
     // the setup card (only while something is left to do), the pill (once it is done) and the open setup sheet
-    const items = setupItems(s), done = items.filter(i => i.ok === true).length, left = items.filter(i => i.ok === false).length, busy = s.account === 'working', need = left > 0 || busy;
+    const need = setupPaint(s);
     $('#sx-setup').hidden = !need; $('#sx-gpu').classList.toggle('key', !need);
-    put('sx-stitle', left > 0 ? `${left} ${left === 1 ? 'step' : 'steps'} left to set up Kessler@Home` : busy ? 'Signing in to Kessler@Home' : 'Kessler@Home is set up'); put('sx-score', `${done} of ${items.length} done`);
-    swap($('#sx-steps'), stepsHTML(items));
-    const bz = $('#sx-busy'); bz.textContent = busy ? s.setup_note || 'Signing in to Kessler@Home…' : 'Everything here happens inside the wallet.'; bz.classList.toggle('busy', busy);
     $$('.sx-setup-pill').forEach(b => { b.hidden = need; }); put('sx-pill', s.account_name ? `Kessler set up · ${s.account_name}` : lkUser(s) && lkState(s) === 'linked' ? `Kessler set up · user ${lkUser(s)}` : 'Kessler set up');
     sxSheetPaint();
     // the mint band
@@ -824,7 +829,7 @@
   CH['sci-bat'] = t => { if (S.sci) sciSet({ pause_on_battery: t.checked }); else t.checked = !t.checked; };
   const sendTemp = debounce(v => sciSet({ temp_limit_c: v }), 350);
   IN['sci-temp'] = t => { if (!S.sci) return; t.style.setProperty('--p', ((+t.value - 60) / 35 * 100) + '%'); put('tempk', t.value + ' °C'); sendTemp(+t.value); S.sci.temp_limit_c = +t.value; sciUpd(); };
-  WIRE.science = () => { sciUpd(); pullScience().then(() => { if (S.sci && S.sci.account === 'working') sxWatch(); }); if (!S.bal) pullWallet(); every(pullScience, 15000); };
+  WIRE.science = () => { sciUpd(); if (SX.goLink) { SX.goLink = false; requestAnimationFrame(() => ACT['sx-golink']()); } pullScience().then(() => { if (S.sci && S.sci.account === 'working') sxWatch(); }); if (!S.bal) pullWallet(); every(pullScience, 15000); };
 
   /* ---- the setup sheet (the pill and "Account details" open it) and the Kessler@Home sign-in.
      The sign-in is only for the BOINC that comes with the wallet. The email and the password go to science.sign_in
@@ -844,7 +849,7 @@
   }
   function sxSheetPaint() { const b = $('#sx-sheet'); if (b) swap(b, sxSheetHTML()); }
   ACT['sx-setup'] = () => { openSheet('Kessler@Home', `<div class="sheet-body" id="sx-sheet">${sxSheetHTML()}</div>`); $('.sheet').classList.add('sh-sx'); };
-  ACT['sx-golink'] = () => { closeSheet(); const r = $('#sx-kessler'); if (!r) return; r.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); const i = $('#lk-id'); if (i) i.focus({ preventScroll: true }); };
+  ACT['sx-golink'] = () => { closeSheet(); const r = $('#sx-kessler'); if (!r) { SX.goLink = true; location.hash = 'science'; return; } r.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); const i = $('#lk-id'); if (i) i.focus({ preventScroll: true }); };
   ACT['sx-join'] = async t => { if (SX.joining) return; SX.joining = true; await sciCmd('science.join_team', {}, t); SX.joining = false; };
   ACT['sx-signin'] = () => { if (SX.signing) return toast('Signing in to Kessler@Home', 'One moment. The wallet is still at it.', 4000, 'calm'); openSheet('Sign in to Kessler@Home', `<form data-form="sx-signin" novalidate>
     <p>Use the email and the password of your own Kessler@Home account. The wallet uses the password once to sign in, then drops it: it is never saved and never logged.</p>
@@ -861,7 +866,7 @@
     const email = em.value.trim(), password = pw.value;
     if (!email || !password) { err.textContent = 'Type the email and the password of your Kessler@Home account.'; return; }
     SX.signing = true; pw.value = ''; btn.disabled = true; btn.textContent = 'Signing in…'; err.textContent = '';   // the password leaves the field before the call
-    try { setSci(await call('science.sign_in', { email, password })); if (f.isConnected) closeSheet(); if (S.tab === 'science') sciUpd(); sxWatch(); }
+    try { setSci(await call('science.sign_in', { email, password })); if (f.isConnected) closeSheet(); if (S.tab === 'science') sciUpd(); else if (S.tab === 'settings') setUpd(); sxWatch(); }
     catch (e) { if (f.isConnected) { if (!coded(e)) err.textContent = dot(cap(e && e.message)) + ' Type the password again.'; btn.disabled = false; btn.textContent = 'Sign in'; pw.focus(); } }
     SX.signing = false;
   };
@@ -881,7 +886,7 @@
   ACT['sx-signout'] = () => openSheet('Sign out of Kessler@Home?', `<p>This PC is detached from Kessler@Home and GPU science is turned off. Your Kessler account itself is not touched.</p><p class="err" id="k-err" role="alert"></p>
     <div class="btns"><button class="btn" data-act="close">Stay signed in</button><button class="btn ink big grow" data-act="sx-signout-now" data-focus>Sign out</button></div>`);
   ACT['sx-signout-now'] = async t => { t.disabled = true;
-    try { setSci(await call('science.sign_out')); closeSheet(); toast('Signed out of Kessler@Home', 'GPU science is off.', 6000, 'calm'); if (S.tab === 'science') sciUpd(); }
+    try { setSci(await call('science.sign_out')); closeSheet(); toast('Signed out of Kessler@Home', 'GPU science is off.', 6000, 'calm'); if (S.tab === 'science') sciUpd(); else if (S.tab === 'settings') setUpd(); }
     catch (e) { const m = $('#k-err'); if (m && !coded(e)) m.textContent = dot(cap(e && e.message)); if (t.isConnected) t.disabled = false; } };
 
   /* ---------- the link, in the Kessler@Home row of the project list: this wallet's code goes into the Kessler@Home user
@@ -1176,10 +1181,10 @@
   };
 
   /* ================= SETTINGS (the old wallet's js/settings.js) =================
-     The one thing a person should ever feel they need to set is how hard the PC works, so that comes first: two
-     dials (the GPU's heat limit for Kessler@Home, the CPU threads for GOOSE mining) and three presets. Under it,
-     "Everything else looks after itself" is a checklist of facts the wallet already has. Then a row of links,
-     Security with Backups and Updates beside it, and one closed "Advanced" section with everything else that can
+     Top to bottom: Your wallet (Backup, Sign a message, Check a proof, three tiles), the Kessler@Home setup steps,
+     then how hard the PC works: two dials (the GPU's heat limit for Kessler@Home, the CPU threads for GOOSE mining)
+     and three presets. Under it, "Everything else looks after itself" is a checklist of facts the wallet already
+     has. Then Security with Updates beside it, and one closed "Advanced" section with everything else that can
      be set or read here: start-up, the proxy, the address, the wallet's own node, and plain facts.
      V.settings builds the page; setUpd() only flips states and patches text, so a control the person is touching
      is never rebuilt. The old wallet's GPU power dial has no command in the contract, so the GPU dial is the heat
@@ -1199,7 +1204,6 @@
     wait: '<svg class="st-mk" viewBox="0 0 26 26" role="img" aria-label="Waiting"><circle cx="13" cy="13" r="13" fill="var(--line)"/><circle cx="7.6" cy="13" r="1.8" fill="var(--mute)"/><circle cx="13" cy="13" r="1.8" fill="var(--mute)"/><circle cx="18.4" cy="13" r="1.8" fill="var(--mute)"/></svg>',
     info: '<svg class="st-mk" viewBox="0 0 26 26" role="img" aria-label="For your information"><circle cx="13" cy="13" r="13" fill="var(--line)"/><circle cx="13" cy="8.3" r="1.8" fill="var(--ink)"/><rect x="11.6" y="11.6" width="2.8" height="7.6" rx="1.4" fill="var(--ink)"/></svg>',
   };
-  const ARROW = '<svg class="st-ar" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h10.5M9 4l4 4-4 4"/></svg>';
   const setH = (el, h) => { if (el && el._h !== h) { el._h = h; el.innerHTML = h; } };
   const into = el => { if (el) el.scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'start' }); };
   const monoS = t => `<span class="mono">${esc(t)}</span>`;
@@ -1213,10 +1217,30 @@
     const i = S.info, s = S.settings || { threads: 1, max_threads: 1, proxy: '', start_mining: false, own_node: false }, sc = S.sci || { temp_limit_c: 80 };
     const sw = (id, label, on, end = '') => `<div class="kv"><label for="${id}">${label}</label><span class="st-row-end">${end}<input type="checkbox" class="sw" id="${id}"${on ? ' checked' : ''}></span></div>`;
     const kv = (k, b) => `<div class="kv"><span>${k}</span><span class="v" data-b="${b}">…</span></div>`;
-    const lnk = (act, name, sub, b = '') => `<div class="st-link"><button type="button" class="st-link-b" data-act="${act}">${name}${ARROW}</button><p class="mut"${b ? ` data-b="${b}"` : ''}>${sub}</p></div>`;
     const facts = (name, dot, list) => `<div><p class="eyebrow"><i class="dot" style="background:var(--${dot})"></i>${name}</p><ul>${list.map(t => `<li>${t}</li>`).join('')}</ul></div>`;
     const links = linkBtn('source', 'Source code', 'btn') + linkBtn('explorer', 'Chain explorer', 'btn');
     return head('Settings', 'One thing to set. The rest is already done.') + `<div class="page st">
+      <p class="eyebrow st-secl" id="st-wallet-h">Your wallet</p>
+      <section class="card st-links st-tiles" aria-labelledby="st-wallet-h">
+        <div class="st-link"><h3 class="st-tile-h">Backup</h3><p class="mut">24 words that bring this wallet back on any PC. Write them on paper. Anyone who has them can take your GOOSE.${i.passphrase ? ' This wallet also has a passphrase: the words alone do not open it.' : ''}</p>
+          <div class="btns"><button class="btn ink" type="button" data-act="words">Show recovery words</button></div></div>
+        <div class="st-link"><h3 class="st-tile-h">Sign a message</h3><p class="mut">Prove that this wallet is yours. It sends nothing.</p>
+          <div class="btns"><button class="btn" type="button" data-act="msg-sign">Sign a message</button></div></div>
+        <div class="st-link"><h3 class="st-tile-h">Check a proof</h3><p class="mut">Check a signed message someone gave you, on this PC.</p>
+          <div class="btns"><button class="btn" type="button" data-act="msg-check">Check a proof</button></div></div>
+      </section>
+
+      <div class="sx st-kes">
+        <section class="card sx-setup" aria-labelledby="sx-setup-title">
+          <div class="sx-setup-head">
+            <div class="sx-setup-name"><p class="eyebrow">Kessler@Home</p><h2 class="sx-setup-title st-h2" id="sx-setup-title" data-b="sx-stitle">Checking the science client</h2></div>
+            <div class="sx-setup-end"><span class="sx-score" data-b="sx-score"></span><button class="btn sm" type="button" data-act="sx-setup">Account details</button></div>
+          </div>
+          <ol class="sx-steps" id="sx-steps"></ol>
+          <p class="sx-setup-busy" id="sx-busy" role="status"></p>
+        </section>
+      </div>
+
       <section class="card key st-hero" aria-labelledby="st-hero-h">
         <div class="st-hero-top"><div class="st-hero-txt"><p class="eyebrow">Mining intensity</p><h2 class="st-h2" id="st-hero-h">How hard should this PC work?</h2>
           <p class="st-sub">Slide either dial, or pick a preset below. It takes effect straight away.</p></div>${A.settingsScene()}</div>
@@ -1235,14 +1259,6 @@
         <div class="st-auto-cols"><div><p class="eyebrow">Connected</p><ul class="st-chks" id="st-list-a"></ul></div><div><p class="eyebrow">This PC</p><ul class="st-chks" id="st-list-b"></ul></div></div>
       </section>
 
-      <nav class="card st-links" aria-label="More on this page and on others">
-        ${lnk('st-acct', 'Kessler@Home account', 'Your science account.', 'st-acct-s')}
-        ${lnk('st-backup', 'Backup', 'Your 24 recovery words: Security, below.')}
-        ${lnk('msg-sign', 'Sign a message', 'Prove that this wallet is yours. It sends nothing.')}
-        ${lnk('msg-check', 'Check a proof', 'Check a signed message someone gave you, on this PC.')}
-        ${lnk('st-about', 'About', 'Plain facts about this wallet.')}
-      </nav>
-
       <div class="st-sec" id="st-security">
         <section class="card key st-seccard" aria-labelledby="st-sec-h">
           <h3><span class="st-h3l" id="st-sec-h">Security <span class="st-h3s">${i.protected ? 'Unlocked' : 'Not protected'}</span></span><span class="st-padwrap">${A.padlock()}</span></h3>
@@ -1253,10 +1269,6 @@
             <div class="btns"><button class="btn" type="button" data-act="quit">Quit wallet</button></div></div>
         </section>
         <div class="st-side">
-          <section class="card st-bkcard" aria-labelledby="st-bk-h"><h3 id="st-bk-h">Backups</h3>
-            <div class="st-box"><p class="eyebrow">Recovery words</p><p class="st-sub">24 words that bring this wallet back on any PC. Write them on paper. Anyone who has them can take your GOOSE.${i.passphrase ? ' This wallet also has a passphrase: the words alone do not open it.' : ''}</p>
-              <div class="btns"><button class="btn ink big" type="button" data-act="words">Show recovery words</button></div></div>
-          </section>
           <section class="card st-upcard" id="set-up" aria-label="Updates">${upCard()}</section>
         </div>
       </div>
@@ -1364,7 +1376,7 @@
       else if (s.account === 'signed in') A1.push(['ok', `Kessler@Home signed in as ${monoS(s.account_name || 'your account')}`]);
       else if (s.account === 'working') A1.push(['wait', 'Setting up Kessler@Home']);
       else if (s.account === 'failed') A1.push(['bad', 'The Kessler@Home sign-in did not work. Try again on the Science tab.']);
-      else A1.push(['bad', 'Not signed in to Kessler@Home yet. Use the account link below.']);
+      else A1.push(['bad', 'Not signed in to Kessler@Home yet. Use the setup steps above.']);
       if (s.team_state === 'joined') A1.push(['ok', `Team joined: ${monoS(team)}`]);
       else if (s.client === 'bundled' && s.account !== 'signed in') A1.push(['wait', 'The team joins by itself once you sign in']);
       else if (s.client === 'bundled') A1.push(s.team_state === 'not joined' ? ['bad', `Not on ${esc(team)} yet. Join it on the Science tab.`] : ['wait', 'Checking the team']);
@@ -1401,7 +1413,7 @@
     const wr = $('#st-gpu'); wr.disabled = !sc || sc.client === 'none'; if (sc) { if (Date.now() - ST.workAt < 2500) sc.gpu_pct = Math.max(30, Math.min(100, +wr.value | 0)); else wr.value = sc.gpu_pct; } paintDial('p');
     const tr = $('#st-th'); tr.disabled = !s; if (s) { tr.max = Math.max(1, s.max_threads); if (document.activeElement !== tr) tr.value = s.threads; } paintDial('c'); markPresets();
     paintChecks();
-    put('st-acct-s', !sc ? 'Your science account.' : sc.client === 'none' ? 'Needs BOINC on this PC.' : sc.client === 'installed' ? 'Held by the BOINC on this PC.' : sc.account === 'signed in' ? `Signed in as ${sc.account_name || 'your account'}.` : 'Not signed in yet.');
+    if (sc) { setupPaint(sc); sxSheetPaint(); }
     if (!s) return;
     $('#st-start').checked = !!s.start_mining;
     const px = $('#st-proxy'); if (document.activeElement !== px) px.value = s.proxy || '';
@@ -1421,10 +1433,6 @@
   IN['st-gpu'] = t => { if (!S.sci) return; const v = Math.max(30, Math.min(100, +t.value | 0)); ST.workAt = Date.now(); S.sci.gpu_pct = v; paintDial('p'); markPresets(); sendWork(v); };
   IN['st-heat'] = t => { if (!S.sci) return; const v = Math.max(60, Math.min(95, +t.value | 0)); ST.heatAt = Date.now(); S.sci.temp_limit_c = v; paintDial('g'); paintChecks(); sendTemp(v); };
   ACT['st-preset'] = t => { const p = PRESETS.find(x => x.id === t.dataset.preset), s = S.settings; if (p && s) { $('#st-th').value = p.th(s.max_threads); setSetThreads(p.th(s.max_threads)); if (S.sci && S.sci.client !== 'none') { ST.workAt = Date.now(); S.sci.gpu_pct = p.gpu; $('#st-gpu').value = p.gpu; paintDial('p'); sendWork(p.gpu); } } };
-  ACT['st-acct'] = () => { location.hash = 'science'; };
-  ACT['st-backup'] = () => into($('#st-security'));
-  // About sits inside Advanced: open that, then bring the text into view
-  ACT['st-about'] = () => { const d = $('#st-adv'); if (!d) return; d.open = true; ST.adv = true; requestAnimationFrame(() => { const h = $('#st-about-h'); if (!h) return; into($('#st-about')); h.focus({ preventScroll: true }); }); };
   ACT['st-copy'] = t => { if (S.info && S.info.address) copyText(S.info.address, t); };
   ACT['see-up'] = () => { if (S.tab === 'settings') return into($('#set-up')); ST.goUp = true; location.hash = 'settings'; };
   // "Run my own node": the wallet switches between light mode and its own node without a restart. It can take a few
