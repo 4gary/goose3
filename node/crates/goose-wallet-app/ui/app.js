@@ -96,13 +96,13 @@
     if (btn) { const was = btn.textContent; btn.textContent = ok ? 'Copied' : 'Select it and copy'; setTimeout(() => { btn.textContent = was; }, 1600); }
   }
 
-  /* ---------- shell: the rail of tabs and the stage. Every tab starts with the same top: its name, one line under
-     it, and the chain pills. ---------- */
+  /* ---------- shell: the rail of tabs and the stage. Every tab starts with the same slim top, one row: its name,
+     its one line beside it (shown only where it fits whole), and the chain pills. ---------- */
   const TABS = [['wallet', 'Wallet'], ['mine', 'Mine'], ['pool', 'Pool'], ['science', 'Science'], ['explorer', 'Explorer'], ['settings', 'Settings']];
   const V = Object.create(null), WIRE = Object.create(null);   // no inherited names: a tab is only what is listed here
   const testnet = () => !!S.info && /test/.test(S.info.net || '');
   const pills = (more = '') => `<div class="status">${more}<span class="pill" id="pill-chain"><i></i><span data-b="chain">Block …</span></span><span class="pill hide-ph" id="pill-src" style="--d:var(--clay)" hidden><i></i><span data-b="peers"></span></span></div>`;
-  const head = (title, lede, sub = '', more = '') => `<header class="top"><div class="title-wrap"><p class="eyebrow">GOOSE</p><h1 class="title">${title}</h1><p class="lede" id="sent">${lede}</p><p class="sub" id="sub">${sub}</p></div>${pills(more)}</header>`;
+  const head = (title, lede, sub = '', more = '') => `<header class="top"><div class="title-wrap"><h1 class="title">${title}</h1><p class="sub" id="sub">${sub}</p></div><p class="lede" id="sent">${lede}</p>${pills(more)}</header>`;
   // the wallet's own three links (app.info links). The address never goes into the page: only its name does,
   // and the click hands that exact address to app.open_link, which opens it in the person's own browser.
   const link = k => { const l = S.info && S.info.links; return l && typeof l[k] === 'string' && l[k] ? l[k] : null; };

@@ -52,16 +52,20 @@ button:disabled{cursor:default;opacity:.5}
 .stage.in{animation:rise .3s var(--ease)}
 .stage::-webkit-scrollbar{width:12px}
 .stage::-webkit-scrollbar-thumb{background:var(--line);border-radius:10px;border:3px solid var(--paper)}
-.top{display:flex;align-items:flex-end;gap:16px;padding:24px 0 14px;background:var(--paper)}
-.title-wrap{min-width:0}
+/* the top is one slim row, 56 px: the tab's name, its one line beside it, the chain pills on the right. The name and
+   the pills take the room they need; the line gets what is left and shows only where it fits whole: when it would
+   not, it wraps under the row's height and is not seen (never cut in the middle). */
+.top{display:flex;align-items:center;gap:14px;min-height:56px;padding:8px 0;background:var(--paper)}
+.title-wrap{flex:none;min-width:0}
 .eyebrow{margin:0;font:400 12px/1.3 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
-.title{margin:4px 0 0;font:800 44px/1 var(--display);letter-spacing:-.035em}
-.lede{margin:8px 0 0;color:var(--mute);font-size:15px;line-height:1.35;max-width:74ch;text-wrap:pretty}
-.status{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;padding-bottom:3px;flex:none;max-width:60%}
-.pill{display:inline-flex;align-items:center;gap:9px;font-size:14px;font-weight:500;line-height:1.2;padding:8px 15px;border-radius:999px;background:var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+.title{margin:0;font:800 28px/34px var(--display);letter-spacing:-.03em;white-space:nowrap}
+.lede{flex:1 1 0;min-width:0;height:34px;overflow:hidden;display:flex;flex-wrap:wrap;margin:0;padding-top:4px;color:var(--mute);font-size:14.5px;line-height:34px;white-space:nowrap}
+.lede::before{content:"";width:0;height:34px}
+.status{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex:0 1 auto;min-width:0}
+.pill{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:500;line-height:1.2;padding:7px 13px;border-radius:999px;background:var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
 .pill i{width:8px;height:8px;border-radius:50%;background:var(--d,var(--mint-d));flex:none}
 .pill.wait i{animation:tw 1.2s ease-in-out infinite}
-.card{position:relative;background:var(--paper2);border-radius:24px;padding:26px 28px;min-width:0}
+.card{position:relative;background:var(--paper2);border-radius:24px;padding:16px;min-width:0}
 .card.key{box-shadow:var(--shadow)}
 .card>h3,.card>h2{margin:0 0 6px;display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:26px;font:700 21px/1.15 var(--display);letter-spacing:-.025em}
 
@@ -258,9 +262,9 @@ body.in-app #toasts{left:calc(50% + 46px);max-width:min(560px,calc(100vw - 130px
 
 /* ---- the Wallet tab: the balance, the status card (the one key block), what is not spendable yet, activity ---- */
 body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
-.page{display:flex;flex-direction:column;gap:22px;max-width:1360px;margin:0 auto;padding-top:8px}
-.hero{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:44px;align-items:stretch}
-.bal{display:flex;flex-direction:column;gap:22px;min-width:0}
+.page{display:flex;flex-direction:column;gap:12px;max-width:1360px;margin:0 auto;padding-top:4px}
+.hero{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px;align-items:stretch}
+.bal{display:flex;flex-direction:column;gap:12px;min-width:0}
 .amtbox{display:flex;flex-direction:column;gap:4px;min-width:0}
 .eyebrow .src{color:var(--ink)}
 .amt{display:flex;align-items:baseline;gap:.05em;white-space:nowrap;font:800 96px/1 var(--display);letter-spacing:-.03em;font-variant-numeric:lining-nums tabular-nums}
@@ -286,7 +290,7 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 .acts-hm .btn{min-height:56px;padding:0 28px;border-radius:16px;gap:10px;font:700 19px/1.2 var(--display);letter-spacing:-.01em}
 .acts-hm .btn.go{padding:0 32px;box-shadow:5px 5px 0 var(--clay-d)}
 .acts-hm .btn.go:active:not(:disabled){transform:translate(5px,5px);box-shadow:0 0 0 var(--clay-d)}
-.later{display:flex;flex-direction:column;gap:14px;padding:18px 26px 22px;border-radius:22px;margin-top:auto}
+.later{display:flex;flex-direction:column;gap:12px;padding:14px 16px 16px;border-radius:22px;margin-top:auto}
 .later-g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);align-items:start}
 .ll{display:flex;align-items:flex-start;gap:14px;min-width:0}
 .ll:first-child{padding-right:22px}
@@ -300,7 +304,7 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 .ll.zero svg{opacity:.5}
 /* the status card */
 .run{display:flex;flex-direction:column;padding:0;overflow:hidden}
-.band{display:flex;align-items:center;gap:8px;padding:22px 26px 26px 10px;background:var(--mint)}
+.band{display:flex;align-items:center;gap:8px;padding:14px 16px 16px 6px;background:var(--mint)}
 .run .scene{position:relative;flex:0 1 250px;min-width:150px;aspect-ratio:300 / 260}
 .isle{display:block;width:100%;height:100%;overflow:visible}
 .run .scene .mascot{position:absolute;left:26.67%;top:6.54%;width:66%;height:auto}
@@ -331,7 +335,7 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 .go-btn.on:hover:not(:disabled){background:var(--ink-l)}
 .go-btn.on:active:not(:disabled){box-shadow:0 0 0 var(--mint-d)}
 .go-btn:focus-visible{outline-offset:4px}
-.statusl{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:14px;padding:18px 28px 22px}
+.statusl{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:12px;padding:14px 16px 16px}
 .lines{display:flex;flex-direction:column}
 .line{display:flex;align-items:flex-start;gap:14px}
 .line+.line{margin-top:14px;padding-top:14px;border-top:2px solid var(--line)}
@@ -364,8 +368,8 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 @media (max-width:1060px){.chainrow .sep{display:none}}   /* the row breaks in two here: no dot left hanging at the end of the first line */
 @media (min-width:761px) and (max-width:1060px){
   .stage{padding-inline:32px}
-  .hero{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px}
-  .band{flex-direction:column;align-items:stretch;padding:14px 22px 24px}
+  .hero{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px}
+  .band{flex-direction:column;align-items:stretch;padding:14px 16px 16px}
   .run .scene{flex:none;width:min(210px,70%);margin:0 auto}
   .later-g{grid-template-columns:1fr}
   .ll:first-child{padding:0 0 14px}
@@ -383,12 +387,14 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
   .app{display:block;height:auto}
   .rail{display:none}
   .stage{display:flex;flex-direction:column;height:auto;overflow:visible;gap:12px;padding:0 max(16px,env(safe-area-inset-right,0px)) 8px max(16px,env(safe-area-inset-left,0px))}
-  .top{position:static!important;flex-wrap:wrap;gap:8px 16px;padding:14px 0 6px}
+  .top{position:static!important;flex-wrap:wrap;gap:6px 16px;padding:10px 0 4px}
   .title-wrap{flex:1 1 auto}
+  .lede{flex:1 0 100%;display:block;height:auto;padding:0;white-space:normal;line-height:1.3}   /* a phone has the room downwards: the line goes under the name */
+  .lede::before{content:none}
   .status{max-width:100%;margin-left:0;justify-content:flex-start;gap:6px}
   .pill{font-size:13px;padding:6px 12px}
   .pill.hide-ph{display:none}
-  .title{font-size:32px}
+  .title{font-size:24px;line-height:30px;white-space:normal}
   .tabbar{display:flex;justify-content:space-around;position:fixed;z-index:30;left:0;right:0;bottom:0;background:var(--paper2);box-shadow:0 -4px 0 var(--line);
     padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px))}
   .tabbar .nav{width:auto;flex:1;padding:6px 0;font-size:11px;gap:4px}
@@ -406,24 +412,22 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
   .words li{font-size:13px;padding:8px 6px 8px 3px;gap:4px}
   .sheet .words{grid-template-columns:repeat(2,minmax(0,1fr))}
   .pair{grid-template-columns:1fr}
-  .page{gap:16px;padding-top:2px}
-  .hero{grid-template-columns:minmax(0,1fr);gap:18px}
-  .bal{gap:16px}
+  .page{gap:12px;padding-top:2px}
+  .hero{grid-template-columns:minmax(0,1fr);gap:12px}
+  .bal{gap:12px}
   .acts-hm .btn{flex:1;min-height:52px;padding:0 16px;font-size:17px}
-  .card{padding:18px 18px;border-radius:20px}
+  .card{border-radius:20px}
   .card.key{box-shadow:5px 5px 0 var(--line)}
-  .later{padding:16px 18px 18px}
   .later-g{grid-template-columns:1fr}
   .ll:first-child{padding:0 0 14px}
   .ll+.ll{padding:14px 0 0;border-left:0;border-top:2px solid var(--line)}
   .vaultsvg{width:60px;height:54px}
   .run{padding:0}
-  .band{padding:14px 16px 20px 4px}
+  .band{padding:14px 16px 16px 4px}
   .run .scene{flex:0 1 150px;min-width:120px}
   .ctl{min-width:150px;gap:12px}
   .state{font-size:24px}
   .go-btn{min-height:50px;font-size:18px;padding:0 14px}
-  .statusl{padding:16px 18px 18px}
   .amount{font-size:36px}
   .sending{font-size:42px}
 }
@@ -457,14 +461,14 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 
 /* ---- small pieces the Mine and Science tabs share (from the old wallet's base.css) ---- */
 .title em{font-style:normal;color:var(--mute)}
-.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;align-items:start}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
 .kv{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 0;border-top:2px solid var(--line);font-size:15px}
 .kv:first-of-type{border-top:0}
 .kv .v{text-align:right;font-size:14px;min-width:0;overflow-wrap:anywhere}
 .meter{height:10px;border-radius:999px;background:var(--line);overflow:hidden;margin-top:8px}
 .meter i{display:block;height:100%;width:0;background:var(--clay);border-radius:999px;transition:width .6s var(--ease)}
 .meter.sci i{background:var(--mint-d)}
-.inset{background:var(--paper);border-radius:18px;padding:18px 22px}
+.inset{background:var(--paper);border-radius:18px;padding:14px 16px}
 .spark{display:block;width:100%;height:46px;margin-top:12px}
 .mut{margin:0;font-size:13px;line-height:1.45;color:var(--mute)}
 .mut b{color:var(--ink);font-weight:700}
@@ -493,19 +497,19 @@ body[data-tab=mine] .top .title-wrap,body[data-tab=mine] .top .status{pointer-ev
   mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='15' viewBox='0 0 56 15'%3E%3Cpath d='M0 15V8Q14 -3 28 8T56 8V15z'/%3E%3C/svg%3E") repeat-x left bottom/56px 15px}
 /* top right: the two links, and what the scene shows */
 .raid-key{position:absolute;z-index:3;right:var(--edge);top:10px;display:flex;flex-direction:column;align-items:flex-end;gap:9px;max-width:calc(100% - 2 * var(--edge))}
-.raid.lifted .raid-key{top:73px}
+.raid.lifted .raid-key{top:58px}
 .key-links{display:flex;gap:18px;justify-content:flex-end}
 .key-links .link{font-size:13px}
 .raid-key .real{text-align:left;background:var(--paper2);border-radius:18px;padding:16px 18px;font-size:13.5px;line-height:1.45;
   width:min(390px,calc(100vw - 150px));box-shadow:var(--shadow);animation:rise .25s var(--ease)}
 .raid-key .real{max-height:calc(var(--scene-h,560px) - 58px);overflow-y:auto;overscroll-behavior:contain}   /* the scene cuts what leaves it, so a long text scrolls inside */
-.raid.lifted .raid-key .real{max-height:calc(var(--scene-h,560px) - 121px)}
+.raid.lifted .raid-key .real{max-height:calc(var(--scene-h,560px) - 106px)}
 .real p{margin:0 0 9px}.real p:last-child{margin:0}
 .real b{font-weight:600}
 /* the two cards and the tape */
 .raid-hud{display:grid;gap:14px}
 .raid-gpu{grid-area:gpu} .raid-cpu{grid-area:cpu} .tape{grid-area:tape}
-.raid-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:18px 20px 20px;background:var(--paper2);border-radius:24px;box-shadow:var(--shadow)}
+.raid-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:14px 16px 16px;background:var(--paper2);border-radius:24px;box-shadow:var(--shadow)}
 .raid-card .eyebrow{font-size:11px}
 .raid-title{font-size:15px;font-weight:600;line-height:1.3}
 .raid-sub{font-size:13px;line-height:1.35;color:var(--mute);margin-top:-4px}
@@ -577,7 +581,7 @@ body[data-tab=mine] .top .title-wrap,body[data-tab=mine] .top .status{pointer-ev
 .callout.hold{animation:none}
 @keyframes floatUp{0%{opacity:0;transform:translate(-50%,-70%) scale(.8)}10%{opacity:1;transform:translate(-50%,-100%) scale(1)}72%{opacity:1}100%{opacity:0;transform:translate(-50%,-230%)}}
 /* the two cards under the scene */
-.mine-cards{margin-top:22px}
+.mine-cards{margin-top:12px}
 .mine-cards .card>h2{margin-bottom:14px}
 .mine-h{display:inline-flex;align-items:center;gap:9px;min-width:0}
 .mine-lever{margin-top:14px;padding:14px 18px 16px}
@@ -598,7 +602,7 @@ a.btn{text-decoration:none}
   .tape .tcell:nth-child(n+5){display:none}
   .raid-big{font-size:56px}
   .raid-key .real{width:min(390px,calc(100vw - 32px))}
-  .mine-cards{margin-top:16px;gap:16px}
+  .mine-cards{margin-top:12px;gap:12px}
 }
 
 /* ---- the Science tab (the old wallet's science.css): the setup steps while something is left to do, the mint band
@@ -616,7 +620,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sx-setup-pill.in-view{display:none;align-self:flex-start}
 /* the mint band: the task now, and the science vault */
 .sx-hero{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:center;min-width:0;padding:0;overflow:hidden;background:var(--mint)}
-.sx-stage{display:flex;align-items:center;gap:6px;min-width:0;padding:14px 26px 14px 6px}
+.sx-stage{display:flex;align-items:center;gap:6px;min-width:0;padding:12px 16px 12px 6px}
 .sx-scene{position:relative;flex:none;width:210px;aspect-ratio:300 / 260}
 .sx-scene .mascot{position:absolute;left:26.667%;top:6.538%;width:66%;height:auto}
 .sx-now{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
@@ -641,7 +645,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sx-hero.running .waves path:nth-child(3){animation-delay:.6s}
 .sx-hero:not(.running) .waves{opacity:.4}
 /* the science vault: same band, behind a 2px rule */
-.sx-earn{display:flex;flex-direction:column;justify-content:center;gap:8px;min-width:0;margin:18px 0;padding:4px 26px;border-left:2px solid rgba(47,127,108,.45)}
+.sx-earn{display:flex;flex-direction:column;justify-content:center;gap:8px;min-width:0;margin:12px 0;padding:4px 16px;border-left:2px solid rgba(47,127,108,.45)}
 .sx-earn .eyebrow{color:var(--ink)}
 .sx-est{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px}
 .sx-est b{font:800 50px/1 var(--display);letter-spacing:-.04em;font-variant-numeric:tabular-nums;box-shadow:inset 0 -.2em 0 var(--white)}
@@ -655,8 +659,8 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sx-ch>div:first-child{flex:1 1 260px;min-width:0}
 .sx-ch h3{margin:3px 0 0;font:800 25px/1.12 var(--display);letter-spacing:-.03em;text-wrap:balance}
 .sx-ch p:not(.eyebrow){margin:4px 0 0;font-size:14px;line-height:1.45;color:var(--mute)}
-.sx-rules{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
-.sx-rule{display:flex;flex-direction:column;gap:10px;min-width:0;padding:18px 22px}
+.sx-rules{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.sx-rule{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px 16px}
 .sx-rule .eyebrow b{font-weight:500;color:var(--ink)}
 .sx-rule .sw-t{margin:0;align-self:flex-start}
 .sx-rule .sw-t input{box-shadow:inset 0 0 0 2px var(--line-d)}
@@ -664,7 +668,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sx-rule .mut{margin-top:auto}
 /* the science projects */
 .sx-tasks{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:12px}
-.sx-task{display:flex;flex-direction:column;gap:10px;padding:16px 20px;border-radius:18px;background:var(--paper)}
+.sx-task{display:flex;flex-direction:column;gap:10px;padding:12px 16px;border-radius:18px;background:var(--paper)}
 .sx-task-top{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .sx-task-title{min-width:0;display:block;font:600 18px/1.3 var(--display);letter-spacing:-.02em}
 .sx-task-dot{display:inline-block;width:10px;height:10px;margin-right:12px;border-radius:50%;background:var(--line);vertical-align:.08em}
@@ -698,7 +702,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .klink.alarm .field{border-color:var(--yolk-d)}
 .klink.alarm .link{text-decoration-color:var(--ink)}
 /* setup steps: on the page while something is left to do, and in the setup sheet */
-.sx-setup{display:flex;flex-direction:column;gap:20px;padding:26px 28px 24px}
+.sx-setup{display:flex;flex-direction:column;gap:12px;padding:16px}
 .sx-setup-head{display:flex;justify-content:space-between;align-items:center;gap:14px 20px;flex-wrap:wrap}
 .sx-setup-name{display:flex;flex-direction:column;gap:6px;min-width:0}
 .sx-setup-title{margin:0;font:800 32px/1.1 var(--display);letter-spacing:-.035em;text-wrap:balance}
@@ -745,7 +749,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .sx-pct-n{font-size:54px}
   .sx-head{font-size:22px}
   .sx-est b{font-size:40px}
-  .sx-earn{padding:4px 20px}
+  .sx-earn{padding:4px 16px}
   .sx-hero.idle .sx-pct-u{font-size:38px}
 }
 @media (max-width:1160px){
@@ -774,7 +778,6 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 @media (max-width:760px){
   .sx-setup-pill.in-top{display:none}
   .sx-setup-pill.in-view:not([hidden]){display:inline-flex}
-  .sx-setup{padding:18px 18px 16px}
   .sx-rule,.sx-task{padding:14px 16px}
   .kl-c{padding:11px 13px}
 }
@@ -806,13 +809,13 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sw:disabled{opacity:.75;cursor:progress}
 
 /* the hero */
-.st-hero{display:flex;flex-direction:column;gap:24px}
+.st-hero{display:flex;flex-direction:column;gap:14px}
 .st-hero-top{display:flex;justify-content:space-between;align-items:center;gap:24px}
 .st-hero-txt{display:flex;flex-direction:column;gap:8px;min-width:0}
 .st-hero-txt .st-sub{font-size:15px}
 .st-ill{display:block;width:326px;height:130px;flex:none;overflow:visible}
-.st-dials{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;align-items:stretch}
-.st-dial{--c:var(--mint-d);display:flex;flex-direction:column;gap:18px;min-width:0;padding:20px 24px 22px;border-radius:18px;background:var(--paper)}
+.st-dials{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:stretch}
+.st-dial{--c:var(--mint-d);display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px 16px;border-radius:18px;background:var(--paper)}
 .st-dial.cpu{--c:var(--clay)}
 .st-dial-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
 .st-dial-id{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -850,7 +853,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .st-ticks .end i{background:var(--ink)}
 .st-presets-wrap{display:flex;flex-direction:column;gap:12px}
 .st-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-.st-preset{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;padding:16px 20px 18px;border:2px solid var(--line);border-radius:18px;background:var(--paper);color:var(--ink);
+.st-preset{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;padding:12px 16px 14px;border:2px solid var(--line);border-radius:18px;background:var(--paper);color:var(--ink);
   text-align:left;font-family:var(--sans);transition:background .15s,transform .12s var(--bounce)}
 .st-preset:hover:not(:disabled):not(.on){background:var(--line)}
 .st-preset:active:not(:disabled){transform:translate(1px,1px)}
@@ -864,7 +867,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .st-now{padding:2px 9px;border-radius:8px;font:400 11px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;background:var(--paper);color:var(--ink)}
 
 /* everything else looks after itself */
-.st-auto{display:flex;flex-direction:column;gap:22px}
+.st-auto{display:flex;flex-direction:column;gap:12px}
 .st-auto-head{display:flex;justify-content:space-between;align-items:center;gap:16px}
 .st-auto-head .pill{flex:none}
 .st-auto-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:56px;align-items:start}
@@ -881,7 +884,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 
 /* links */
 .card.st-links{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:0;overflow:hidden}
-.st-link{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0;padding:24px 28px 26px}
+.st-link{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0;padding:16px}
 .st-link+.st-link{border-left:2px solid var(--line)}
 .st-link .mut{font-size:14px;overflow-wrap:anywhere}
 .st-link-b{-webkit-appearance:none;appearance:none;position:relative;display:inline-block;margin:0;padding:0 25px 0 0;border:0;border-radius:4px;background:none;color:var(--ink);font:700 20px/1.2 var(--display);letter-spacing:-.02em;
@@ -891,15 +894,15 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
 /* Security, with Backups and Updates beside it */
-.st-sec{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:22px;align-items:stretch;scroll-margin-top:14px}
-.st-side{display:flex;flex-direction:column;gap:22px;min-width:0}
+.st-sec{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;align-items:stretch;scroll-margin-top:14px}
+.st-side{display:flex;flex-direction:column;gap:12px;min-width:0}
 .st-seccard>h3{align-items:flex-start;margin-bottom:6px}
 .st-h3l{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;padding-top:6px;font-size:26px;letter-spacing:-.03em}
 .st-h3s{font:400 13.5px/1.3 var(--sans);letter-spacing:0;color:var(--mute)}
 .st-padwrap{flex:none;margin-top:-4px;line-height:0}
 .st-padlock{display:block;width:64px;height:64px}
 .st-box{display:flex;flex-direction:column;align-items:flex-start;gap:14px}
-.st-box+.st-box{margin-top:24px;padding-top:24px;border-top:2px solid var(--line)}
+.st-box+.st-box{margin-top:14px;padding-top:14px;border-top:2px solid var(--line)}
 .st-bkcard>h3{margin-bottom:14px}
 .st-bkcard{flex:none}
 /* Updates: one card, and the bar above every tab when this version was withdrawn. The goose's backdrop takes the
@@ -919,7 +922,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 
 /* advanced: one quiet card, closed until asked */
 .st-adv{background:var(--paper2);border-radius:24px}
-.st-adv>summary{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 28px;border-radius:24px;cursor:pointer;list-style:none}
+.st-adv>summary{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 16px;border-radius:24px;cursor:pointer;list-style:none}
 .st-adv>summary::-webkit-details-marker{display:none}
 .st-adv-t{display:flex;flex-direction:column;gap:2px;min-width:0}
 .st-adv-h{font:700 22px/1.1 var(--display);letter-spacing:-.03em}
@@ -928,9 +931,9 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .st-adv-chev svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;transition:transform .2s var(--ease)}
 .st-adv>summary:hover .st-adv-chev{background:var(--ink);color:var(--paper)}
 .st-adv[open]>summary .st-adv-chev svg{transform:rotate(180deg)}
-.st-adv-body{display:flex;flex-direction:column;gap:22px;padding:4px 28px 28px}
-.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;align-items:stretch}
-.st-blk{min-width:0;padding:20px 24px 22px;border-radius:18px;background:var(--paper)}
+.st-adv-body{display:flex;flex-direction:column;gap:12px;padding:4px 16px 16px}
+.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:stretch}
+.st-blk{min-width:0;padding:14px 16px 16px;border-radius:18px;background:var(--paper)}
 .st-blk>h3{margin:0 0 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:26px;font:700 20px/1.15 var(--display);letter-spacing:-.025em}
 .st-blk>h3 .pill{flex:none;font:500 12.5px/1.2 var(--sans);letter-spacing:0;padding:4px 11px;gap:7px}
 .st-blk>h3[tabindex="-1"]:focus{outline:none}
@@ -974,7 +977,6 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .st-dials,.st-cols,.st-sec{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:880px){
-  .st-link{padding:20px 22px 22px}
   .st-link-b{font-size:19px}
   .st-auto-cols{grid-template-columns:minmax(0,1fr);gap:32px}
   .st-ill{width:233px;height:93px}
@@ -988,15 +990,10 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .st-auto-head{flex-wrap:wrap}
   .st-presets{grid-template-columns:minmax(0,1fr)}
   .card.st-links{grid-template-columns:minmax(0,1fr)}
-  .st-link{padding:18px 22px 20px}
   .st-link:nth-child(n+2){border-left:0;border-top:2px solid var(--line)}
-  .st-dial{padding:18px 18px 20px}
   .st-dial-top{gap:10px}
   .st-dial-key .eyebrow{font-size:11px;letter-spacing:.06em}
   .st-big{font-size:48px}
-  .st-blk{padding:18px 18px 20px}
-  .st-adv>summary{padding:18px}
-  .st-adv-body{padding:4px 18px 18px}
   .st-chk{font-size:15px}
 }
 
@@ -1015,7 +1012,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .ex-seg a{padding:7px 16px;border-radius:11px;font:600 14px/1.2 var(--sans);color:var(--ink);text-decoration:none}
 .ex-seg a:hover{background:var(--line)}
 .ex-seg a.on{background:var(--ink);color:var(--paper)}
-.ex-hero{display:flex;flex-direction:column;gap:16px;padding-top:20px;padding-bottom:22px}
+.ex-hero{display:flex;flex-direction:column;gap:12px}
 .ex-hero-top{display:flex;justify-content:space-between;align-items:center;gap:24px}
 .ex-hero-txt{min-width:0}
 .ex-big{margin:4px 0 8px;font:800 50px/1 var(--display);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
