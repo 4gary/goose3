@@ -120,7 +120,7 @@ impl Settings {
 
 #[derive(Clone, Debug)]
 pub struct Item {
-    pub kind: String, // "sent", "received", "pool" or "vault"
+    pub kind: String, // "sent", "received", "closed" (came in while the wallet was closed), "pool" or "vault"
     pub amount: u64,
     pub fee: u64,
     pub other: Option<String>,
@@ -137,8 +137,20 @@ pub struct Item {
     pub absorbed: bool,
 }
 
+/// The balance and number this wallet last saw for its address, kept with Activity so that the first look
+/// after a start can tell what came in while the wallet was closed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub addr: String,
+    pub balance: u64,
+    pub nonce: u64,
+    /// The chain height of that look: a node that is behind never replaces a later look.
+    pub height: u64,
+}
+
 pub struct Activity {
     pub items: Vec<Item>, // oldest first
+    pub seen: Option<Seen>,
 }
 
 impl Activity {
@@ -169,7 +181,11 @@ impl Activity {
                     .collect()
             })
             .unwrap_or_default();
-        Activity { items }
+        let seen = v.get("seen").and_then(|x| {
+            let n = |k: &str| x.get(k).and_then(Value::as_str).and_then(|t| t.parse::<u64>().ok());
+            Some(Seen { addr: x.get("addr")?.as_str()?.to_string(), balance: n("balance")?, nonce: n("nonce")?, height: n("height").unwrap_or(0) })
+        });
+        Activity { items, seen }
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
@@ -182,7 +198,10 @@ impl Activity {
                        "time": i.time.to_string(), "status": i.status.text(), "raw": i.raw})
             })
             .collect();
-        write(&dir.join("activity.json"), &json!({"items": items}))
+        let seen = self.seen.as_ref().map(|s| {
+            json!({"addr": s.addr, "balance": s.balance.to_string(), "nonce": s.nonce.to_string(), "height": s.height.to_string()})
+        });
+        write(&dir.join("activity.json"), &json!({"items": items, "seen": seen}))
     }
 
     /// Adds an item; past ACTIVITY_MAX the oldest settled items go. Payouts and other lines with no
@@ -242,6 +261,21 @@ mod tests {
     }
 
     #[test]
+    fn the_last_seen_balance_is_kept_on_disk() {
+        let dir = std::env::temp_dir().join(format!("goose-store-seen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(Activity::load(&dir).seen, None);
+        let a = Activity { items: vec![], seen: Some(Seen { addr: "goose1x".into(), balance: 7, nonce: 2, height: 9 }) };
+        a.save(&dir).unwrap();
+        assert_eq!(Activity::load(&dir).seen, a.seen);
+        // an activity file from before this existed loads with nothing seen
+        std::fs::write(dir.join("activity.json"), r#"{"items": []}"#).unwrap();
+        assert_eq!(Activity::load(&dir).seen, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn payout_lines_never_push_out_a_send() {
         let item = |kind: &str, id: Option<&str>, n: u64| Item {
             kind: kind.into(),
@@ -256,7 +290,7 @@ mod tests {
             raw: None,
             absorbed: false,
         };
-        let mut a = Activity { items: vec![] };
+        let mut a = Activity { items: vec![], seen: None };
         a.push(item("sent", Some("a"), 1));
         for n in 0..(ACTIVITY_MAX as u64 * 3) {
             a.push(item(if n % 2 == 0 { "pool" } else { "vault" }, None, n + 2));
