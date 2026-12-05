@@ -1,7 +1,7 @@
 /* dev/mock.js: a made-up window.goose with answers in the shapes of UI-CONTRACT.md, so the screens open in
    any browser. Nothing here is real: no keys, no chain, no network. The app never loads ui/dev/.
    Switches go in the address: ?edition=mini|full &wallet=none|locked|open &protected=0|1 &mode=pool|alone
-   &gpu=on|off|paused &battery=0|1 &linked=0|1 &mstate=<a mining state> &fast=1 (a block every 6 s) &slow=1 &bar=0
+   &gpu=on|off|paused &mining=off &battery=0|1 &linked=0|1 &mstate=<a mining state> &fast=1 (a block every 6 s) &slow=1 &bar=0
    &fee=high (every quote comes back with fee_high) &refuse=1 (the chain refuses the next send) &pending=16 (16 sends
    already on their way, so the next one is refused with words) &tip=<seconds> (age of the tip block at load).
    From the console: gooseMock.lock() and gooseMock.forget() make the next wallet command answer with the code
@@ -102,7 +102,7 @@
       { kind: 'mined', amount_goose: '0.4306', other: null, id: null, height: 44102, time: now() - 130000, status: 'in block 44102' },
       { kind: 'sent', amount_goose: '30', other: others[2], id: 'tx-09f3', height: 42990, time: now() - 172800, status: 'in block 42990' },
     ],
-    mining: { on: !fresh, threads: 12, max_threads: 23, mode: O.mode, shares: 412, blocks: O.mode === 'alone' ? 3 : 0 },
+    mining: { on: !fresh && q.get('mining') !== 'off', threads: 12, max_threads: 23, mode: O.mode, shares: 412, blocks: O.mode === 'alone' ? 3 : 0 },
     settings: { proxy: '', start_mining: true },
     sci: { gpu: O.gpu, paused_until: O.gpu === 'paused' ? now() + 3 * 3600 : null, pause_on_battery: true, temp_limit_c: 80, gpu_pct: 100, gpu_pct_live: true, on_battery: O.battery,
       want: O.link === 'waiting' ? 4242 : O.link === 'switch' ? 777 : 0, seen: ['linked', 'move', 'switch'].includes(O.link) ? 4242 : null, moveTo: O.link === 'move' ? others[0] : null, allow: q.get('allow') === '1' ? others[1] : '', heard: '', timers: [],
