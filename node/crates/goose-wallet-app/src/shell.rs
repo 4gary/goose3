@@ -5,7 +5,7 @@
 //! channel. Nothing listens on a port for the UI.
 //!
 //! ```text
-//! goosecoin-wallet [--pool URL] [--own-node | --light] [--peer URL]... [--data FOLDER] [--net NET] [--check]
+//! goosecoin-wallet [--pool URL] [--own-node | --light] [--peer URL]... [--data FOLDER] [--net NET] [--dev-test-net] [--check]
 //! ```
 //!
 //! One app: light mode (no node, the goose pool's node) or its own node, switched in Settings
@@ -89,7 +89,7 @@ enum Start {
 }
 
 fn usage() -> String {
-    "usage: goosecoin-wallet [--pool URL] [--own-node | --light] [--peer URL]... [--data FOLDER] [--net NET] [--check | --smoke]\n  \
+    "usage: goosecoin-wallet [--pool URL] [--own-node | --light] [--peer URL]... [--data FOLDER] [--net NET] [--dev-test-net] [--check | --smoke]\n  \
      a test node's chain: [--test-param NAME=N]... [--genesis-time SECONDS]"
         .to_string()
 }
@@ -153,6 +153,7 @@ fn parse(argv: &[String]) -> Result<(Config, Start), String> {
         allow_private_peers: false,
     };
     let (mut data, mut start) = (None, Start::Window);
+    let mut dev_test_net = false;
     let mut i = 0;
     while i < argv.len() {
         let f = argv[i].as_str();
@@ -173,12 +174,14 @@ fn parse(argv: &[String]) -> Result<(Config, Start), String> {
             "--smoke" => start = Start::Smoke,
             "--own-node" => cfg.edition = Some(Edition::Full),
             "--light" => cfg.edition = Some(Edition::Mini),
+            "--dev-test-net" => dev_test_net = true,
             "--allow-private-peers" => cfg.allow_private_peers = true,
             "-h" | "--help" => return Err(usage()),
             _ => return Err(format!("unknown flag {f:?}\n{}", usage())),
         }
         i += 1;
     }
+    crate::backend::check_net(default_net(), &cfg.net, dev_test_net)?;
     cfg.data = data.unwrap_or_else(|| default_data(&cfg.net));
     Ok((cfg, start))
 }
