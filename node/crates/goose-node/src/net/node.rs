@@ -26,6 +26,9 @@ use super::server::Server;
 use super::sync::Sync;
 use super::wire::Refused;
 
+/// With no answer at all since the start, `no_peers` is raised after this long (or the silence limit if shorter).
+pub const FIRST_CONTACT_SECONDS: f64 = 30.0;
+
 pub const AGENT: &str = "goosenode-rs/0.1";
 
 /// What the core thread publishes for answers that must not wait for it. Never changed after it is
@@ -297,6 +300,13 @@ impl Node {
         Ok(node)
     }
 
+    /// Addresses kept from an earlier run: candidates, tried after the named ones.
+    pub fn add_saved_peers(&self, urls: &[String]) {
+        for u in urls {
+            self.peers.add_saved(u);
+        }
+    }
+
     pub fn port(&self) -> u16 {
         self.server.port
     }
@@ -513,8 +523,12 @@ impl Node {
         if self.alone {
             return false;
         }
-        let r = self.heard.lock().unwrap().unwrap_or(0.0);
-        self.clock.mono() - r > self.lim.silence_seconds
+        let (r, limit) = match *self.heard.lock().unwrap() {
+            Some(r) => (r, self.lim.silence_seconds),
+            // nobody has answered since the start: say so sooner than after a lost link
+            None => (0.0, self.lim.silence_seconds.min(FIRST_CONTACT_SECONDS)),
+        };
+        self.clock.mono() - r > limit
     }
 
     pub fn alarm_words(&self, v: &View) -> Vec<String> {

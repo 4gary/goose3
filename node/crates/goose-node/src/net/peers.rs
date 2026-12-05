@@ -372,6 +372,21 @@ impl Peers {
         Ok(())
     }
 
+    /// An address kept from an earlier run: a candidate like a learned one, not a named one.
+    pub fn add_saved(&self, url: &str) -> bool {
+        let Some(parsed) = wire::peer_address(url) else { return false };
+        let now = self.mono();
+        let mut g = self.g.lock().unwrap();
+        if g.known.contains_key(url) || g.known.len() >= self.lim.peers_known {
+            return false;
+        }
+        let mut p = Peer::new(url, false, parsed, now);
+        p.source = Some("saved".to_string());
+        g.known.insert(url.to_string(), p);
+        g.fill(self.lim.peers_out);
+        true
+    }
+
     /// From a `peers` answer of the peer `source`. Returns true if it is a new candidate.
     /// A source teaches only a few at a time, a host only a few ports, and an address that never
     /// answered cannot push out one that did.
@@ -497,6 +512,16 @@ impl Peers {
     /// Every address that may be tried, asked or not.
     pub fn known_urls(&self) -> Vec<String> {
         self.g.lock().unwrap().known.keys().cloned().collect()
+    }
+
+    /// Addresses that answered at least once, the most recent first, at most `max`: what a wallet
+    /// keeps between runs. Named (given) addresses are left out, the person gave those.
+    pub fn answered_urls(&self, max: usize) -> Vec<String> {
+        let g = self.g.lock().unwrap();
+        let mut v: Vec<(&String, f64)> =
+            g.known.iter().filter(|(_, p)| !p.named).filter_map(|(u, p)| p.last_ok.map(|t| (u, t))).collect();
+        v.sort_by(|a, b| b.1.total_cmp(&a.1));
+        v.into_iter().take(max).map(|(u, _)| u.clone()).collect()
     }
 
     pub fn count(&self) -> usize {

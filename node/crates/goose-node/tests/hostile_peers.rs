@@ -478,3 +478,21 @@ fn an_other_chain_warning_goes_and_the_peer_leaves_nothing_behind() {
     node.stop();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn answered_peers_are_listed_for_saving_and_saved_ones_come_back_unnamed() {
+    let peers = Peers::new(NetLimits::default(), false, 0);
+    peers.add_named("https://seed.example").unwrap();
+    peers.ok("https://seed.example", None);
+    let u = "http://30.1.1.1:8470";
+    assert!(peers.learn(u, "https://seed.example"));
+    assert!(peers.learn("http://30.1.1.2:8470", "https://seed.example")); // never answered
+    peers.ok(u, None);
+    // named and never-answered addresses are not kept
+    assert_eq!(peers.answered_urls(16), vec![u.to_string()]);
+    let fresh = Peers::new(NetLimits::default(), false, 0);
+    assert!(fresh.add_saved(u));
+    assert!(!fresh.add_saved(u));
+    assert!(!fresh.add_saved("not an address"));
+    assert!(fresh.known_urls().contains(&u.to_string()));
+}
