@@ -289,6 +289,11 @@ impl Drop for Rig {
 
 /// A wallet that has made one send (nonce 0, 0.5 GOOSE, on its way) against the stand-in pool.
 fn rig(name: &str) -> Rig {
+    rig_n(name, true)
+}
+
+/// The same, with or without that first send.
+fn rig_n(name: &str, first_send: bool) -> Rig {
     let tmp = std::env::temp_dir().join(format!("goose-track-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let genesis = now() as i128 - 120;
@@ -297,9 +302,12 @@ fn rig(name: &str) -> Rig {
     let w = open(&tmp.join("w"), genesis, &pool.url);
     ok(w.call("wallet.create", &json!({"password": null, "passphrase": null})));
     w.tick(); // the balance it measures changes from
-    let to = Keys::from_secret(&[1u8; 32]).address();
-    let s = ok(w.call("wallet.send", &json!({"to": to, "amount": "0.5"})));
-    let id = s["id"].as_str().unwrap().to_string();
+    let mut id = String::new();
+    if first_send {
+        let to = Keys::from_secret(&[1u8; 32]).address();
+        let s = ok(w.call("wallet.send", &json!({"to": to, "amount": "0.5"})));
+        id = s["id"].as_str().unwrap().to_string();
+    }
     w.take_events();
     Rig {
         tmp,
@@ -1307,4 +1315,43 @@ fn coins_that_came_in_while_the_wallet_was_closed_get_one_line_and_none_when_not
     r.w.tick();
     assert_eq!(r.lines_of("closed").len(), 1);
     assert_eq!(r.received_lines(), 0);
+}
+
+#[test]
+fn a_second_send_behind_one_the_node_does_not_hold_is_kept_and_goes_out_behind_it() {
+    let r = rig("second-behind");
+    let to = Keys::from_secret(&[1u8; 32]).address();
+    // the node does not hold number 0 (its answer was lost or rate limited), so it says "number" to number 1
+    *r.pool.post.lock().unwrap() = json!({"ok": false, "status": "rejected", "code": "E_TX_NONCE"});
+    let s = ok(r.w.call("wallet.send", &json!({"to": to, "amount": "0.01"})));
+    let warn = s["warnings"].to_string();
+    assert!(warn.contains("earlier send has not reached the node"), "told in plain words: {warn}");
+    assert_eq!(r.statuses(), ["on its way", "on its way"], "the second send is kept, not dropped");
+    // the node takes the sends again: both are offered, the first before the second, and neither is refused
+    *r.pool.post.lock().unwrap() = json!({"ok": true});
+    r.pool.posts.lock().unwrap().clear();
+    r.block();
+    r.w.offer_sends_again_now();
+    r.w.tick();
+    let posted = r.pool.posts.lock().unwrap().clone();
+    assert_eq!(posted.first(), Some(&r.raw_of(0)), "the earlier send goes first");
+    assert!(posted.contains(&r.raw_of(1)));
+    assert_eq!(r.statuses(), ["on its way", "on its way"]);
+    // both land
+    r.pool.nonce.store(2, Ordering::SeqCst);
+    *r.pool.tx.lock().unwrap() = Tx::Mined(5001);
+    r.block();
+    r.w.tick();
+    assert_eq!(r.statuses(), ["in block 5001", "in block 5001"]);
+}
+
+#[test]
+fn a_first_send_the_node_refuses_over_its_number_is_still_not_kept() {
+    let r = rig_n("first-nonce", false);
+    let to = Keys::from_secret(&[1u8; 32]).address();
+    *r.pool.post.lock().unwrap() = json!({"ok": false, "status": "rejected", "code": "E_TX_NONCE"});
+    let e = r.w.call("wallet.send", &json!({"to": to, "amount": "0.01"}));
+    assert_eq!(e["ok"], Value::Bool(false), "{e}");
+    assert!(e.to_string().contains("did not take this send"), "{e}");
+    assert!(r.statuses().is_empty(), "nothing is left on its way");
 }
