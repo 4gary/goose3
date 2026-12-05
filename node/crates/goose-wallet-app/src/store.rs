@@ -144,6 +144,8 @@ pub struct Seen {
     pub addr: String,
     pub balance: u64,
     pub nonce: u64,
+    /// The chain height of that look: a node that is behind never replaces a later look.
+    pub height: u64,
 }
 
 pub struct Activity {
@@ -181,7 +183,7 @@ impl Activity {
             .unwrap_or_default();
         let seen = v.get("seen").and_then(|x| {
             let n = |k: &str| x.get(k).and_then(Value::as_str).and_then(|t| t.parse::<u64>().ok());
-            Some(Seen { addr: x.get("addr")?.as_str()?.to_string(), balance: n("balance")?, nonce: n("nonce")? })
+            Some(Seen { addr: x.get("addr")?.as_str()?.to_string(), balance: n("balance")?, nonce: n("nonce")?, height: n("height").unwrap_or(0) })
         });
         Activity { items, seen }
     }
@@ -197,7 +199,7 @@ impl Activity {
             })
             .collect();
         let seen = self.seen.as_ref().map(|s| {
-            json!({"addr": s.addr, "balance": s.balance.to_string(), "nonce": s.nonce.to_string()})
+            json!({"addr": s.addr, "balance": s.balance.to_string(), "nonce": s.nonce.to_string(), "height": s.height.to_string()})
         });
         write(&dir.join("activity.json"), &json!({"items": items, "seen": seen}))
     }
@@ -264,7 +266,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(Activity::load(&dir).seen, None);
-        let a = Activity { items: vec![], seen: Some(Seen { addr: "goose1x".into(), balance: 7, nonce: 2 }) };
+        let a = Activity { items: vec![], seen: Some(Seen { addr: "goose1x".into(), balance: 7, nonce: 2, height: 9 }) };
         a.save(&dir).unwrap();
         assert_eq!(Activity::load(&dir).seen, a.seen);
         // an activity file from before this existed loads with nothing seen

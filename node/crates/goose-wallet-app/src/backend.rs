@@ -2131,7 +2131,7 @@ impl Backend {
                 // send made elsewhere is taken for a receipt)
                 if !undecided && i.closed_check {
                     let me = addr::encode(&keys.addr);
-                    if let Some(s) = i.activity.seen.clone().filter(|s| s.addr == me && s.nonce == acc.nonce) {
+                    if let Some(s) = i.activity.seen.clone().filter(|s| s.addr == me && s.nonce == acc.nonce && height.is_some_and(|h| h >= s.height)) {
                         if acc.balance > s.balance {
                             i.activity.push(Item {
                                 kind: "closed".into(),
@@ -2152,8 +2152,15 @@ impl Backend {
             }
             if !undecided {
                 i.closed_check = false;
-                let seen = Seen { addr: addr::encode(&keys.addr), balance: acc.balance, nonce: acc.nonce };
-                if i.activity.seen.as_ref() != Some(&seen) {
+                let seen = Seen {
+                    addr: addr::encode(&keys.addr),
+                    balance: acc.balance,
+                    nonce: acc.nonce,
+                    height: height.unwrap_or(0),
+                };
+                // a look from a node that is behind (a lower height) does not replace a later one
+                let later = i.activity.seen.as_ref().is_some_and(|o| o.addr == seen.addr && seen.height < o.height);
+                if !later && i.activity.seen.as_ref() != Some(&seen) {
                     i.activity.seen = Some(seen);
                     seen_changed = true;
                 }
