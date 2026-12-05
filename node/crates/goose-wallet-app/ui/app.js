@@ -242,9 +242,9 @@
   }
 
   /* ================= WALLET: the balance, the status card, what is not spendable yet, activity ================= */
-  const KINDS = new Map([['sent', 'var(--faint)'], ['received', 'var(--ink)'], ['mined', 'var(--clay)'], ['pool', 'var(--mint)'], ['vault', 'var(--yolk)']]);
+  const KINDS = new Map([['sent', 'var(--faint)'], ['received', 'var(--ink)'], ['closed', 'var(--ink)'], ['mined', 'var(--clay)'], ['pool', 'var(--mint)'], ['vault', 'var(--yolk)']]);
   const kindC = a => KINDS.get(a.kind) || K;
-  const actLabel = a => a.kind === 'sent' ? 'Sent to ' + shortA(a.other) : a.kind === 'received' ? (a.other ? 'From ' + shortA(a.other) : 'Received') : a.kind === 'mined' ? 'Mined a block' : a.kind === 'pool' ? 'Goose pool payout' : a.kind === 'vault' ? 'Science vault release' : String(a.kind);
+  const actLabel = a => a.kind === 'sent' ? 'Sent to ' + shortA(a.other) : a.kind === 'received' ? (a.other ? 'From ' + shortA(a.other) : 'Received') : a.kind === 'closed' ? 'Received while the wallet was closed' : a.kind === 'mined' ? 'Mined a block' : a.kind === 'pool' ? 'Goose pool payout' : a.kind === 'vault' ? 'Science vault release' : String(a.kind);
   // these three give markup-safe text: every word that came from the wallet, the node or a pool goes through esc()
   const actAmt = a => esc((a.kind === 'sent' ? '−' : '+') + fmt(a.amount_goose));
   const actStatus = a => { const st = String(a.status || ''); return st === 'on its way' ? '<span class="chip y">on its way</span>' : /^refused/.test(st) ? `<span class="chip c">refused</span>${refusedCode(st) ? ' ' + esc(why(refusedCode(st))) : ''}` : esc(st.replace(/\d+/, d => grp(d))); };

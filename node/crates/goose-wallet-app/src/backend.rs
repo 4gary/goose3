@@ -20,7 +20,7 @@ use goose_wallet::node::NodeClient;
 use goose_wallet::{addr, send, signin, words};
 
 use crate::income;
-use crate::store::{Activity, Item, Settings};
+use crate::store::{Activity, Item, Seen, Settings};
 use crate::tracker::{self, Status};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +181,7 @@ struct Inner {
     activity: Activity,
     mining_on: bool,
     last: Option<(u64, u64)>, // balance and nonce at the last tick
+    closed_check: bool, // the first whole look after a start has not yet compared with what was saved on disk
     drips: Option<income::Snapshot>, // the account's drips at the same tick: set and kept with `last`
     height: Option<u64>,
     signin_until: u64,
@@ -433,6 +434,7 @@ impl Backend {
                 activity: Activity::load(&cfg.data),
                 mining_on: false,
                 last: None,
+                closed_check: true,
                 drips: None,
                 height: None,
                 signin_until: 0,
@@ -2012,6 +2014,7 @@ impl Backend {
             .full()
             .and_then(|f| f.status().get("solo").and_then(|s| s.get("blocks")).and_then(Value::as_u64));
         let changed;
+        let mut seen_changed = false;
         {
             let mut i = lock(&self.inner);
             if height.is_some() && height != i.height {
@@ -2123,8 +2126,37 @@ impl Backend {
                 changed = bal != acc.balance;
             } else {
                 changed = true;
+                // the first look after a start: what came in while the wallet was closed is one plain line
+                // (only for the same address, and only when the account's number did not move, so that no
+                // send made elsewhere is taken for a receipt)
+                if !undecided && i.closed_check {
+                    let me = addr::encode(&keys.addr);
+                    if let Some(s) = i.activity.seen.clone().filter(|s| s.addr == me && s.nonce == acc.nonce) {
+                        if acc.balance > s.balance {
+                            i.activity.push(Item {
+                                kind: "closed".into(),
+                                amount: acc.balance - s.balance,
+                                fee: 0,
+                                other: None,
+                                id: None,
+                                nonce: None,
+                                height,
+                                time: now(),
+                                status: Status::InBlock(height.unwrap_or(0)),
+                                raw: None,
+                                absorbed: false,
+                            });
+                        }
+                    }
+                }
             }
             if !undecided {
+                i.closed_check = false;
+                let seen = Seen { addr: addr::encode(&keys.addr), balance: acc.balance, nonce: acc.nonce };
+                if i.activity.seen.as_ref() != Some(&seen) {
+                    i.activity.seen = Some(seen);
+                    seen_changed = true;
+                }
                 // a send whose number the account has used and that no look found: what it cost is in this
                 // balance now, so finding it later adds nothing
                 // (and so is one refused over its number, which a later look may find in a block)
@@ -2138,7 +2170,7 @@ impl Backend {
                 i.last = Some((acc.balance, acc.nonce));
                 i.drips = drips;
             }
-            if moved || changed || !receipts.is_empty() {
+            if moved || changed || seen_changed || !receipts.is_empty() {
                 let _ = i.activity.save(&self.cfg.data);
             }
         }

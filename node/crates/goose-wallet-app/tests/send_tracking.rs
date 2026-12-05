@@ -1267,3 +1267,44 @@ fn each_send_received_is_its_own_line_with_its_sender_and_block() {
     assert_eq!(got[3]["other"], Keys::from_secret(&[2; 32]).address());
     assert!(got[3]["id"].as_str().is_some_and(|i| i.len() == 64));
 }
+
+impl Rig {
+    fn lines_of(&self, kind: &str) -> Vec<Value> {
+        let a = self.w.call("wallet.activity", &json!({}));
+        a["items"].as_array().unwrap().iter().filter(|x| x["kind"] == kind).cloned().collect()
+    }
+}
+
+/// The wallet is closed and opened again against the same data folder.
+fn reopened(r: &mut Rig) {
+    r.w.stop_engines();
+    r.w = open(&r.tmp.join("w"), r.genesis, &r.pool.url);
+    ok(r.w.call("wallet.unlock", &json!({"password": null})));
+    r.w.take_events();
+}
+
+#[test]
+fn coins_that_came_in_while_the_wallet_was_closed_get_one_line_and_none_when_nothing_came() {
+    let mut r = rig("closed");
+    r.lands(5001);
+    r.block();
+    r.w.tick(); // the send is in a block; the wallet has seen the balance and number after it
+    assert_eq!(r.status(), "in block 5001");
+    // closed and opened again with nothing changed: no line
+    reopened(&mut r);
+    r.w.tick();
+    assert!(r.lines_of("closed").is_empty(), "an unchanged balance writes no line");
+    // closed; 12.5 GOOSE arrive meanwhile; opened again
+    r.w.stop_engines();
+    r.pool.balance.fetch_add(r.p.coin * 25 / 2, Ordering::SeqCst);
+    reopened(&mut r);
+    r.w.tick();
+    let lines = r.lines_of("closed");
+    assert_eq!(lines.len(), 1, "one summary line for what came in");
+    assert_eq!(lines[0]["amount_goose"], "12.5");
+    // the line stays across another restart, and is not written twice
+    reopened(&mut r);
+    r.w.tick();
+    assert_eq!(r.lines_of("closed").len(), 1);
+    assert_eq!(r.received_lines(), 0);
+}
