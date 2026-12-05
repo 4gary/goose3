@@ -906,6 +906,8 @@ impl Backend {
                 .unwrap_or(0)
                 .max(acc.nonce)
         };
+        // this send's number is above the account's: sends of this wallet are still waiting before it
+        let behind_earlier = nonce > acc.nonce;
         let (txid, raw) = send::build_send(&self.p, &keys, to, amount, fee, nonce)?;
         let id = goose_rules::codec::to_hex(&txid);
         // written down BEFORE it goes out: if the answer is lost, the send is still known (and offered
@@ -935,6 +937,16 @@ impl Backend {
         let mut warnings = vec![];
         match c.post_tx(&raw) {
             Ok(r) if r.get("ok") == Some(&Value::Bool(true)) => {}
+            Ok(r) if behind_earlier && node_word(r.get("code")) == "E_TX_NONCE" => {
+                // the number is right: an earlier send of this wallet has not reached the node yet (a lost or
+                // rate-limited answer), so the node cannot place this one. It stays saved and is offered again
+                // every minute, right behind the earlier one: it is not dropped, and not sent twice.
+                warnings.push(
+                    "An earlier send has not reached the node yet. This one is saved and goes out right behind it; \
+                     do not send it again."
+                        .to_string(),
+                );
+            }
             Ok(r) => {
                 // the node said no: the send is not on its way
                 let code = node_word(r.get("code"));
