@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0 (2026-12-04)
+
+Plain update, no chain change.
+
+- New Explorer tab: the newest blocks and a block list, a block page, a search box (block number, hash or send id)
+  with a Back button, and a send page that looks a send up by its id. It only reads the chain; it sends nothing.
+- New Pool tab: your goose pool's own numbers (mining side), and the science vault and where Kessler team 79 stands
+  (science side). The wallet reads both from its goose pool and never contacts Kessler itself. Numbers the pool does
+  not serve yet are marked COMING.
+- A new wallet does not start mining until you turn it on (it used to mine from the first launch).
+- Blocks found while mining on your own node are counted and listed.
+- The team is read from the BOINC client when no join was tried, so the wallet no longer shows you as having no team.
+- Error text no longer says goosecoin-3 has not launched.
+- Toasts sit above the tab bar on a narrow window, and the window stops asking for a favicon.
+- The goose pool and the node answer two new read-only questions (pool stats, chain stats) that the new tabs use.
+  The rules, blocks and shares are unchanged.
+
 ## 1.1.0 (2026-12-04)
 
 Plain update, no chain change.
