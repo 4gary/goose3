@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.1 (2026-12-05)
+
+Plain update, no chain change.
+
+- A wallet on goosecoin-3 refuses the test networks unless it is started with `--dev-test-net`, so a mistyped
+  network name cannot take a wallet off the main chain by accident.
+- A second send made before the first has reached the node is no longer dropped. It stays saved, you are told in
+  plain words, and it is offered again every minute right behind the first.
+- Coins received while the wallet was closed show as one "Received while the wallet was closed" line in Activity.
+  A node that is behind never replaces a later look at your balance.
+
 ## 1.2.0 (2026-12-04)
 
 Plain update, no chain change.
