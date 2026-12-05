@@ -280,8 +280,8 @@
         </section>
       </div>
       <div class="tiles">
-        <div class="card tile" id="w-drip"><span class="eyebrow">Unlocking</span><b data-b="t-drip"></b></div>
-        <div class="card tile" id="w-held"><span class="eyebrow">Science vault</span><b data-b="t-held"></b></div>
+        <div class="card tile" id="w-drip"><span class="eyebrow">Unlocking<span class="src" data-b="t-src"></span></span><b data-b="t-drip"></b></div>
+        <div class="card tile" id="w-held"><span class="eyebrow">Science vault<span class="src" data-b="t-src"></span></span><b data-b="t-held"></b></div>
         <div class="card tile" id="w-day"><span class="eyebrow">Earned today</span><b data-b="t-day"></b></div>
         <div class="card tile" id="w-min"><span class="eyebrow">Miner</span><b data-b="t-min"></b></div>
       </div>
@@ -310,14 +310,14 @@
     put('min-s', m && m.on ? `${m.threads} of ${m.max_threads} threads` : '');
     $('#w-sdot').className = { run: 'm', idle: 'm', paused: 'y' }[st] || '';
     put('sci-t', !s ? 'Asking the science client…' : { run: 'Science running', idle: 'Science is on', paused: 'Science is paused', off: 'Science is off' }[st]);
-    put('sci-s', !s || st === 'off' ? '' : st === 'paused' ? sciUntil(s) : s.boinc !== 'connected' ? s.boinc : p != null ? `task ${Math.round(p * 100)}%` : st === 'run' ? '' : 'no task right now');
+    put('sci-s', !s || st === 'off' ? '' : st === 'paused' ? sciUntil(s) : s.boinc !== 'connected' ? cap(s.boinc) : p != null ? `task ${Math.round(p * 100)}%` : st === 'run' ? '' : 'no task right now');
     put('t-min', !m ? '…' : mining ? 'Running' : m.on ? 'Waiting' : 'Stopped'); $('#w-min').classList.toggle('zero', !mining);
   }
   function paintWallet() {
     if (S.tab !== 'wallet' || !$('#w-bal')) return;
     const b = S.bal || {}, [i, f] = balParts(), w = srcWords();
     put('bal-i', i); put('bal-f', f); fitBal();
-    put('src', w ? ' · ' + w : S.bal ? '' : ' · counting your GOOSE…');
+    put('src', w ? ' · ' + w : S.bal ? '' : ' · counting your GOOSE…'); put('t-src', mini() ? w : '');   // light mode: the two balance tiles say so too
     const parts = [toBase(b.balance_goose), toBase(b.dripping_goose), toBase(b.held_goose)], all = parts[0] + parts[1] + parts[2], bar = $('#w-bar');
     put('bal-sp', fmt(b.balance_goose)); put('drip', fmt(b.dripping_goose)); put('held', fmt(b.held_goose));
     bar.classList.toggle('empty', all === 0n);
