@@ -21,9 +21,70 @@ use goose_rules::params::Params;
 
 use crate::backend::Config;
 
+/// Seed nodes built into the wallet, tried when no peer is given. Empty until the maintainer names
+/// the seeds for a network; the goose pool is the fallback meanwhile.
+pub const SEEDS: &[&str] = &[];
+
+const PEERS_FILE: &str = "peers.json";
+const SAVE_EVERY: Duration = Duration::from_secs(60);
+const SAVE_MAX: usize = 16;
+
+/// Where to start: the peers the person gave; else the built-in seeds, then the pool.
+/// (Peers kept from the last run are added by the node as candidates.)
+pub fn start_peers(given: &[String], seeds: &[&str], pool: &str) -> Vec<String> {
+    if !given.is_empty() {
+        return given.to_vec();
+    }
+    let mut v: Vec<String> = seeds.iter().map(|s| s.to_string()).collect();
+    if !pool.is_empty() && !v.iter().any(|u| u == pool) {
+        v.push(pool.to_string());
+    }
+    v
+}
+
+/// The peers kept from an earlier run; a missing or damaged file is no peers.
+pub fn load_peers(dir: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(dir.join(PEERS_FILE)) else {
+        return vec![];
+    };
+    let list: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
+    list.into_iter().filter(|u| u.len() <= 200).take(SAVE_MAX).collect()
+}
+
+/// Writes the list through a temporary file, so a crash leaves the old one whole.
+pub fn save_peers(dir: &Path, urls: &[String]) {
+    use std::io::Write;
+    static ONE_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if urls.is_empty() {
+        return;
+    }
+    let _one = ONE_WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = dir.join("peers.json.tmp");
+    let Ok(text) = serde_json::to_string(urls) else { return };
+    let wrote = File::create(&tmp).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.sync_all()));
+    if wrote.is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join(PEERS_FILE));
+    }
+}
+
+/// What to keep: the peers that answered in this run first, then earlier ones not yet tried
+/// (a run that reached only one peer must not shrink the list to one).
+pub fn merge_peers(answered: Vec<String>, earlier: &[String]) -> Vec<String> {
+    let mut v = answered;
+    for u in earlier {
+        if !v.contains(u) {
+            v.push(u.clone());
+        }
+    }
+    v.truncate(SAVE_MAX);
+    v
+}
+
 pub struct FullNode {
     pub node: Arc<Node>,
     pub url: String,
+    dir: std::path::PathBuf,
+    earlier: Vec<String>,
     _lock: File,
 }
 
@@ -53,11 +114,7 @@ impl FullNode {
             host: "127.0.0.1".into(),
             port: 0, // any free port, on this PC only
             public: false,
-            peers: if cfg.peers.is_empty() && !pool.is_empty() {
-                vec![pool.to_string()]
-            } else {
-                cfg.peers.clone()
-            },
+            peers: start_peers(&cfg.peers, SEEDS, pool),
             proxies: vec![],
             allow_private: cfg.allow_private_peers,
             origins: vec![],
@@ -68,9 +125,28 @@ impl FullNode {
         };
         let node = Node::new(core, NetLimits::default(), opts, Some(&dir))
             .map_err(|e| format!("the node cannot open its loopback port: {e}"))?;
+        let earlier = load_peers(&dir);
+        node.add_saved_peers(&earlier);
         node.start();
+        let saver = node.clone();
+        let save_dir = dir.clone();
+        let save_earlier = earlier.clone();
+        std::thread::Builder::new()
+            .name("save-peers".into())
+            .spawn(move || {
+                let mut waited = Duration::ZERO;
+                while !saver.stopping() {
+                    std::thread::sleep(Duration::from_secs(1));
+                    waited += Duration::from_secs(1);
+                    if waited >= SAVE_EVERY {
+                        waited = Duration::ZERO;
+                        save_peers(&save_dir, &merge_peers(saver.peers.answered_urls(SAVE_MAX), &save_earlier));
+                    }
+                }
+            })
+            .ok();
         let url = format!("http://127.0.0.1:{}", node.port());
-        Ok(FullNode { node, url, _lock: lock })
+        Ok(FullNode { node, url, dir, earlier, _lock: lock })
     }
 
     /// Mining to `miner` alone, or for the pool at `pool` with the wallet's sign-in.
@@ -109,9 +185,57 @@ impl FullNode {
     }
 
     pub fn stop(&self) {
+        save_peers(&self.dir, &merge_peers(self.node.peers.answered_urls(SAVE_MAX), &self.earlier));
         self.node.close_mining();
         self.node.request_stop("the wallet closed");
         let _ = self.node.wait_stop(Duration::from_secs(5));
         self.node.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn given_peers_win() {
+        assert_eq!(
+            start_peers(&s(&["http://a:1"]), &["http://seed:1"], "http://pool:1"),
+            s(&["http://a:1"])
+        );
+    }
+
+    #[test]
+    fn seeds_then_pool_when_none_given() {
+        assert_eq!(
+            start_peers(&[], &["http://seed:1"], "http://pool:1"),
+            s(&["http://seed:1", "http://pool:1"])
+        );
+        assert_eq!(start_peers(&[], &[], "http://pool:1"), s(&["http://pool:1"]));
+        assert!(start_peers(&[], &[], "").is_empty());
+    }
+
+    #[test]
+    fn a_run_that_reached_one_peer_keeps_the_others() {
+        let m = merge_peers(s(&["http://b:2"]), &s(&["http://a:1", "http://b:2", "http://c:3"]));
+        assert_eq!(m, s(&["http://b:2", "http://a:1", "http://c:3"]));
+    }
+
+    #[test]
+    fn peers_survive_a_restart_and_damage_is_ignored() {
+        let d = std::env::temp_dir().join(format!("goose-peers-test-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(load_peers(&d).is_empty());
+        save_peers(&d, &s(&["http://a:1", "http://b:2"]));
+        assert_eq!(load_peers(&d), s(&["http://a:1", "http://b:2"]));
+        save_peers(&d, &[]); // nothing learned: the old list stays
+        assert_eq!(load_peers(&d).len(), 2);
+        std::fs::write(d.join(PEERS_FILE), "{ not json").unwrap();
+        assert!(load_peers(&d).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
