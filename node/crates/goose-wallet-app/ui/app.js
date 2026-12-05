@@ -1204,7 +1204,6 @@
     wait: '<svg class="st-mk" viewBox="0 0 26 26" role="img" aria-label="Waiting"><circle cx="13" cy="13" r="13" fill="var(--line)"/><circle cx="7.6" cy="13" r="1.8" fill="var(--mute)"/><circle cx="13" cy="13" r="1.8" fill="var(--mute)"/><circle cx="18.4" cy="13" r="1.8" fill="var(--mute)"/></svg>',
     info: '<svg class="st-mk" viewBox="0 0 26 26" role="img" aria-label="For your information"><circle cx="13" cy="13" r="13" fill="var(--line)"/><circle cx="13" cy="8.3" r="1.8" fill="var(--ink)"/><rect x="11.6" y="11.6" width="2.8" height="7.6" rx="1.4" fill="var(--ink)"/></svg>',
   };
-  const ARROW = '<svg class="st-ar" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h10.5M9 4l4 4-4 4"/></svg>';
   const setH = (el, h) => { if (el && el._h !== h) { el._h = h; el.innerHTML = h; } };
   const into = el => { if (el) el.scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'start' }); };
   const monoS = t => `<span class="mono">${esc(t)}</span>`;
@@ -1218,7 +1217,6 @@
     const i = S.info, s = S.settings || { threads: 1, max_threads: 1, proxy: '', start_mining: false, own_node: false }, sc = S.sci || { temp_limit_c: 80 };
     const sw = (id, label, on, end = '') => `<div class="kv"><label for="${id}">${label}</label><span class="st-row-end">${end}<input type="checkbox" class="sw" id="${id}"${on ? ' checked' : ''}></span></div>`;
     const kv = (k, b) => `<div class="kv"><span>${k}</span><span class="v" data-b="${b}">…</span></div>`;
-    const lnk = (act, name, sub, b = '') => `<div class="st-link"><button type="button" class="st-link-b" data-act="${act}">${name}${ARROW}</button><p class="mut"${b ? ` data-b="${b}"` : ''}>${sub}</p></div>`;
     const facts = (name, dot, list) => `<div><p class="eyebrow"><i class="dot" style="background:var(--${dot})"></i>${name}</p><ul>${list.map(t => `<li>${t}</li>`).join('')}</ul></div>`;
     const links = linkBtn('source', 'Source code', 'btn') + linkBtn('explorer', 'Chain explorer', 'btn');
     return head('Settings', 'One thing to set. The rest is already done.') + `<div class="page st">
