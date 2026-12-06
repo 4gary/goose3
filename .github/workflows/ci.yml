@@ -260,7 +260,7 @@ jobs:
   reference:
     name: Python reference and fetchers
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10      # a good run takes about 3 minutes; a hang now fails in 10, not 30 (issue 77)
     steps:
       # actions/checkout v4.2.2, pinned to its commit
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
