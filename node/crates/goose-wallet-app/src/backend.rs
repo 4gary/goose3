@@ -227,7 +227,7 @@ fn pool_miner(m: &Value, mine: Option<&str>) -> Option<Value> {
     let a: goose_rules::hash::Addr = goose_rules::codec::from_hex(m["addr"].as_str()?).ok()?.try_into().ok()?;
     let address = goose_wallet::addr::encode(&a);
     let part = |v: &Value| v.as_f64().filter(|x| (0.0..=1.0).contains(x)).unwrap_or(0.0);
-    Some(json!({"you": mine == Some(address.as_str()), "address": address, "shares": three(&m["shares"]),
+    Some(json!({"you": mine == Some(address.as_str()), "address": address, "hashrate": count(&m["hashrate"]), "shares": three(&m["shares"]),
         "blocks": three(&m["blocks"]), "uptime": {"day": part(&m["uptime"]["day"]), "week": part(&m["uptime"]["week"])},
         "last_share": count(&m["last_share"])}))
 }
