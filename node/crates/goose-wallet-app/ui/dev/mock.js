@@ -272,12 +272,12 @@
     'settings.set': a => { if (a.threads != null) st.mining.threads = Math.max(1, Math.min(st.mining.max_threads, a.threads | 0));
       if (a.proxy != null) { const p = String(a.proxy).trim(); if (p && !/^(socks5|http):\/\/[^\s:/]+:\d{1,5}$/.test(p)) throw err('A proxy looks like socks5://host:port or http://host:port.'); st.settings.proxy = p; }
       if (a.start_mining != null) st.settings.start_mining = !!a.start_mining;
-      if (a.pool_url != null) { const u = String(a.pool_url).trim().replace(/\/+$/, ''); if (mini()) throw err('light mode always uses a goose pool. Turn on Run my own node in Settings to change it.');
-        if (u && !/^https:\/\/[^\s/]+(\/\S*)?$/.test(u) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\S*)?$/.test(u)) throw err("the pool's address must start with https://");
-        st.settings.pool_url = u; st.mining.mode = O.mode = u ? 'pool' : 'alone'; }
       if (a.own_node != null) { if (typeof a.own_node !== 'boolean') throw err('own_node is true or false.');
         if (O.nodefail && a.own_node) throw err('Your own node could not start: its port is already in use on this PC. The wallet stays in light mode.');
-        if (a.own_node === mini()) { O.edition = a.own_node ? 'full' : 'mini'; O.mode = st.mining.mode = a.own_node ? fullMode : 'pool'; st.syncUntil = a.own_node ? Date.now() + 9000 : 0; if (st.wallet === 'open') setTimeout(() => emit('balance', balance()), 0); } }
+        if (a.own_node === mini()) { if (!a.own_node && !st.settings.pool_url) throw err('light mode needs a goose pool: type its address in the Mine tab first'); O.edition = a.own_node ? 'full' : 'mini'; O.mode = st.mining.mode = a.own_node ? fullMode : 'pool'; st.syncUntil = a.own_node ? Date.now() + 9000 : 0; if (st.wallet === 'open') setTimeout(() => emit('balance', balance()), 0); } }
+      if (a.pool_url != null) { const u = String(a.pool_url).trim().replace(/\/+$/, ''); if (mini()) throw err('light mode always uses a goose pool. Turn on Run my own node in Settings to change it.');
+        if (u && !/^(https:\/\/[a-z0-9.-]+|http:\/\/(localhost|127(\.\d+){3}|\[::1\]))(:\d{1,5})?$/.test(u)) throw err("a goose pool's address looks like https://pool.example.org (no path, no user name, lowercase)");
+        st.settings.pool_url = u; st.mining.mode = O.mode = u ? 'pool' : 'alone'; }
       return settings(); },
     'science.status': () => science(),
     'science.link': a => { need('open'); const s = st.sci, v = a.user_id; let u = 0;

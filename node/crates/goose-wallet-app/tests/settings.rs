@@ -764,6 +764,27 @@ fn the_goose_pool_address_is_checked_and_solo_needs_the_own_node() {
     assert_eq!(bad("https://pool.example.org/")["pool_url"], "https://pool.example.org");
     assert_eq!(bad("")["pool_url"], "");
     assert_eq!(full.call("mining.status", &json!({}))["mode"], "alone");
+    assert!(bad("https://pool.example.org/path")["ok"] == Value::Bool(false));
+    // solo survives a restart (the wallet is started without --pool)
+    full.close();
+    drop(full);
+    let open = |pool: Option<String>| {
+        quiet(Backend::open(Config {
+            edition: Some(Edition::Full),
+            data: dir.clone(),
+            net: "goosecoin-3-test".into(),
+            test_params: vec![],
+            genesis_time: None,
+            peers: vec![],
+            pool_url: pool,
+            allow_private_peers: false,
+        })
+        .unwrap())
+    };
+    let full = open(None);
+    assert_eq!(full.call("settings.get", &json!({}))["pool_url"], "");
+    assert_eq!(full.call("mining.status", &json!({}))["mode"], "alone");
+    let bad = |u: &str| full.call("settings.set", &json!({"pool_url": u}));
     assert_eq!(bad("http://localhost:8080")["pool_url"], "http://localhost:8080");
     assert_eq!(full.call("mining.status", &json!({}))["mode"], "pool");
     full.close();

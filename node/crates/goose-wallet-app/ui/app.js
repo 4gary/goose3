@@ -574,12 +574,12 @@
   const PA = { msg: '', bad: false };
   function mineAddr() {
     const s = S.settings, f = $('#pa-form'); if (!s || !f) return;
-    const url = s.pool_url || '', own = !mini(), inp = $('#pa-in'), solo = $('#pa-solo');
+    const url = s.pool_url || '', own = !!S.info && !mini(), inp = $('#pa-in'), solo = $('#pa-solo');
     put('pa-cur', url || 'None: this wallet mines solo'); $('#pa-copy').hidden = !url;
     f.hidden = !own; $('#pa-solo-l').hidden = !own;
     if (document.activeElement !== inp && !PA.dirty) inp.value = url || PA.last || '';
-    if (document.activeElement !== solo && !PA.busy) solo.checked = !url;
-    const m = $('#pa-msg'); m.className = PA.bad ? 'mut bad' : 'mut'; m.textContent = PA.msg || (own ? '' : 'Light mode always mines for a goose pool. Turn on Run my own node in Settings to change it or mine solo.');
+    if (!PA.busy) solo.checked = !url;
+    const m = $('#pa-msg'); m.className = PA.bad ? 'mut bad' : 'mut'; m.textContent = PA.msg || (own ? '' : !S.info ? '' : 'Light mode always mines for a goose pool. Turn on Run my own node in Settings to change it or mine solo.');
   }
   async function paSet(url, ok) {
     if (PA.busy) return; PA.busy = true; PA.bad = false; PA.msg = 'Saving…'; mineAddr();

@@ -401,6 +401,7 @@ impl Backend {
         let mut settings = Settings::load(&cfg.data);
         if let Some(u) = &cfg.pool_url {
             settings.pool_url = u.clone();
+            settings.solo = false;
         }
         if let Some(ed) = cfg.edition {
             settings.own_node = ed == Edition::Full;
@@ -578,7 +579,7 @@ impl Backend {
         }
         let pool = lock(&self.inner).settings.pool_url.clone();
         if ed == Edition::Mini && pool.is_empty() {
-            return Err("light mode needs a goose pool: start the wallet with --pool URL".into());
+            return Err("light mode needs a goose pool: type its address in the Mine tab first".into());
         }
         let new = start_engine(&self.cfg, &self.p, ed, &pool)?;
         let old = std::mem::replace(&mut *lock(&self.engine), new);
@@ -1389,19 +1390,36 @@ impl Backend {
             return Err("light mode always uses a goose pool. Turn on Run my own node in Settings to change it.".into());
         }
         if !url.is_empty() {
-            if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(char::is_whitespace) {
-                return Err("a goose pool's address looks like https://pool.example.org".into());
+            if goose_node::net::wire::peer_address(url).is_none() {
+                return Err("a goose pool's address looks like https://pool.example.org (no path, no user name, lowercase)".into());
             }
             self.pool_url_ok(url)?;
         }
-        {
+        let old = {
             let mut i = lock(&self.inner);
+            let old = (i.settings.pool_url.clone(), i.settings.solo, i.pool_name.take());
             i.settings.pool_url = url.to_string();
-            i.pool_name = None;
-            i.settings.save(&self.cfg.data)?;
-        }
-        if lock(&self.inner).mining_on && self.keys().is_ok() {
-            self.apply_mining(true, None)?;
+            i.settings.solo = url.is_empty();
+            old
+        };
+        let go = || -> Result<(), String> {
+            if lock(&self.inner).mining_on && self.keys().is_ok() {
+                self.apply_mining(true, None)?;
+            }
+            lock(&self.inner).settings.save(&self.cfg.data)
+        };
+        if let Err(e) = go() {
+            // nothing changes: the old pool comes back and mining goes back to it
+            {
+                let mut i = lock(&self.inner);
+                i.settings.pool_url = old.0;
+                i.settings.solo = old.1;
+                i.pool_name = old.2;
+            }
+            if lock(&self.inner).mining_on && self.keys().is_ok() {
+                let _ = self.apply_mining(true, None);
+            }
+            return Err(e);
         }
         Ok(())
     }
