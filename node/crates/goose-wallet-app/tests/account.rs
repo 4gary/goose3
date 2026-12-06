@@ -325,3 +325,45 @@ fn without_a_bundled_client_the_commands_are_refused_in_words() {
     assert_eq!(s["account"], "none");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A client that cannot start (wallet 1.4.0 on Windows: its password file could not be written): signing out
+/// answers at once, turns science off whatever happens and ends with words, never a job that hangs. A second
+/// sign-out while one runs is refused in words and still leaves science off.
+#[test]
+fn signing_out_when_the_client_cannot_start_ends_in_words_with_science_off() {
+    let dir = std::env::temp_dir().join(format!("goose-account-noclient-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let f = Fake::new("noclient", Kind::Good, 31993);
+    let b = wallet(&dir, &f, site(true), 31993);
+    // a folder where the password file goes: nothing can be written there, on any system
+    std::fs::create_dir_all(f.bundle.data.join("gui_rpc_auth.cfg/x")).unwrap();
+    std::fs::write(f.bundle.data.join("account_kesslerathome.org.xml"), "<account/>").unwrap();
+    let s = b.call("science.set", &json!({"gpu": "on"}));
+    assert!(
+        s["boinc"].as_str().unwrap().contains("not a plain file"),
+        "the real reason, not just that a file exists: {s}"
+    );
+
+    let t = Instant::now();
+    let r = b.call("science.sign_out", &json!({}));
+    assert!(t.elapsed() < Duration::from_secs(2), "answers at once");
+    assert_eq!((r["ok"].as_bool(), r["gpu"].as_str()), (Some(true), Some("off")), "{r}");
+    let s = finish(&b);
+    assert_eq!(s["gpu"], "off", "{s}");
+    assert!(
+        s["setup_note"].as_str().unwrap().contains("science client's password"),
+        "says why: {s}"
+    );
+    assert!(!f.up(), "no client was started");
+
+    // science back on, then two sign-outs at once: the second is refused in words, science is off all the same
+    b.call("science.set", &json!({"gpu": "on"}));
+    b.account_hold_for_test(true);
+    let r = b.call("science.sign_out", &json!({}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("sign-out is running"), "{r}");
+    assert_eq!(b.call("science.status", &json!({}))["gpu"], "off");
+    b.account_hold_for_test(false);
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}

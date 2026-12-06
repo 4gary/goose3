@@ -951,23 +951,38 @@
     SX.signing = false;
   };
   // the sign-in runs in the wallet for a few seconds to a minute: ask every 2 seconds until it is over, then say how it ended
-  let sxTimer = 0;
-  function sxWatch() {
+  let sxTimer = 0, sxOut = false;   // sxOut: watching a sign-out
+  function sxWatch(out) {
+    sxOut = !!out;
     if (sxTimer) return;
     let n = 0;
     sxTimer = setInterval(async () => {
       if (S.mode === 'app') await pullScience();
       const s = S.sci; if (S.mode === 'app' && s && s.account === 'working' && ++n < 90) return;   // three minutes at most
+      const was = sxOut; sxOut = false;
       clearInterval(sxTimer); sxTimer = 0; if (S.mode !== 'app' || !s) return;
-      if (s.account === 'signed in') toast('Signed in to Kessler@Home', (s.account_name ? s.account_name + '. ' : '') + 'Science stays off until you turn it on.', 7000);
+      if (was) { if (s.account === 'working') toast('Still signing out', 'Look here again in a minute.', 9000, 'calm'); else if (s.account === 'none') toast('Signed out of Kessler@Home', 'GPU science is off.', 6000, 'calm'); else sxOutFailed(s.setup_note); }
+      else if (s.account === 'signed in') toast('Signed in to Kessler@Home', (s.account_name ? s.account_name + '. ' : '') + 'Science stays off until you turn it on.', 7000);
       else if (s.account === 'failed') toast('The sign-in did not work', s.setup_note || 'Try again in a moment.', 9000, 'calm');
     }, 2000);
   }
-  ACT['sx-signout'] = () => openSheet('Sign out of Kessler@Home?', `<p>This PC is detached from Kessler@Home and GPU science is turned off. Your Kessler account itself is not touched.</p><p class="err" id="k-err" role="alert"></p>
+  ACT['sx-signout'] = () => openSheet('Sign out of Kessler@Home?', `<p>This PC is detached from Kessler@Home and GPU science is turned off. Your Kessler account itself is not touched.</p>
     <div class="btns"><button class="btn" data-act="close">Stay signed in</button><button class="btn ink big grow" data-act="sx-signout-now" data-focus>Sign out</button></div>`);
+  const sxOutFailed = why => toast('The sign-out did not finish', dot(cap(why || 'try again in a moment')) + ' GPU science is off.', 12000, 'calm');
+  // the dialog always closes (answer, words, or 15 s without one); how the sign-out ended is said once it is over
   ACT['sx-signout-now'] = async t => { t.disabled = true;
-    try { setSci(await call('science.sign_out')); closeSheet(); toast('Signed out of Kessler@Home', 'GPU science is off.', 6000, 'calm'); if (S.tab === 'science') sciUpd(); else if (S.tab === 'settings') setUpd(); }
-    catch (e) { const m = $('#k-err'); if (m && !coded(e)) m.textContent = dot(cap(e && e.message)); if (t.isConnected) t.disabled = false; } };
+    let r = null, err = null;
+    const slow = new Promise((_, no) => setTimeout(() => { const e = new Error('the wallet is still busy with the science client: you are told how it ends'); e.slow = true; no(e); }, 15000));
+    try { r = await Promise.race([call('science.sign_out'), slow]); } catch (e) { err = e; }
+    if (t.isConnected) closeSheet();
+    if (r) setSci(r);
+    if (err && err.slow) { toast('Still signing out', dot(cap(err.message)), 9000, 'calm'); sxWatch(true); }
+    else if (err) { if (!coded(err)) sxOutFailed(err.message); }
+    else if (r.account === 'working') sxWatch(true);
+    else if (r.account === 'none') toast('Signed out of Kessler@Home', 'GPU science is off.', 6000, 'calm');
+    else sxOutFailed(r.setup_note);
+    if (err && !err.slow && !coded(err)) pullScience().catch(() => {});
+    if (S.tab === 'science') sciUpd(); else if (S.tab === 'settings') setUpd(); };
 
   /* ---------- the link, in the Kessler@Home row of the project list: this wallet's code goes into the Kessler@Home user
      name, the Kessler user ID goes in here. Every word that comes from the wallet (code, user, link_note, errors) is
