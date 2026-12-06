@@ -606,6 +606,9 @@ pub struct Tasks {
     /// Tasks that would compute on the CPU and have not run to their end: (project URL, task name). Only read
     /// from the wallet's own client (empty for a BOINC the person installed).
     pub cpu: Vec<(String, String)>,
+    /// GPU tasks that computed to their end without an error (BOINC's "uploading" or "uploaded"): the name, and
+    /// when BOINC says it finished (seconds since 1970), if it does. Read-only: only counted.
+    pub done: Vec<(String, Option<u64>)>,
 }
 
 /// A task uses a GPU: BOINC names one in its resources ("0.2 CPUs + 1 NVIDIA GPU", also "... GPU (missing)"),
@@ -629,6 +632,13 @@ fn rpc_tasks(xml: &str) -> Tasks {
     for r in blocks(xml, "result") {
         let state = tag(r, "state").and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0);
         if state >= 3 {
+            // computed without an error (4 uploading, 5 uploaded) on the GPU: counted, never touched
+            if (state == 4 || state == 5) && uses_gpu(tag(r, "resources"), tag(r, "plan_class")) {
+                if let Some(name) = tag(r, "name") {
+                    let when = tag(r, "completed_time").and_then(|c| c.trim().parse::<f64>().ok()).filter(|c| *c > 1.0e9).map(|c| c as u64);
+                    t.done.push((unesc(name), when));
+                }
+            }
             continue;
         }
         if uses_gpu(tag(r, "resources"), tag(r, "plan_class")) {
@@ -659,6 +669,11 @@ fn cmd_tasks(out: &str) -> Tasks {
         }
         let executing = field("active_task_state:").as_deref() == Some("executing");
         match field("state:").as_deref() {
+            Some("uploading") | Some("uploaded") => {
+                if let Some(name) = b.lines().find_map(|l| l.trim().strip_prefix("name:").map(|v| unesc(v.trim()))) {
+                    t.done.push((name, None));
+                }
+            }
             _ if executing && !running_seen => running_seen = true,
             Some("downloaded") => t.gpu_ready += 1,
             Some("new") | Some("downloading") => t.gpu_downloading += 1,
@@ -952,9 +967,38 @@ pub struct Watch {
     pub cpu_stuck: bool,
     pub temp_c: Option<u64>,
     pub hot: bool,
+    /// GPU tasks that finished while the wallet watched (seconds since 1970), the last day's only.
+    finished: Vec<u64>,
+    /// Names of finished tasks already looked at, so none is counted twice. Ones with no finish time of BOINC's
+    /// that were already finished at the first look are not counted; ones with a finish time are counted by it.
+    done_seen: std::collections::HashSet<String>,
+    /// The task list has been read at least once.
+    counted: bool,
 }
 
 impl Watch {
+    /// Counts the GPU tasks that finished since the last look. Read-only: it only reads the task list.
+    pub fn note_done(&mut self, t: &Tasks, now: u64) {
+        let first = !self.counted;
+        for (name, when) in &t.done {
+            if self.done_seen.insert(name.clone()) {
+                // BOINC's own finish time when it gives one; else now, except for what was already finished at the first look
+                match when {
+                    Some(w) => self.finished.push(*w),
+                    None if !first => self.finished.push(now),
+                    None => {}
+                }
+            }
+        }
+        self.counted = true;
+        self.finished.retain(|w| now.saturating_sub(*w) <= 86_400);
+    }
+
+    /// Tasks finished in the last `secs` seconds, or None before the task list was ever read.
+    pub fn finished_within(&self, secs: u64, now: u64) -> Option<usize> {
+        self.counted.then(|| self.finished.iter().filter(|w| now.saturating_sub(**w) <= secs).count())
+    }
+
     /// With the wallet's own BOINC, if this build has one.
     pub fn with_bundle(bundle: Option<Bundle>) -> Watch {
         Watch { bundle, ..Watch::default() }
@@ -1231,6 +1275,10 @@ impl Watch {
         }
         let tasks = rpc.tasks().ok();
         self.cpu_guard(&rpc, tasks.as_ref());
+        if let Some(t) = tasks.as_ref() {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            self.note_done(t, now);
+        }
         let t = tasks.unwrap_or_default();
         self.running = t.gpu_running.is_some();
         self.progress = t.gpu_running.flatten();
@@ -1572,6 +1620,36 @@ mod tests {
                    3) -----------\n   name: c\n   state: downloaded\n   active_task_state: EXECUTING\n";
         let t = cmd_tasks(out);
         assert_eq!((t.gpu_running, t.gpu_ready, t.gpu_downloading, t.cpu.len()), (None, 1, 1, 0));
+    }
+
+    #[test]
+    fn finished_gpu_tasks_are_counted_once_and_only_good_ones() {
+        let r = |name: &str, state: u32, extra: &str| {
+            format!("<result><name>{name}</name><state>{state}</state><plan_class>opencl_nvidia</plan_class><resources>1 NVIDIA GPU</resources>{extra}</result>")
+        };
+        let xml = [
+            r("up", 4, ""),
+            r("done", 5, "<completed_time>1800000000</completed_time>"),
+            r("err", 3, ""),
+            r("abort", 6, ""),
+            "<result><name>cpu_done</name><state>5</state></result>".to_string(),
+        ]
+        .concat();
+        let t = rpc_tasks(&format!("<results>{xml}</results>"));
+        assert_eq!(t.done, vec![("up".to_string(), None), ("done".to_string(), Some(1_800_000_000))]);
+        let c = cmd_tasks("1) -----------\n   name: x\n   state: uploaded\n   resources: 1 NVIDIA GPU\n2) -----------\n   name: y\n   state: compute error\n   resources: 1 NVIDIA GPU\n");
+        assert_eq!(c.done, vec![("x".to_string(), None)]);
+        let mut w = Watch::default();
+        assert_eq!(w.finished_within(3600, 1000), None); // never looked
+        let one = |n: &str, when| Tasks { done: vec![(n.to_string(), when)], ..Tasks::default() };
+        w.note_done(&one("old", None), 1000); // finished before the first look: not counted
+        assert_eq!(w.finished_within(3600, 1000), Some(0));
+        w.note_done(&one("old", None), 1100);
+        w.note_done(&one("new", None), 1200);
+        w.note_done(&one("new", None), 1300); // the same task again: once
+        assert_eq!((w.finished_within(3600, 1300), w.finished_within(3600, 1200 + 3601), w.finished_within(86_400, 1200 + 3601)), (Some(1), Some(0), Some(1)));
+        w.note_done(&Tasks::default(), 1200 + 86_401);
+        assert_eq!(w.finished_within(86_400, 1200 + 86_401), Some(0));
     }
 
     #[test]
