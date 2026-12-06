@@ -754,3 +754,22 @@ fn a_node_that_is_no_pool_has_no_report_desk() {
     n.start();
     assert_eq!(report(n.port(), "the wallet froze", "1", "x").0, 404);
 }
+
+#[test]
+fn a_web_page_may_not_post_a_report() {
+    let d = dir("desk-origin");
+    let n = pool_node(&d, NetLimits::default());
+    let (desk, sent) = fake_desk(Some(&hook("discord.com", "123/abc-DEF_9")));
+    n.set_desk(desk);
+    let b = json!({"text": "the wallet froze", "app": "1", "os": "x"}).to_string();
+    let req = format!(
+        "POST /pool/report HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+        b.len()
+    );
+    let mut s = TcpStream::connect(("127.0.0.1", n.port())).unwrap();
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    assert!(out.starts_with("HTTP/1.1 403"), "{out}");
+    assert!(sent.lock().unwrap().is_empty());
+}

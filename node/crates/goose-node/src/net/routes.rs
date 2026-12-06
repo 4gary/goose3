@@ -602,8 +602,12 @@ fn pool_hello(n: &Arc<Node>, req: &Request) -> Ans {
 }
 
 /// A bug report from a wallet, passed on to the maintainer's Discord (see net/desk.rs). The sender's
-/// address is used for the rate limit only; it is not kept and not sent on.
+/// address is kept in memory for up to an hour for the rate limit only; it is never sent or written.
+/// A web page may not post here (the native wallet sends no Origin).
 fn pool_report(n: &Arc<Node>, req: &Request) -> Ans {
+    if req.header("origin").is_some() {
+        return Err(Refused::new("not_allowed", "Origin", 403));
+    }
     let a = body(n, req, &["text", "app", "os"])?;
     let s = |k: &str| a[k].as_str().ok_or_else(|| bad(format!("{k}: text")));
     n.desk().report(s("text")?, s("app")?, s("os")?, &mining::peer_key(&req.addr))?;

@@ -153,7 +153,7 @@ Only on a node started as a pool.
 | `POST /pool/hello` | `addr` (hex 32), `pk` (hex 1,312), `expiry` (time), `sig` (hex 2,420) | `ok`, `session` (text), `extranonce`, `until` (time) |
 | `GET /pool/work?session=<text>` | | `job` (text), `header` (hex 194: the template with this miner's `extranonce` and `nonce` 0), `target` (hex 32), `share_target` (hex 32), `height` |
 | `POST /pool/share` | `session`, `job`, `nonce` | `ok`, `block` (bool: the share was a block that the pool's node took); or `ok` false with `error` |
-| `POST /pool/report` | `text`, `app`, `os` | `ok` (Rust addition, see the report desk below) |
+| `POST /pool/report` | `text`, `app`, `os` | `ok`; or `ok` false with `error` (Rust addition, see the report desk below) |
 
 - `expiry`, `until`, `extranonce`, `height` and `nonce` are numbers of the rulebook:
   decimal strings (§1). `session` and `job` are short texts of lowercase hex digits and
@@ -176,7 +176,7 @@ Only on a node started as a pool.
   and must be a Discord webhook link (host `discord.com` or `discordapp.com`, path of the form `/api/` + `webhooks/<id>/<token>`); with none the desk is
   closed and answers `not_ready` (503, "the report desk is closed"). The answer is `{"ok": true}` at
   once: the message is sent in the background (no mention can fire), and holds the text, `app` and
-  `os` only, never the sender's address. The link is never logged.
+  `os` only, in a code block, with no link preview, cut at 1,900 characters; never the sender's address (the peer key stays in memory up to an hour for the limit only). A report counts toward the limits even if Discord refuses it. A call with an `Origin` header (a web page) is `not_allowed` (403). The pool-wide limit can be used up by many peers: accepted. `text` also holds no invisible format character (bidi overrides, zero-width, U+2028/9). The link is never logged.
 - **Sign-in.** `sig` is an ML-DSA-44 signature of the key whose address is `addr` over
   `CHAIN_ID || ASCII("pool-signin") || u16(len) || ASCII(pool name) || u64(expiry)`, with the
   context `ASCII(NET_ID) || ASCII("/pool")` (01 §4: different from the six contexts of the

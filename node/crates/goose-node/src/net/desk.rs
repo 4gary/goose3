@@ -1,6 +1,7 @@
 //! The pool's report desk (`POST /pool/report`, issue #107): a person's bug report goes on to the
-//! maintainer's Discord channel through a webhook. The pool never keeps or forwards who sent it:
-//! the message holds the text, the app version and the system, nothing else. The webhook link is a
+//! maintainer's Discord channel through a webhook. The sender's peer key stays in memory for up to
+//! an hour for the rate limit only; it is never written or sent on: the message holds the text, the
+//! app version and the system, nothing else. The webhook link is a
 //! secret: it is read once from `GOOSE_REPORT_WEBHOOK`, is never printed or logged, and a link that
 //! is not a Discord webhook closes the desk.
 
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::guard::log;
 use super::wire::{bad, Refused, W};
 
 pub const TEXT_MIN: usize = 5;
@@ -19,7 +21,6 @@ pub const FIELD_MAX: usize = 40;
 pub const PER_PEER: usize = 3;
 pub const PER_POOL: usize = 60;
 const HOUR: Duration = Duration::from_secs(3600);
-const PEERS_MAX: usize = 4096;
 /// Discord refuses a message of 2,000 characters or more
 const CONTENT_MAX: usize = 1900;
 
@@ -66,8 +67,14 @@ impl Desk {
 
     /// The desk of a pool: its link from `GOOSE_REPORT_WEBHOOK` (read once), sent over HTTPS.
     pub fn from_env(lim: super::limits::NetLimits) -> Desk {
-        let url = std::env::var("GOOSE_REPORT_WEBHOOK").ok();
-        Desk::new(url, Arc::new(move |url, msg| post(url, msg, &lim)))
+        let url = std::env::var("GOOSE_REPORT_WEBHOOK").ok().map(|u| u.trim().to_string());
+        let d = Desk::new(url, Arc::new(move |url, msg| post(url, msg, &lim)));
+        if d.is_open() {
+            log::info("report desk open");
+        } else {
+            log::info("report desk closed (link is not a Discord webhook)");
+        }
+        d
     }
 
     pub fn closed() -> Desk {
@@ -92,7 +99,7 @@ impl Desk {
             !q.is_empty()
         });
         let mine = c.peers.get(peer).map_or(0, |q| q.len());
-        if c.all.len() >= PER_POOL || mine >= PER_PEER || (mine == 0 && c.peers.len() >= PEERS_MAX) {
+        if c.all.len() >= PER_POOL || mine >= PER_PEER {
             return Err(Refused::new(
                 "too_many",
                 "the report desk has had enough reports for now, try later",
@@ -113,7 +120,9 @@ impl Desk {
         self.admit(peer, Instant::now())?;
         let send = self.send.clone();
         std::thread::spawn(move || {
-            send(&url, &msg);
+            if !send(&url, &msg) {
+                log::warn("report desk: Discord did not take a report");
+            }
         });
         Ok(())
     }
@@ -126,10 +135,18 @@ pub fn text_ok(s: &str) -> W<String> {
     if !(TEXT_MIN..=TEXT_MAX).contains(&n) {
         return Err(bad(format!("text: {TEXT_MIN} to {TEXT_MAX} characters")));
     }
-    if t.chars().any(|c| c.is_control() && c != '\n') {
+    if t.chars().any(|c| (c.is_control() && c != '\n') || invisible(c)) {
         return Err(bad("text: no control characters"));
     }
     Ok(t.to_string())
+}
+
+/// Format and separator characters: bidi overrides, zero-width marks, U+2028 and U+2029.
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{180e}'
+        | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}'
+        | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
 /// `app` or `os`: up to 40 of letters, digits, space and . _ + -
@@ -146,13 +163,11 @@ pub fn field_ok(s: &str, name: &str) -> W<String> {
 /// The Discord message: no mention can fire (`allowed_mentions` is empty and every `@` is broken),
 /// and the content stays under Discord's bound. Nothing about the sender goes in.
 pub fn message(text: &str, app: &str, os: &str) -> Value {
-    let head = format!("Report from the wallet (app {}, system {}):\n", app, os);
-    let content: String = format!("{head}{text}")
-        .replace('@', "@\u{200b}")
-        .chars()
-        .take(CONTENT_MAX)
-        .collect();
-    json!({"content": content, "allowed_mentions": {"parse": []}})
+    let head = format!("Report from the wallet (app {app}, system {os}):\n```\n");
+    // the text sits in a code block, so no markdown or link acts; its own fences are turned into quotes
+    let room = CONTENT_MAX - head.chars().count() - 4;
+    let body: String = text.replace("```", "\x27\x27\x27").replace('@', "@\u{200b}").chars().take(room).collect();
+    json!({"content": format!("{head}{body}\n```"), "allowed_mentions": {"parse": []}, "flags": 4})
 }
 
 fn post(url: &str, msg: &Value, lim: &super::limits::NetLimits) -> bool {
@@ -189,5 +204,16 @@ mod tests {
         assert!(m["content"].as_str().unwrap().chars().count() <= CONTENT_MAX);
         assert!(!m["content"].as_str().unwrap().contains("@everyone"));
         assert_eq!(m["allowed_mentions"], json!({"parse": []}));
+        assert_eq!(m["flags"], 4);
+        let m = message("a ```bad``` fence", "1", "x");
+        assert_eq!(m["content"].as_str().unwrap().matches("```").count(), 2);
+    }
+
+    #[test]
+    fn invisible_characters_are_refused() {
+        for t in ["abc\u{202e}def", "abc\u{200b}def", "abc\u{2028}def", "abc\u{feff}def"] {
+            assert!(text_ok(t).is_err(), "{t:?}");
+        }
+        assert!(text_ok("plain text\nline two").is_ok());
     }
 }
