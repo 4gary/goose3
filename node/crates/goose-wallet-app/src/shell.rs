@@ -119,12 +119,18 @@ pub fn default_net() -> &'static str {
     }
 }
 
+/// A first start has no pool yet; a wallet whose person chose to mine solo keeps no pool.
+fn no_pool_chosen(data: &std::path::Path) -> bool {
+    let s = crate::store::Settings::load(data);
+    s.pool_url.is_empty() && !s.solo
+}
+
 /// Fills in goosecoin-3's goose pool for a plain start, unless one was given or chosen before.
 fn launch_defaults(cfg: &mut Config) {
     if cfg.net != "goosecoin-3" {
         return;
     }
-    if cfg.pool_url.is_none() && crate::store::Settings::load(&cfg.data).pool_url.is_empty() {
+    if cfg.pool_url.is_none() && no_pool_chosen(&cfg.data) {
         cfg.pool_url = Some(LAUNCH_POOL.into());
     }
 }
@@ -136,7 +142,7 @@ fn test_net_defaults(cfg: &mut Config) {
         return;
     }
     cfg.genesis_time.get_or_insert(TEST_NET_GENESIS);
-    if cfg.pool_url.is_none() && crate::store::Settings::load(&cfg.data).pool_url.is_empty() {
+    if cfg.pool_url.is_none() && no_pool_chosen(&cfg.data) {
         cfg.pool_url = Some(TEST_NET_POOL.into());
     }
 }
@@ -437,4 +443,35 @@ fn run(backend: Arc<Backend>, smoke: bool) -> i32 {
             _ => {}
         }
     })
+}
+
+#[cfg(test)]
+mod pool_default_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_pool_fills_in_on_a_first_start_but_not_after_mining_solo() {
+        let dir = std::env::temp_dir().join(format!("goose-shell-solo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mk = |data: &std::path::Path| Config {
+            edition: None,
+            data: data.to_path_buf(),
+            net: "goosecoin-3-test".into(),
+            test_params: vec![],
+            genesis_time: None,
+            peers: vec![],
+            pool_url: None,
+            allow_private_peers: false,
+        };
+        let mut first = mk(&dir);
+        test_net_defaults(&mut first);
+        assert_eq!(first.pool_url.as_deref(), Some(TEST_NET_POOL));
+        let mut s = crate::store::Settings::load(&dir);
+        s.solo = true;
+        s.save(&dir).unwrap();
+        let mut again = mk(&dir);
+        test_net_defaults(&mut again);
+        assert_eq!(again.pool_url, None);
+    }
 }

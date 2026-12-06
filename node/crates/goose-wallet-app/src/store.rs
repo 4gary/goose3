@@ -20,6 +20,8 @@ pub struct Settings {
     /// The wallet runs its own node (Full) instead of using the goose pool's (light mode).
     pub own_node: bool,
     pub pool_url: String,
+    /// The person chose to mine solo: the default goose pool is not filled in again at the next start.
+    pub solo: bool,
     /// GPU science: the person's own switch, which nothing in the wallet overrides.
     pub gpu_on: bool,
     pub paused_until: u64,
@@ -77,6 +79,7 @@ impl Settings {
             start_mining: v.get("start_mining").and_then(Value::as_bool).unwrap_or(mining_default),
             own_node: v.get("own_node").and_then(Value::as_bool).unwrap_or(false),
             pool_url: v.get("pool_url").and_then(Value::as_str).unwrap_or("").to_string(),
+            solo: v.get("solo").and_then(Value::as_bool).unwrap_or(false),
             gpu_on: v.get("gpu_on").and_then(Value::as_bool).unwrap_or(false),
             paused_until: v.get("paused_until").and_then(Value::as_u64).unwrap_or(0),
             pause_on_battery: v.get("pause_on_battery").and_then(Value::as_bool).unwrap_or(true),
@@ -110,7 +113,7 @@ impl Settings {
         write(
             &dir.join("settings.json"),
             &json!({"threads": self.threads, "proxy": self.proxy, "start_mining": self.start_mining, "own_node": self.own_node,
-                    "pool_url": self.pool_url, "gpu_on": self.gpu_on, "paused_until": self.paused_until,
+                    "pool_url": self.pool_url, "solo": self.solo, "gpu_on": self.gpu_on, "paused_until": self.paused_until,
                     "pause_on_battery": self.pause_on_battery, "temp_limit_c": self.temp_limit_c, "gpu_pct": self.gpu_pct,
                     "science_held": self.science_held, "sci_user": self.sci_user, "fetchers": self.fetchers,
                     "allow_move_to": self.allow_move_to}),
