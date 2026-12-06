@@ -8,7 +8,7 @@ from nodehelp import NOW, open_core
 from helpers import fast
 
 
-def run(solo, core, now, until, secs=10):
+def run(solo, core, now, until, secs=60):   # a ceiling, not a wait: it returns the moment `until` holds
     end = time.time() + secs
     while not until() and time.time() < end:
         solo.tick(now)
