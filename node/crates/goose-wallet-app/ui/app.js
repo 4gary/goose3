@@ -296,7 +296,25 @@
     const [i] = balParts(), box = a.parentElement.clientWidth;
     a.style.fontSize = Math.max(30, Math.min(56, Math.floor((box - 110) / (i.length * .56 + 1.4)))) + 'px';
   }
-  const feedHTML = n => S.items.length ? S.items.slice(0, n).map(a => `<div class="item${a._new ? ' new' : ''}${actNo(a)}"><i style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)}</span></div><div class="r"><span class="amt-s">${actAmt(a)}</span><span class="when">${actAgo(a)}</span></div></div>`).join('')
+  // Mining brings up to three payouts for one block (the block reward, the goose pool, the science vault). They are one
+  // line a block with the total; its breakdown opens under it. A send, or a receipt from another wallet (its id opens the
+  // Explorer), is always its own line.
+  const isPayout = a => a.height != null && (a.kind === 'mined' || a.kind === 'pool' || a.kind === 'vault' || (a.kind === 'received' && !actGo(a) && !a.other));
+  function actEntries(list) {
+    const out = [], at = new Map();
+    for (const a of list) {
+      if (!isPayout(a)) { out.push({ a }); continue; }
+      const h = int(a.height); let g = at.get(h);
+      if (!g) { g = { h, items: [], base: 0n, time: a.time, a: a }; at.set(h, g); out.push(g); }
+      g.items.push(a); g.base += toBase(a.amount_goose); if (int(a.time) > int(g.time)) g.time = a.time;
+    }
+    return out.map(e => e.items && e.items.length === 1 ? { a: e.items[0] } : e);
+  }
+  const payLabel = a => a.kind === 'pool' ? 'Goose pool payout' : a.kind === 'vault' ? 'Science vault release' : 'Block reward';
+  const grpOpen = h => S.actOpen && S.actOpen.has(h);
+  const grpHead = (g, cls, tail) => `<button type="button" class="${cls} grp${grpOpen(g.h) ? ' open' : ''}${g.items.some(x => x._new) ? ' new' : ''}" data-act="act-grp" data-h="${g.h}" aria-expanded="${grpOpen(g.h)}"><i${cls === 'row' ? ' class="dot"' : ''} style="--c:var(--clay)"></i><div class="l"><b>Mining payouts</b><span>in block ${esc(num(g.h))} · ${g.items.length} payouts</span></div>${tail(g)}</button>`;
+  const grpSub = (g, cls) => grpOpen(g.h) ? `<div class="sub">${g.items.map(a => `<div class="${cls}"><i${cls === 'row' ? ' class="dot"' : ''} style="--c:${kindC(a)}"></i><div class="l"><b>${esc(payLabel(a))}</b></div><div class="r">${cls === 'row' ? actAmt(a) + '<span>GOOSE</span>' : `<span class="amt-s">${actAmt(a)}</span><span class="when"></span>`}</div></div>`).join('')}</div>` : '';
+  const feedHTML = n => S.items.length ? actEntries(S.items).slice(0, n).map(e => e.items ? grpHead(e, 'item', g => `<div class="r"><span class="amt-s">+${esc(fmt(fromBase(g.base)))}</span><span class="when">${esc(ago(g.time))}</span></div>`) + grpSub(e, 'item') : (a => `<div class="item${a._new ? ' new' : ''}${actNo(a)}"><i style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)}</span></div><div class="r"><span class="amt-s">${actAmt(a)}</span><span class="when">${actAgo(a)}</span></div></div>`)(e.a)).join('')
     : '<p class="none">Nothing yet. GOOSE you mine, receive or send shows up here.</p>';
   // what mining, the pool and the science vault brought in since local midnight, as far as the activity list goes back
   const earnedToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); const t0 = d.getTime() / 1000;
@@ -341,9 +359,10 @@
   const ACT_F = [['all', 'All'], ['received', 'Received'], ['sent', 'Sent'], ['mined', 'Mined'], ['pool', 'Pool'], ['vault', 'Vault']];
   const actFits = a => S.actF === 'all' || (S.actF === 'received' ? a.kind === 'received' || a.kind === 'closed' : a.kind === S.actF);
   const actFilterHTML = () => `<div class="filt" role="group" aria-label="Show">${ACT_F.map(([k, w]) => `<button type="button" class="fbtn" data-act="act-filter" data-f="${k}" aria-pressed="${S.actF === k}">${w}</button>`).join('')}</div>`;
-  const actRows = () => { const list = S.items.filter(actFits); return list.length ? list.map(a => `<div class="row${actNo(a)}"><i class="dot" style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)} · ${actAgo(a)}</span></div><div class="r">${actAmt(a)}<span>GOOSE</span></div></div>`).join('') : S.items.length ? `<p>No ${esc(ACT_F.find(f => f[0] === S.actF)[1].toLowerCase())} lines yet.</p>` : '<p>Nothing yet. GOOSE you mine, receive or send shows up here.</p>'; };
+  const actRows = () => { const list = S.items.filter(actFits); return list.length ? actEntries(list).map(e => e.items ? grpHead(e, 'row', g => `<div class="r">+${esc(fmt(fromBase(g.base)))}<span>GOOSE · ${esc(ago(g.time))}</span></div>`) + grpSub(e, 'row') : (a => `<div class="row${actNo(a)}"><i class="dot" style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)} · ${actAgo(a)}</span></div><div class="r">${actAmt(a)}<span>GOOSE</span></div></div>`)(e.a)).join('') : S.items.length ? `<p>No ${esc(ACT_F.find(f => f[0] === S.actF)[1].toLowerCase())} lines yet.</p>` : '<p>Nothing yet. GOOSE you mine, receive or send shows up here.</p>'; };
   const ACT = Object.create(null), FORMS = Object.create(null), IN = Object.create(null), CH = Object.create(null);
   ACT.close = closeSheet;
+  ACT['act-grp'] = t => { const h = int(t.dataset.h), o = S.actOpen || (S.actOpen = new Set()); if (!o.delete(h)) o.add(h); const fd = $('#w-feed'); if (fd) { delete fd.dataset.h; fd.innerHTML = feedHTML(30); } if ($('#act-rows')) $('#act-rows').innerHTML = actRows(); const k = document.querySelector(`[data-act="act-grp"][data-h="${h}"]`); if (k) k.focus({ preventScroll: true }); };
   ACT['act-open'] = t => { closeSheet(true); location.hash = t.getAttribute('href').slice(1); };
   ACT.link = async t => { const url = link(t.dataset.link); if (!url) return; try { await call('app.open_link', { url }); toast('Opened in your browser', t.textContent, 4000, 'calm'); } catch (e) { oops(e); } };
   ACT['act-filter'] = t => { S.actF = t.dataset.f; document.querySelectorAll('.filt .fbtn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === S.actF))); $('#act-rows').innerHTML = actRows(); };
