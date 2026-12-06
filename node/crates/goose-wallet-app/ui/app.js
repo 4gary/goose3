@@ -687,49 +687,34 @@
   const setupPill = cls => `<button class="pill sx-setup-pill ${cls}" type="button" data-act="sx-setup" hidden>${A.mark(18)}<span data-b="sx-pill">Kessler set up</span></button>`;
   V.science = () => {
     const s = S.sci || { temp_limit_c: 80 };
+    const tile = (k, key) => `<div class="mt"><p class="eyebrow">${k}</p><div class="mt-v" data-b="${key}">…</div><p class="mt-d" data-b="${key}-d"></p></div>`;
     return head('Science <em>on Kessler@Home</em>', 'He is eating the debris. Kessler keeps score.', setupPill('in-top')) + `<div class="page sx" id="v-science">
       ${setupPill('in-view')}
-      <section class="card key sx-setup" id="sx-setup" aria-labelledby="sx-setup-title" hidden>
-        <div class="sx-setup-head">
-          <div class="sx-setup-name"><p class="eyebrow">Kessler@Home setup</p><h2 class="sx-setup-title" id="sx-setup-title" data-b="sx-stitle">Checking the science client</h2></div>
-          <div class="sx-setup-end"><span class="sx-score" data-b="sx-score"></span><button class="btn sm" type="button" data-act="sx-setup">Account details</button></div>
-        </div>
-        <p class="sx-setup-lede">GPU science runs on Kessler@Home. Its pay reaches this wallet once your Kessler account is linked to it. Setting it up does not turn science on.</p>
-        <ol class="sx-steps" id="sx-steps"></ol>
-        <p class="sx-setup-busy" id="sx-busy" role="status"></p>
+      <section class="card sx-strip" id="sx-setup" aria-label="Kessler@Home setup" hidden>
+        <p class="eyebrow">Kessler@Home setup</p><ol class="sx-dots" id="sx-dots"></ol>
+        <span class="sx-score" data-b="sx-score"></span><button class="btn sm ink" type="button" data-act="sx-finish">Finish setup</button>
       </section>
-      <section class="card sx-hero idle" id="sx-hero" aria-labelledby="sx-head">
-        <div class="sx-stage">
-          <div class="sx-scene" aria-hidden="true">${A.homeScene()}</div>
+      <div class="mv-top">
+        <section class="card sx-hero idle" id="sx-hero" aria-labelledby="sx-head">
+          <div class="sx-scene" id="sxScene" aria-hidden="true">${A.homeScene()}</div>
           <div class="sx-now">
             <p class="eyebrow sx-eye"><i class="sx-live"></i>Right now on this PC's GPU</p>
             <h2 class="sx-head" id="sx-head" data-b="sx-head">Checking the science client</h2>
-            <div class="sx-pct"><span class="sx-pct-n" data-b="sx-pn"></span><span class="sx-pct-u" data-b="sx-pu"></span></div>
-            <div class="sx-eat" id="sx-eatbar" role="progressbar" aria-label="Share of this task eaten" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="sx-eat"></i></div>
             <p class="sx-lede" data-b="sx-lede"></p>
-            <div class="sx-facts" data-b="sx-facts"></div>
           </div>
-        </div>
-        <div class="sx-earn" aria-label="The science vault">
-          <p class="eyebrow">In the science vault for you<span class="src" data-b="src"></span></p>
-          <div class="sx-est"><b data-b="held">…</b><span class="sx-goose">GOOSE</span></div>
-          <p class="sx-when">Set aside for this wallet. It is released after its hold.</p>
-          <dl class="sx-today">
-            <div><dt><i class="sx-sq white"></i>Unlocking for you</dt><dd data-b="drip">–</dd></div>
-            <div><dt><i class="sx-sq acc"></i>Came in this session</dt><dd data-b="sx-ses">–</dd></div>
-          </dl>
-        </div>
-      </section>
-      <section class="card sx-gpu" id="sx-gpu" aria-label="GPU science">
-        <div class="sx-ch">
-          <div><p class="eyebrow">GPU science</p><h3 data-b="sciv">…</h3><p data-b="scis"></p></div>
-          <button class="btn big" id="sci-btn" data-act="sci-toggle" disabled>…</button>
-        </div>
-        <div class="sx-rules">
-          <div class="inset sx-rule"><p class="eyebrow">Pause it for</p><div class="btns" id="sci-pause"></div><p class="mut" data-b="pauses"></p></div>
-          <div class="inset sx-rule"><p class="eyebrow">When on battery</p><label class="sw-t"><input type="checkbox" id="sci-bat" aria-label="Pause science when on battery"><span>Pause science</span></label><p class="mut" data-b="bats"></p></div>
-          <div class="inset sx-rule"><p class="eyebrow">Heat limit <b data-b="tempk"></b></p><input type="range" id="sci-temp" min="60" max="95" step="1" value="${s.temp_limit_c || 80}" aria-label="GPU temperature limit in degrees Celsius" style="--c:var(--mint-d)"><p class="mut" data-b="temps">Pauses above this.</p></div>
-        </div>
+        </section>
+        <section class="card mv-tiles sx-tiles" aria-label="Science numbers">
+          <div class="mt"><p class="eyebrow">This task</p><div class="mt-big"><span data-b="sx-pn"></span><small data-b="sx-pu"></small></div>
+            <div class="sx-eat" id="sx-eatbar" role="progressbar" aria-label="Share of this task done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="sx-eat"></i></div></div>
+          <div class="mt-grid">${tile('GPU temperature', 'sx-temp')}${tile('Tasks finished an hour', 'sx-rate')}${tile('Team 79 place', 'sx-rank')}${tile('Team credit a day', 'sx-tc')}${tile('Science vault for you', 'held')}${tile('Unlocking for you', 'drip')}</div>
+        </section>
+      </div>
+      <p class="sx-nolink" id="sx-nolink" hidden>Your Kessler account is not linked to this wallet, so this work may not be paid. <button class="link" type="button" data-act="sx-finish">Finish setup</button></p>
+      <section class="card sx-gpu" id="sx-gpu" aria-label="GPU science controls">
+        <div class="sx-rule sx-sw"><p class="eyebrow">GPU science</p><h3 data-b="sciv">…</h3><button class="btn" id="sci-btn" data-act="sci-toggle" disabled>…</button></div>
+        <div class="sx-rule"><p class="eyebrow">Pause it for</p><div class="btns" id="sci-pause"></div><p class="mut" data-b="pauses"></p></div>
+        <div class="sx-rule"><p class="eyebrow">When on battery</p><label class="sw-t"><input type="checkbox" id="sci-bat" aria-label="Pause science when on battery"><span>Pause science</span></label><p class="mut" data-b="bats"></p></div>
+        <div class="sx-rule"><p class="eyebrow">Heat limit <b data-b="tempk"></b></p><input type="range" id="sci-temp" min="60" max="95" step="1" value="${s.temp_limit_c || 80}" aria-label="GPU temperature limit in degrees Celsius" style="--c:var(--mint-d)"><p class="mut" data-b="temps">Pauses above this.</p></div>
       </section>
       <section class="card sx-proj" aria-labelledby="sx-proj-h">
         <div class="sx-ch">
@@ -747,7 +732,7 @@
       </section>
     </div>`;
   };
-  // the setup card's title, score, steps and busy line: the Science tab and Settings both show it. Returns whether anything is left to do.
+  // the setup card's title, score, steps and busy line, on Settings (the Science tab has a strip of dots). Returns whether anything is left to do.
   function setupPaint(s) {
     const items = setupItems(s), done = items.filter(i => i.ok === true).length, left = items.filter(i => i.ok === false).length, busy = s.account === 'working';
     put('sx-stitle', left > 0 ? `${left} ${left === 1 ? 'step' : 'steps'} left to set up Kessler@Home` : busy ? 'Signing in to Kessler@Home' : 'Kessler@Home is set up'); put('sx-score', `${done} of ${items.length} done`);
@@ -758,20 +743,27 @@
   function sciUpd() {
     const hero = $('#sx-hero'), s = S.sci; if (S.tab !== 'science' || !hero || !s) return;
     const st = sciState(s), p = sciProg(), down = s.boinc !== 'connected', pct = p != null ? (p * 100).toFixed(1) : '', bal = S.bal || {};
-    // the setup card (only while something is left to do), the pill (once it is done) and the open setup sheet
-    const need = setupPaint(s);
-    $('#sx-setup').hidden = !need; $('#sx-gpu').classList.toggle('key', !need);
+    // the setup strip (only while something is left to do), the pill (once it is done) and the open setup sheet
+    const items = setupItems(s), left = items.filter(i => i.ok === false).length, need = left > 0 || s.account === 'working';
+    $('#sx-setup').hidden = !need; put('sx-score', `${items.filter(i => i.ok === true).length} of ${items.length} done`);
+    swap($('#sx-dots'), items.map((it, i) => `<li class="${it.ok === true ? 'ok' : it.ok === null ? 'info' : 'todo'}"><i></i>${esc(['Client', 'Account', 'Team ' + s.team, 'Linked'][i])}<span class="vh">${it.ok === true ? ', done' : it.ok === false ? ', to do' : ''}</span></li>`).join(''));
     $$('.sx-setup-pill').forEach(b => { b.hidden = need; }); put('sx-pill', s.account_name ? `Kessler set up · ${s.account_name}` : lkUser(s) && lkState(s) === 'linked' ? `Kessler set up · user ${lkUser(s)}` : 'Kessler set up');
+    $('#sx-nolink').hidden = lkState(s) === 'linked';
     sxSheetPaint();
-    // the mint band
+    // the hero and the tiles: what the GPU does now, the team, the science vault
     hero.classList.toggle('idle', p == null); hero.classList.toggle('running', st === 'run'); hero.classList.toggle('warn', st === 'idle' && down);
     put('sx-head', st === 'run' ? 'Simulating orbital debris' : st === 'idle' ? (down ? cap(s.boinc) : 'No task on the GPU right now') : st === 'paused' ? ('GPU science is paused ' + sciUntil(s)).trim() : 'GPU science is off');
-    put('sx-pn', pct); put('sx-pu', p != null ? '% eaten' : { run: 'Running', idle: 'Waiting', paused: 'Paused', off: 'Off' }[st]);
+    put('sx-pn', p != null ? pct : { run: 'Running', idle: 'Waiting', paused: 'Paused', off: 'Off' }[st]); put('sx-pu', p != null ? '% done' : '');
     $('#sx-eat').style.width = p != null ? pct + '%' : '0'; $('#sx-eatbar').setAttribute('aria-valuenow', p != null ? String(Math.round(p * 100)) : '0');
     put('sx-lede', st === 'run' ? 'Your GPU is simulating collision cascades of orbital debris in low Earth orbit (Kessler syndrome) for Kessler@Home.'
       : st === 'idle' ? (sciSub(s) || 'Kessler sends new work when it has some.') : st === 'paused' ? 'When the time is up, science stays off until you turn it on.' : 'It stays off until you turn it on. Nothing starts it but you.');
-    put('sx-facts', [s.temp_c != null ? `GPU ${s.temp_c} °C` : '', s.on_battery == null ? '' : s.on_battery ? 'on battery' : 'plugged in', `the GOOSECOIN team (team ${s.team})`].filter(Boolean).join(' · '));
-    put('src', srcWords() ? ' · ' + srcWords() : ''); put('held', S.bal ? fmt(bal.held_goose) : '…'); put('drip', S.bal ? fmt(bal.dripping_goose) : '–'); put('sx-ses', '+' + fmt(fromBase(SES.earned), 4, 4));
+    put('sx-temp', s.temp_c != null ? s.temp_c + ' °C' : '–'); put('sx-temp-d', `pauses above ${s.temp_limit_c} °C` + (s.on_battery == null ? '' : s.on_battery ? ' · on battery' : ' · plugged in'));
+    swap($('[data-b="sx-rate"]'), '<span class="soon">COMING</span>'); put('sx-rate-d', 'the wallet does not count them yet');
+    const t = S.team && S.team.ready ? S.team : null;
+    put('sx-rank', t ? '#' + num(t.rank) : '–'); put('sx-rank-d', t ? `of ${num(t.teams)} teams, by total credit` : S.teamErr ? 'the goose pool is not answering' : 'the goose pool has not read it yet');
+    put('sx-tc', t ? num(Math.round(t.recent_credit)) : '–'); put('sx-tc-d', t ? 'recent average, the whole team' : '');
+    put('held', S.bal ? fmt(bal.held_goose) : '…'); put('held-d', 'GOOSE, released after its hold' + (srcWords() ? ' · ' + srcWords() : ''));
+    put('drip', S.bal ? fmt(bal.dripping_goose) : '–'); put('drip-d', 'GOOSE, a little more every block');
     // the switch, the pause, battery and heat
     put('sciv', { run: 'On, running now', idle: 'On, no task right now', paused: ('Paused ' + sciUntil(s)).trim(), off: 'Off' }[st]);
     put('scis', { run: 'A science task is on the GPU.', idle: down ? dot(cap(s.boinc)) : 'No science task is on the GPU now.', paused: 'After the pause it stays off until you turn it on.', off: 'Nothing starts it but you.' }[st]);
@@ -809,7 +801,11 @@
   CH['sci-bat'] = t => { if (S.sci) sciSet({ pause_on_battery: t.checked }); else t.checked = !t.checked; };
   const sendTemp = debounce(v => sciSet({ temp_limit_c: v }), 350);
   IN['sci-temp'] = t => { if (!S.sci) return; t.style.setProperty('--p', ((+t.value - 60) / 35 * 100) + '%'); put('tempk', t.value + ' °C'); sendTemp(+t.value); S.sci.temp_limit_c = +t.value; sciUpd(); };
-  WIRE.science = () => { sciUpd(); if (SX.goLink) { SX.goLink = false; requestAnimationFrame(() => ACT['sx-golink']()); } pullScience().then(() => { if (S.sci && S.sci.account === 'working') sxWatch(); }); if (!S.bal) pullWallet(); every(pullScience, 15000); };
+  // team 79's place, as the goose pool read it (pool.team): once every 5 minutes while the Science tab is open
+  async function pullTeam() { try { S.team = await call('pool.team'); S.teamErr = false; } catch (e) { S.teamErr = true; } S.teamAt = Date.now(); sciUpd(); }
+  // "Finish setup": the setup steps live in Settings
+  ACT['sx-finish'] = () => { SX.goSetup = true; location.hash = 'settings'; };
+  WIRE.science = () => { sciUpd(); if (!S.teamAt || Date.now() - S.teamAt > 60000) pullTeam(); every(pullTeam, 300000); if (SX.goLink) { SX.goLink = false; requestAnimationFrame(() => ACT['sx-golink']()); } pullScience().then(() => { if (S.sci && S.sci.account === 'working') sxWatch(); }); if (!S.bal) pullWallet(); every(pullScience, 15000); };
 
   /* ---- the setup sheet (the pill and "Account details" open it) and the Kessler@Home sign-in.
      The sign-in is only for the BOINC that comes with the wallet. The email and the password go to science.sign_in
@@ -1438,7 +1434,7 @@
     try { S.settings = tidySettings(await call('settings.set', { proxy: v })); setUpd(); m.textContent = S.settings.proxy ? 'Saved. Traffic goes through it.' : 'Saved. No proxy.'; }
     catch (e) { m.className = 'mut bad'; m.textContent = e.message; } };
   // update.check is asked once each time Settings opens (the wallet itself allows one look at the log a minute)
-  WIRE.settings = came => { if (!NODE.busy && Date.now() - (NODE.at || 0) > 60000) NODE.err = ''; setUpd(); pullSettings(); pullScience();
+  WIRE.settings = came => { if (SX.goSetup) { SX.goSetup = false; requestAnimationFrame(() => { const h = $('#sx-setup-title'); if (h) h.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); }); } if (!NODE.busy && Date.now() - (NODE.at || 0) > 60000) NODE.err = ''; setUpd(); pullSettings(); pullScience();
     if (came) UP.err = ''; if (came || !S.up) upCheck(true); every(upTick, 5000); every(pullScience, 20000);
     const adv = $('#st-adv'); adv.addEventListener('toggle', () => { ST.adv = adv.open; });
     if (ST.goUp) { ST.goUp = false; after(() => into($('#set-up')), 80); } };
