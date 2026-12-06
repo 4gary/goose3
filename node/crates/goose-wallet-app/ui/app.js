@@ -78,6 +78,11 @@
     const html = `<b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}`; if (t.el.dataset.h !== html) { t.el.dataset.h = html; t.el.innerHTML = html; }
     clearTimeout(t.timer); Object.assign(t, tally); t.timer = setTimeout(() => dropToast(t, true), ms); placeToasts();
   }
+  // payouts from mining, the goose pool and the science vault (a receipt with no sender and no send id is the block reward) only pop a toast when the person asked for it in Settings
+  const mtoasts = () => !!(S.settings && S.settings.mining_toasts);
+  const QUIET = new Set(['pool', 'vault', 'rpay']);
+  // a receipt with no sender counts as the block reward only when the same block also paid the pool or the vault; otherwise it may be a real receipt and keeps its toast
+  const isPay = (a, items) => a.kind === 'received' && !actGo(a) && !a.other && a.height != null && items.some(x => (x.kind === 'pool' || x.kind === 'vault') && x.height != null && int(x.height) === int(a.height));
   // GOOSE that came in: one toast for each kind. More of the same kind while it shows is counted into it.
   const MANY = new Map([['received', n => `Received ${n} times`], ['pool', n => `${n} goose pool payouts`], ['vault', n => `${n} science vault releases`]]);
   function gotToast(kind, n, base, one) {
@@ -87,6 +92,7 @@
   // a block this wallet found: the mining news counts it and the activity brings its GOOSE. Both go into one toast.
   const MINED = { found: 0, got: 0, base: 0n, at: 0 };
   function minedToast(found, got, base) {
+    if (!mtoasts()) return;
     if (Date.now() - MINED.at > 20000) Object.assign(MINED, { found: 0, got: 0, base: 0n });
     const was = Math.max(MINED.found, MINED.got); MINED.found += found; MINED.got += got; MINED.base += base; MINED.at = Date.now();
     const n = Math.max(MINED.found, MINED.got); if (n === was && !liveToast('mined')) return;   // this block was told already
@@ -168,7 +174,7 @@
   /* ---------- pulling data ---------- */
   // what comes from the wallet is made into plain numbers once, here, before any screen uses it
   const tidyMining = m => Object.assign({}, m, { on: !!m.on, threads: int(m.threads), max_threads: Math.max(1, int(m.max_threads)), hashrate: Number(m.hashrate) || 0, shares: int(m.shares), blocks: int(m.blocks), state: String(m.state || '') });
-  const tidySettings = s => Object.assign({}, s, { threads: int(s.threads), max_threads: Math.max(1, int(s.max_threads)), proxy: String(s.proxy || ''), start_mining: !!s.start_mining, own_node: !!s.own_node });
+  const tidySettings = s => Object.assign({}, s, { threads: int(s.threads), max_threads: Math.max(1, int(s.max_threads)), proxy: String(s.proxy || ''), start_mining: !!s.start_mining, mining_toasts: !!s.mining_toasts, own_node: !!s.own_node });
   const tidyScience = s => Object.assign({}, s, { temp_limit_c: int(s.temp_limit_c) || 80, gpu_pct: Math.max(30, Math.min(100, int(s.gpu_pct) || 100)), team: s.team == null ? 79 : int(s.team), paused_until: s.paused_until == null ? null : int(s.paused_until),
     temp_c: s.temp_c == null || !Number.isFinite(Number(s.temp_c)) ? null : Math.round(Number(s.temp_c)), boinc: String(s.boinc == null ? 'connected' : s.boinc).slice(0, 90),
     link: LINKS.includes(s.link) ? s.link : s.linked ? 'linked' : 'none', user: s.user == null || s.user === '' ? null : String(s.user).slice(0, 20),
@@ -197,10 +203,10 @@
       const k = itemKey(a);
       if (a.id && a.status === 'on its way') S.pend.add(a.id);
       else if (a.id && S.pend.has(a.id)) { S.pend.delete(a.id); if (/^in block/.test(a.status)) onLanded({ id: a.id, height: a.height }, a); else if (/^refused/.test(a.status)) onRefused({ id: a.id, code: (/\(([^)]*)\)/.exec(a.status) || [])[1] }, a); }
-      if (!first && !seen.has(k) && a.kind !== 'sent') { const g = got.get(a.kind) || { n: 0, base: 0n, one: actLabel(a), h: null }; g.n++; if (a.height != null) g.h = int(a.height); g.base += toBase(a.amount_goose); got.set(a.kind, g); a._new = true; }
+      if (!first && !seen.has(k) && a.kind !== 'sent') { const gk = a.kind === 'received' && isPay(a, items) ? 'rpay' : a.kind, g = got.get(gk) || { n: 0, base: 0n, one: actLabel(a), h: null }; g.n++; if (a.height != null) g.h = int(a.height); g.base += toBase(a.amount_goose); got.set(gk, g); a._new = true; }
       seen.add(k);
     }
-    got.forEach((g, kind) => { if (kind === 'mined') minedToast(0, g.n, g.base); else gotToast(kind, g.n, g.base, g.one); if (PAYK.has(kind)) paidIn(kind, g); if (kind === 'vault') sxCallout(g); });
+    got.forEach((g, kind) => { if (kind === 'mined') minedToast(0, g.n, g.base); else if (mtoasts() || !QUIET.has(kind)) gotToast(kind, g.n, g.base, g.one); if (PAYK.has(kind)) paidIn(kind, g); if (kind === 'vault') sxCallout(g); });
     S.seen = seen; S.items = items;
   }
   function onLanded(l, item) {
@@ -1356,6 +1362,7 @@
           <div class="st-cols">
             <section class="st-blk" aria-labelledby="st-fx-h"><h3 id="st-fx-h">Start-up</h3>
               ${sw('st-start', 'Start mining when the wallet opens', s.start_mining)}
+              ${sw('st-mtoast', 'Show a pop-up for each mining payout', s.mining_toasts)}
               ${RM ? '<p class="st-note">This PC asks apps to reduce motion, so the wallet stays still.</p>' : ''}
             </section>
             <section class="st-blk" aria-labelledby="st-px-h"><h3 id="st-px-h">Proxy <span class="pill" id="st-px-pill" style="--d:var(--faint)"><i></i><span data-b="st-px-n">…</span></span></h3>
@@ -1491,7 +1498,7 @@
     paintChecks();
     if (sc) { setupPaint(sc); sxSheetPaint(); }
     if (!s) return;
-    $('#st-start').checked = !!s.start_mining;
+    $('#st-start').checked = !!s.start_mining; $('#st-mtoast').checked = !!s.mining_toasts;
     const px = $('#st-proxy'); if (document.activeElement !== px) px.value = s.proxy || '';
     put('st-px-n', s.proxy ? 'Proxy on' : 'No proxy'); $('#st-px-pill').style.setProperty('--d', s.proxy ? 'var(--mint-d)' : 'var(--faint)');
     const own = NODE.busy ? NODE.want : s.own_node, nc = $('#st-node-cell'), nb = $('#st-node');
@@ -1530,6 +1537,7 @@
     if (S.tab === 'settings') setUpd(); else if (!$('.sheet')) show();   // Settings patches itself, so the switch keeps its place
   };
   CH['st-start'] = t => setSet({ start_mining: t.checked });
+  CH['st-mtoast'] = t => setSet({ mining_toasts: t.checked });
   FORMS.proxy = async () => { const m = $('#st-proxy-msg'), v = $('#st-proxy').value.trim(); m.className = 'mut'; m.textContent = 'Saving…';
     try { S.settings = tidySettings(await call('settings.set', { proxy: v })); setUpd(); m.textContent = S.settings.proxy ? 'Saved. Traffic goes through it.' : 'Saved. No proxy.'; }
     catch (e) { m.className = 'mut bad'; m.textContent = e.message; } };
