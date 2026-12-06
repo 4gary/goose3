@@ -1320,6 +1320,8 @@
           : `<div class="st-box"><p class="eyebrow">Wallet password</p><p class="st-sub">This wallet has no password, so anyone using this PC can send your GOOSE and read your recovery words. A password is chosen when a wallet is made, and this one was made without one.</p></div>`}
           <div class="st-box"><p class="eyebrow">Quit</p><p class="st-sub">Quitting stops mining, GPU science in BOINC (for every project on this PC) and the wallet’s own node. Nothing keeps running behind your back.</p>
             <div class="btns"><button class="btn" type="button" data-act="quit">Quit wallet</button></div></div>
+          <div class="st-box"><p class="eyebrow">Report a bug</p><p class="st-sub">Tell the team what went wrong. It goes to your goose pool.</p>
+            <div class="btns"><button class="btn" type="button" data-act="report">Report a bug</button></div></div>
         </section>
         <div class="st-side">
           <section class="card st-upcard" id="set-up" aria-label="Updates">${upCard()}</section>
@@ -1518,6 +1520,21 @@
   ACT.lock = async () => { try { await call('wallet.lock'); S.info = await call('app.info'); route(); } catch (e) { oops(e); } };
   ACT.quit = () => openSheet('Quit the wallet?', `<p>Quitting stops mining, GPU science in BOINC (for every project on this PC) and the wallet's own node. Then the window closes. Nothing keeps running behind your back.</p><p>Your GOOSE stays where it is, on the chain.</p><p class="err" id="q-err" role="alert"></p><div style="display:flex;gap:10px"><button class="btn" data-act="close">Stay</button><button class="btn ink big" style="flex:1" data-act="quit-now" data-focus>Quit wallet</button></div>`);
   ACT['quit-now'] = async t => { t.disabled = true; t.textContent = 'Stopping everything…'; try { await call('app.quit'); sheetBody('<p>Everything is stopped. You can close this window.</p>'); } catch (e) { const m = $('#q-err'); if (m) m.textContent = e.message; t.disabled = false; t.textContent = 'Quit wallet'; } };
+  /* Report a bug (report.send): the typed text only; the wallet adds its version and system, nothing else. */
+  ACT.report = () => openSheet('Report a bug', `<form data-form="report" novalidate><p>What went wrong? Say what you did and what you saw.</p>
+    <label class="lab" for="r-text">Your report</label><textarea class="field" id="r-text" rows="6" ${FIELD_OFF}></textarea>
+    <p class="mut" id="r-n">0 / 1000</p>
+    <p class="mut">Sent to your goose pool and read by the team. Do not paste keys, passwords or secret words.</p>
+    <p class="err" id="r-err" role="alert">${REPORT.solo() ? 'Reports go through your goose pool.' : ''}</p>
+    <div style="display:flex;gap:10px"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn go big" id="r-go" style="flex:1" disabled>Send</button></div></form>`);
+  // lengths count characters (code points) of the trimmed text, as the desk does; a long paste is never cut, Send waits
+  const REPORT = { solo: () => !!S.mining && S.mining.mode === 'alone', n: v => [...v.trim()].length };
+  IN['r-text'] = t => { const n = REPORT.n(t.value), long = n > 1000; $('#r-go').disabled = n < 5 || long || REPORT.solo();
+    $('#r-n').textContent = n + ' / 1000' + (long ? '. Too long: shorten it to send.' : ''); $('#r-err').textContent = REPORT.solo() ? 'Reports go through your goose pool.' : ''; };
+  FORMS.report = async f => { const inp = $('#r-text'), btn = $('#r-go'); if (btn.disabled) return; btn.disabled = inp.readOnly = true; btn.textContent = 'Sending…';
+    try { await call('report.send', { text: inp.value }); if (!f.isConnected) return;
+      sheetBody('<p class="center" role="status"><b>Sent.</b> Thank you. The team will read it.</p><div class="btns" style="justify-content:center"><button class="btn go big" data-act="close" data-focus>Done</button></div>'); const d = $('.sheet [data-focus]'); if (d) d.focus(); }
+    catch (e) { if (!f.isConnected) return; $('#r-err').textContent = 'Not sent: ' + dot(e && e.message); btn.disabled = inp.readOnly = false; btn.textContent = 'Send'; inp.focus(); } };
   /* the 24 words again, behind the password. Shown only in this sheet; wiped when it closes. */
   const wordsOL = w => `<ol class="words">${w.map(x => `<li><span>${esc(x)}</span></li>`).join('')}</ol>`;
   const warnUL = w => Array.isArray(w) && w.length ? `<ul class="warn">${w.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';

@@ -57,6 +57,12 @@ be unlocked first), "no_wallet" (there is none yet), or null.
 "locked"). A password or passphrase that is empty is refused with a plain error: the screen sends null
 for "none".
 
+### Bug reports (issue #107)
+
+| name | args | answer |
+|---|---|---|
+| `report.send` | `text` (5 to 1,000 characters, counted as characters and after trimming; a tab becomes a space and a soft hyphen is dropped; no other control or invisible characters, which the desk refuses) | nothing. Sends one report to this wallet's own goose pool (`POST /pool/report`, no `Origin`). The pool gets `text`, `app` (the wallet's version) and `os` ("Windows", "Linux" or "macOS"), never the address, keys, balance or settings. Needs no wallet and no unlock. Errors in words: no goose pool ("Reports go through your goose pool."), desk closed (503), busy (any 429: "The report desk is busy. Try again later."), a pool without a desk (404), a refused text (400 `bad_request`: "The text has characters the desk does not take."), no answer. The screens say: do not paste keys, passwords or secret words; they never cut a long text, Send waits |
+
 ### Signed messages (proof that this wallet holds its address; node/docs/SIGNED-MESSAGES.md)
 
 | name | args | answer |
