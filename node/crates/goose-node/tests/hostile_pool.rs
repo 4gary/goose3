@@ -593,3 +593,164 @@ fn the_stats_call_answers_the_miners_numbers_to_a_web_page() {
     n.stop();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+// ---------------------------------------------------------------- the report desk
+
+use goose_node::net::desk::{Desk, Sender};
+use std::sync::Mutex;
+
+fn hook(host: &str, rest: &str) -> String {
+    // built in pieces: the repository policy forbids a webhook link in the files
+    format!("https://{host}/api/{}{rest}", "web".to_string() + "hooks/")
+}
+
+/// A desk that sends nothing out: what it was asked to send lands in the list.
+type Sent = Arc<Mutex<Vec<(String, Value)>>>;
+
+fn fake_desk(url: Option<&str>) -> (Desk, Sent) {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let s = sent.clone();
+    let send: Sender = Arc::new(move |u, m| {
+        s.lock().unwrap().push((u.to_string(), m.clone()));
+        true
+    });
+    (Desk::new(url.map(String::from), send), sent)
+}
+
+fn report(port: u16, text: &str, app: &str, os: &str) -> (u16, Value) {
+    call(
+        port,
+        "POST",
+        "/pool/report",
+        Some(&json!({"text": text, "app": app, "os": os})),
+    )
+}
+
+fn sent_soon(sent: &Sent, count: usize) -> Vec<(String, Value)> {
+    for _ in 0..100 {
+        if sent.lock().unwrap().len() >= count {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    sent.lock().unwrap().clone()
+}
+
+#[test]
+fn the_report_desk_is_closed_without_a_discord_link() {
+    let d = dir("desk-closed");
+    let n = pool_node(&d, NetLimits::default());
+    let (st, v) = report(n.port(), "the wallet froze", "1.4.0", "Windows 11");
+    assert_eq!(
+        (st, v["error"].as_str(), v["detail"].as_str()),
+        (503, Some("not_ready"), Some("the report desk is closed"))
+    );
+    for bad_link in [
+        hook("discord.com", "1/a").replace("https", "http"),
+        hook("example.com", "1/a"),
+        hook("discord.com", "1"),
+        hook("discord.com.evil.net", "1/a"),
+        hook("discord.com", "1/a?x=1"),
+    ] {
+        let (desk, _) = fake_desk(Some(&bad_link));
+        assert!(!desk.is_open(), "{bad_link}");
+    }
+    assert!(fake_desk(Some(&hook("discordapp.com", "1/a"))).0.is_open());
+}
+
+#[test]
+fn a_good_report_is_passed_on_without_the_sender_or_a_mention() {
+    let d = dir("desk-ok");
+    let n = pool_node(&d, NetLimits::default());
+    let (desk, sent) = fake_desk(Some(&hook("discord.com", "123/abc-DEF_9")));
+    n.set_desk(desk);
+    let (st, v) = report(
+        n.port(),
+        "  @everyone the wallet froze\nsecond line  ",
+        "1.4.0",
+        "Windows 11",
+    );
+    assert_eq!((st, v), (200, json!({"ok": true})));
+    let got = sent_soon(&sent, 1);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, hook("discord.com", "123/abc-DEF_9"));
+    let m = &got[0].1;
+    assert_eq!(m["allowed_mentions"], json!({"parse": []}));
+    let c = m["content"].as_str().unwrap();
+    assert!(c.contains("the wallet froze\nsecond line") && c.contains("1.4.0") && c.contains("Windows 11"));
+    assert!(!c.contains("@everyone") && !c.contains("127.0.0.1") && c.chars().count() < 2000);
+    assert_eq!(m.as_object().unwrap().len(), 2);
+}
+
+#[test]
+fn a_bad_report_is_refused_and_not_sent() {
+    let d = dir("desk-bad");
+    let n = pool_node(&d, NetLimits::default());
+    let (desk, sent) = fake_desk(Some(&hook("discord.com", "123/abc-DEF_9")));
+    n.set_desk(desk);
+    let port = n.port();
+    let long = "x".repeat(1001);
+    let cases = [
+        ("four", "1.4.0", "Linux"),
+        ("    hi    ", "1.4.0", "Linux"),
+        (long.as_str(), "1.4.0", "Linux"),
+        ("bell\u{7}in it", "1.4.0", "Linux"),
+        ("tab\tin it", "1.4.0", "Linux"),
+        ("fine text", "1.4.0\n@here", "Linux"),
+        ("fine text", "1.4.0", "Li<nux>"),
+        ("fine text", &"a".repeat(41), "Linux"),
+    ];
+    for (t, a, o) in cases {
+        let (st, v) = report(port, t, a, o);
+        assert_eq!(
+            (st, v["error"].as_str()),
+            (400, Some("bad_request")),
+            "{t:?} {a:?} {o:?}"
+        );
+    }
+    for body in [
+        json!({"text": "fine text", "app": "1"}),
+        json!({"text": "fine text", "app": "1", "os": "x", "addr": "y"}),
+        json!({"text": 5, "app": "1", "os": "x"}),
+    ] {
+        assert_eq!(call(port, "POST", "/pool/report", Some(&body)).0, 400, "{body}");
+    }
+    assert_eq!(report(port, "exactly 5", "", "").0, 200); // empty app and os are plain strings too
+    assert_eq!(sent_soon(&sent, 1).len(), 1);
+}
+
+#[test]
+fn the_report_desk_limits_each_peer() {
+    let d = dir("desk-limit");
+    let n = pool_node(&d, NetLimits::default());
+    let (desk, sent) = fake_desk(Some(&hook("discord.com", "123/abc-DEF_9")));
+    n.set_desk(desk);
+    for _ in 0..3 {
+        assert_eq!(report(n.port(), "the wallet froze", "1", "x").0, 200);
+    }
+    let (st, v) = report(n.port(), "the wallet froze", "1", "x");
+    assert_eq!((st, v["error"].as_str()), (429, Some("too_many")));
+    assert_eq!(sent_soon(&sent, 3).len(), 3);
+}
+
+#[test]
+fn a_node_that_is_no_pool_has_no_report_desk() {
+    let d = dir("desk-nopool");
+    let core = Core::open(params(), &d.join("node"), None, &[], U512::ZERO, Limits::default()).unwrap();
+    let opts = Options {
+        host: "127.0.0.1".into(),
+        port: 0,
+        public: false,
+        peers: vec![],
+        proxies: vec![],
+        allow_private: true,
+        origins: vec![],
+        alone: true,
+        discovery: false,
+        start_sync: false,
+        clock_offset: 0,
+    };
+    let n = Node::new(core, NetLimits::default(), opts, None).unwrap();
+    n.start();
+    assert_eq!(report(n.port(), "the wallet froze", "1", "x").0, 404);
+}

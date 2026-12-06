@@ -378,6 +378,14 @@ pub fn fetch(
     Ok((status, p.obj, sa))
 }
 
+/// A POST of a JSON object whose answer only matters by its HTTP status (a Discord webhook answers 204
+/// with no body, which [`fetch`] refuses). Same proxy, TLS and bounds as [`fetch`]; the body of the
+/// answer is read within a small bound and dropped.
+pub fn post_json_status(scheme: &str, host: &str, port: u16, target: &str, obj: &Value, lim: &NetLimits) -> P<u16> {
+    let (status, _, _, _) = exchange(scheme, host, port, "POST", target, Some(obj), "*/*", 65536, true, false, lim, None)?;
+    Ok(status)
+}
+
 /// [`fetch`] for an answer with lists of hex texts (headers, blocks, ids), which are read straight
 /// into bytes as the answer is parsed.
 #[allow(clippy::too_many_arguments)]

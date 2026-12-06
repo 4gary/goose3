@@ -601,6 +601,15 @@ fn pool_hello(n: &Arc<Node>, req: &Request) -> Ans {
     mining::pool_hello(n, &a, &req.addr)
 }
 
+/// A bug report from a wallet, passed on to the maintainer's Discord (see net/desk.rs). The sender's
+/// address is used for the rate limit only; it is not kept and not sent on.
+fn pool_report(n: &Arc<Node>, req: &Request) -> Ans {
+    let a = body(n, req, &["text", "app", "os"])?;
+    let s = |k: &str| a[k].as_str().ok_or_else(|| bad(format!("{k}: text")));
+    n.desk().report(s("text")?, s("app")?, s("os")?, &mining::peer_key(&req.addr))?;
+    Ok((200, json!({"ok": true})))
+}
+
 /// The pool's name, which a wallet signs into its sign-in (a Rust addition to INTERFACE §4: a
 /// wallet without a node of its own learns the name here).
 fn pool_info(n: &Arc<Node>, req: &Request) -> Ans {
@@ -715,6 +724,7 @@ pub fn all(l: &NetLimits) -> Vec<Route> {
             x
         },
         pool(r("POST", "/pool/hello", pool_hello, l.body_small)),
+        pool(r("POST", "/pool/report", pool_report, l.body_small)),
         pool(r("GET", "/pool/work", pool_work, 0)),
         pool(r("POST", "/pool/share", pool_share, l.body_small)),
     ];
