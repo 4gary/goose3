@@ -85,7 +85,8 @@ fn write_password_with(dir: &Path, pw: &str, remove: impl Fn(&Path) -> std::io::
     }
     let mut f = match o.open(&path) {
         Ok(f) => f,
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => over_old(&path).map_err(|e2| {
+        // Windows: a file whose remove is still waiting on a program that has it open answers "access denied"
+        Err(e) if e.kind() == ErrorKind::AlreadyExists || (gone.is_some() && e.kind() == ErrorKind::PermissionDenied) => over_old(&path).map_err(|e2| {
             let why = gone.as_ref().map(|g| format!(" ({g})")).unwrap_or_default();
             words(&format!("the old one could not be removed{why} or written over ({e2})"))
         })?,
