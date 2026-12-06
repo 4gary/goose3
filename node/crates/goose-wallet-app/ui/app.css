@@ -1167,10 +1167,10 @@ body.in-app #toasts{bottom:calc(26px + var(--rb,0px))}
 .item .act-go:focus-visible{outline-offset:-2px}
 
 /* one line a block for mining payouts; its breakdown opens under it */
-button.grp{width:100%;font:inherit;color:inherit;text-align:left;background:none;border:0;border-top:2px solid var(--line);cursor:pointer}
+button.grp{display:flex;width:100%;font:inherit;color:inherit;text-align:left;background:none;border:0;border-top:2px solid var(--line);cursor:pointer}
 .feed button.grp:first-child{border-top:0}
-button.grp .l>span::after{content:" ▾";opacity:.6}
-button.grp.open .l>span::after{content:" ▴"}
+button.grp .l>span::after{content:" ▾" / "";opacity:.6}
+button.grp.open .l>span::after{content:" ▴" / ""}
 button.grp:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
 .gsub{padding:0 0 4px 22px}
 .gsub .item,.gsub .row{border-top:0;min-height:24px;padding-top:2px;padding-bottom:2px}

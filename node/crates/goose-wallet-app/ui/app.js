@@ -310,11 +310,11 @@
     }
     return out.map(e => e.items && e.items.length === 1 ? { a: e.items[0] } : e);
   }
-  const payLabel = a => a.kind === 'pool' ? 'Goose pool payout' : a.kind === 'vault' ? 'Science vault release' : 'Block reward';
+  const payLabel = a => a.kind === 'pool' ? 'Goose pool payout' : a.kind === 'vault' ? 'Science vault release' : a.kind === 'received' ? 'Received' : 'Block reward';
   const grpOpen = h => S.actOpen && S.actOpen.has(h);
-  const grpHead = (g, cls, tail) => `<button type="button" class="${cls} grp${grpOpen(g.h) ? ' open' : ''}${g.items.some(x => x._new) ? ' new' : ''}" data-act="act-grp" data-h="${g.h}" aria-expanded="${grpOpen(g.h)}"><i${cls === 'row' ? ' class="dot"' : ''} style="--c:var(--clay)"></i><div class="l"><b>Mining payouts</b><span>in block ${esc(num(g.h))} · ${g.items.length} payouts</span></div>${tail(g)}</button>`;
+  const grpHead = (g, cls, tail) => `<button type="button" class="${cls} grp${grpOpen(g.h) ? ' open' : ''}${g.items.some(x => x._new) ? ' new' : ''}" data-act="act-grp" data-h="${g.h}" aria-expanded="${grpOpen(g.h)}"><i${cls === 'row' ? ' class="dot"' : ''} style="--c:var(--clay)"></i><span class="l"><b>Block payouts</b><span>in block ${esc(num(g.h))} · ${g.items.length} payouts</span></span>${tail(g)}</button>`;
   const grpSub = (g, cls) => grpOpen(g.h) ? `<div class="gsub">${g.items.map(a => `<div class="${cls}"><i${cls === 'row' ? ' class="dot"' : ''} style="--c:${kindC(a)}"></i><div class="l"><b>${esc(payLabel(a))}</b></div><div class="r">${cls === 'row' ? actAmt(a) + '<span>GOOSE</span>' : `<span class="amt-s">${actAmt(a)}</span><span class="when"></span>`}</div></div>`).join('')}</div>` : '';
-  const feedHTML = n => S.items.length ? actEntries(S.items).slice(0, n).map(e => e.items ? grpHead(e, 'item', g => `<div class="r"><span class="amt-s">+${esc(fmt(fromBase(g.base)))}</span><span class="when">${esc(ago(g.time))}</span></div>`) + grpSub(e, 'item') : (a => `<div class="item${a._new ? ' new' : ''}${actNo(a)}"><i style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)}</span></div><div class="r"><span class="amt-s">${actAmt(a)}</span><span class="when">${actAgo(a)}</span></div></div>`)(e.a)).join('')
+  const feedHTML = n => S.items.length ? actEntries(S.items).slice(0, n).map(e => e.items ? grpHead(e, 'item', g => `<span class="r"><span class="amt-s">+${esc(fmt(fromBase(g.base)))}</span><span class="when">${esc(ago(g.time))}</span></span>`) + grpSub(e, 'item') : (a => `<div class="item${a._new ? ' new' : ''}${actNo(a)}"><i style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)}</span></div><div class="r"><span class="amt-s">${actAmt(a)}</span><span class="when">${actAgo(a)}</span></div></div>`)(e.a)).join('')
     : '<p class="none">Nothing yet. GOOSE you mine, receive or send shows up here.</p>';
   // what mining, the pool and the science vault brought in since local midnight, as far as the activity list goes back
   const earnedToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); const t0 = d.getTime() / 1000;
@@ -350,7 +350,7 @@
     // one line a row: the card scrolls inside (a phone shows seven), and "See all" has every line
     const fd = $('#w-feed'), h = feedHTML(30); if (fd.dataset.h !== h) { fd.dataset.h = h; fd.innerHTML = h; }
     S.items.forEach(a => { delete a._new; });
-    if ($('#act-rows')) $('#act-rows').innerHTML = actRows();
+    const ar = $('#act-rows'); if (ar) { const f = actRows(); if (ar.dataset.h !== f) { ar.dataset.h = f; ar.innerHTML = f; } }
     paintRun();
   }
   WIRE.wallet = () => { paintWallet(); pullWallet(); pullScience(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitBal); every(() => { if (!wPulling) paintWallet(); }, 20000); every(pullScience, 30000); };
@@ -359,10 +359,12 @@
   const ACT_F = [['all', 'All'], ['received', 'Received'], ['sent', 'Sent'], ['mined', 'Mined'], ['pool', 'Pool'], ['vault', 'Vault']];
   const actFits = a => S.actF === 'all' || (S.actF === 'received' ? a.kind === 'received' || a.kind === 'closed' : a.kind === S.actF);
   const actFilterHTML = () => `<div class="filt" role="group" aria-label="Show">${ACT_F.map(([k, w]) => `<button type="button" class="fbtn" data-act="act-filter" data-f="${k}" aria-pressed="${S.actF === k}">${w}</button>`).join('')}</div>`;
-  const actRows = () => { const list = S.items.filter(actFits); return list.length ? actEntries(list).map(e => e.items ? grpHead(e, 'row', g => `<div class="r">+${esc(fmt(fromBase(g.base)))}<span>GOOSE · ${esc(ago(g.time))}</span></div>`) + grpSub(e, 'row') : (a => `<div class="row${actNo(a)}"><i class="dot" style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)} · ${actAgo(a)}</span></div><div class="r">${actAmt(a)}<span>GOOSE</span></div></div>`)(e.a)).join('') : S.items.length ? `<p>No ${esc(ACT_F.find(f => f[0] === S.actF)[1].toLowerCase())} lines yet.</p>` : '<p>Nothing yet. GOOSE you mine, receive or send shows up here.</p>'; };
+  const actRows = () => { const list = S.items.filter(actFits); return list.length ? actEntries(list).map(e => e.items ? grpHead(e, 'row', g => `<span class="r">+${esc(fmt(fromBase(g.base)))}<span>GOOSE · ${esc(ago(g.time))}</span></span>`) + grpSub(e, 'row') : (a => `<div class="row${actNo(a)}"><i class="dot" style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)} · ${actAgo(a)}</span></div><div class="r">${actAmt(a)}<span>GOOSE</span></div></div>`)(e.a)).join('') : S.items.length ? `<p>No ${esc(ACT_F.find(f => f[0] === S.actF)[1].toLowerCase())} lines yet.</p>` : '<p>Nothing yet. GOOSE you mine, receive or send shows up here.</p>'; };
   const ACT = Object.create(null), FORMS = Object.create(null), IN = Object.create(null), CH = Object.create(null);
   ACT.close = closeSheet;
-  ACT['act-grp'] = t => { const h = int(t.dataset.h), o = S.actOpen || (S.actOpen = new Set()); if (!o.delete(h)) o.add(h); const fd = $('#w-feed'); if (fd) { delete fd.dataset.h; fd.innerHTML = feedHTML(30); } if ($('#act-rows')) $('#act-rows').innerHTML = actRows(); const k = document.querySelector(`[data-act="act-grp"][data-h="${h}"]`); if (k) k.focus({ preventScroll: true }); };
+  ACT['act-grp'] = t => { const h = int(t.dataset.h), o = S.actOpen || (S.actOpen = new Set()), box = t.closest('#act-rows, #w-feed'); if (!o.delete(h)) o.add(h);
+    const fd = $('#w-feed'); if (fd) { const f = feedHTML(30); fd.dataset.h = f; fd.innerHTML = f; } const ar = $('#act-rows'); if (ar) { const f = actRows(); ar.dataset.h = f; ar.innerHTML = f; }
+    const k = box && $(`[data-act="act-grp"][data-h="${h}"]`, box.id === 'act-rows' ? $('#act-rows') : $('#w-feed')); if (k) k.focus({ preventScroll: true }); };
   ACT['act-open'] = t => { closeSheet(true); location.hash = t.getAttribute('href').slice(1); };
   ACT.link = async t => { const url = link(t.dataset.link); if (!url) return; try { await call('app.open_link', { url }); toast('Opened in your browser', t.textContent, 4000, 'calm'); } catch (e) { oops(e); } };
   ACT['act-filter'] = t => { S.actF = t.dataset.f; document.querySelectorAll('.filt .fbtn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === S.actF))); $('#act-rows').innerHTML = actRows(); };
