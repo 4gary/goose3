@@ -80,8 +80,9 @@
   }
   // payouts from mining, the goose pool and the science vault (a receipt with no sender and no send id is the block reward) only pop a toast when the person asked for it in Settings
   const mtoasts = () => !!(S.settings && S.settings.mining_toasts);
-  const QUIET = new Set(['pool', 'vault', 'closed', 'rpay']);
-  const isPay = a => a.kind === 'received' && !actGo(a) && !a.other;
+  const QUIET = new Set(['pool', 'vault', 'rpay']);
+  // a receipt with no sender counts as the block reward only when the same block also paid the pool or the vault; otherwise it may be a real receipt and keeps its toast
+  const isPay = (a, items) => a.kind === 'received' && !actGo(a) && !a.other && a.height != null && items.some(x => (x.kind === 'pool' || x.kind === 'vault') && x.height != null && int(x.height) === int(a.height));
   // GOOSE that came in: one toast for each kind. More of the same kind while it shows is counted into it.
   const MANY = new Map([['received', n => `Received ${n} times`], ['pool', n => `${n} goose pool payouts`], ['vault', n => `${n} science vault releases`]]);
   function gotToast(kind, n, base, one) {
@@ -202,7 +203,7 @@
       const k = itemKey(a);
       if (a.id && a.status === 'on its way') S.pend.add(a.id);
       else if (a.id && S.pend.has(a.id)) { S.pend.delete(a.id); if (/^in block/.test(a.status)) onLanded({ id: a.id, height: a.height }, a); else if (/^refused/.test(a.status)) onRefused({ id: a.id, code: (/\(([^)]*)\)/.exec(a.status) || [])[1] }, a); }
-      if (!first && !seen.has(k) && a.kind !== 'sent') { const gk = a.kind === 'received' && isPay(a) ? 'rpay' : a.kind, g = got.get(gk) || { n: 0, base: 0n, one: actLabel(a), h: null }; g.n++; if (a.height != null) g.h = int(a.height); g.base += toBase(a.amount_goose); got.set(gk, g); a._new = true; }
+      if (!first && !seen.has(k) && a.kind !== 'sent') { const gk = a.kind === 'received' && isPay(a, items) ? 'rpay' : a.kind, g = got.get(gk) || { n: 0, base: 0n, one: actLabel(a), h: null }; g.n++; if (a.height != null) g.h = int(a.height); g.base += toBase(a.amount_goose); got.set(gk, g); a._new = true; }
       seen.add(k);
     }
     got.forEach((g, kind) => { if (kind === 'mined') minedToast(0, g.n, g.base); else if (mtoasts() || !QUIET.has(kind)) gotToast(kind, g.n, g.base, g.one); if (PAYK.has(kind)) paidIn(kind, g); if (kind === 'vault') sxCallout(g); });
