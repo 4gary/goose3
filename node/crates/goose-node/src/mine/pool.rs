@@ -985,7 +985,7 @@ impl Pool {
             }
         }
         let mut rates: Vec<(Addr, f64)> = rates.into_iter().collect();
-        rates.sort_by(|a, b| a.0.cmp(&b.0));
+        rates.sort_by_key(|r| r.0);
         let mut counts: HashMap<Addr, usize> = HashMap::new();
         for (_, a) in &self.win {
             *counts.entry(*a).or_insert(0) += 1;
