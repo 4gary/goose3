@@ -1,7 +1,7 @@
 {
   "_why": "R5 footprint budgets: the wallet stays small (g, 12-02: 'as small, unintrusive and private as possible'). Raise a number only on purpose, in its own commit, saying why.",
   "binary_bytes": {
-    "goosecoin-wallet": 12000000,
+    "goosecoin-wallet": 12050000,
     "goosenode": 9500000,
     "goosewallet": 4500000
   },

@@ -128,12 +128,24 @@ pub struct Node {
     pub mining_io_stop: AtomicBool,
     /// set once by `serve_pool`: the /pool/ calls answer
     pub pool_mode: AtomicBool,
+    /// the pool's report desk (`POST /pool/report`): closed until `serve_pool` or `set_desk` opens it
+    desk: RwLock<Arc<super::desk::Desk>>,
     /// The last answer of `GET /api/stats` and its time (kept for a few seconds).
     pub stats_cache: Mutex<Option<(u64, Value)>>,
     /// Held while one `GET /api/stats` scan runs, so that a flood starts one scan, not many.
     pub stats_busy: Mutex<()>,
     /// Kessler@Home team 79's standing, for `GET /pool/team` (off until `team.watch`).
     pub team: crate::mine::team::TeamStats,
+}
+
+impl Node {
+    pub fn desk(&self) -> Arc<super::desk::Desk> {
+        self.desk.read().unwrap().clone()
+    }
+
+    pub fn set_desk(&self, d: super::desk::Desk) {
+        *self.desk.write().unwrap() = Arc::new(d);
+    }
 }
 
 /// INTERFACE §2: SHA3-256("goosecoin|versions|" || u32(count) || count x (u64 height || u16 version)).
@@ -289,6 +301,7 @@ impl Node {
             mining_io: Mutex::new(None),
             mining_io_stop: AtomicBool::new(false),
             pool_mode: AtomicBool::new(false),
+            desk: RwLock::new(Arc::new(super::desk::Desk::closed())),
             stats_cache: Mutex::new(None),
             stats_busy: Mutex::new(()),
             team: Default::default(),

@@ -2,6 +2,7 @@
 //! calls, the core thread, the peers and the sync. Mirrors the Python reference module by module.
 
 pub mod client;
+pub mod desk;
 pub mod guard;
 pub mod jobs;
 pub mod json;

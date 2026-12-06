@@ -319,6 +319,7 @@ impl Node {
         )?;
         self.mining().pool = Some(pool);
         self.pool_mode.store(true, Ordering::SeqCst);
+        self.set_desk(super::desk::Desk::from_env(self.lim.clone()));
         Ok(())
     }
 
