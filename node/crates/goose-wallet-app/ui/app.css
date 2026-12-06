@@ -565,54 +565,6 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sx-setup-pill:focus-visible{border-radius:999px}
 /* a narrow window has no room for a third pill up there: its twin sits on the page, above the band */
 .sx-setup-pill.in-view{display:none;align-self:flex-start}
-/* the mint band: the task now, and the science vault */
-.sx-hero{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:center;min-width:0;padding:0;overflow:hidden;background:var(--mint)}
-.sx-stage{display:flex;align-items:center;gap:6px;min-width:0;padding:12px 16px 12px 6px}
-.sx-scene{position:relative;flex:none;width:210px;aspect-ratio:300 / 260}
-.sx-scene .mascot{position:absolute;left:26.667%;top:6.538%;width:66%;height:auto}
-.sx-now{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
-.sx-eye{display:flex;align-items:center;gap:9px;color:var(--ink)}
-.sx-live{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ink)}
-.sx-hero.running .sx-live{animation:ping 1.8s ease-in-out infinite}
-.sx-hero.warn .sx-live{background:var(--clay-d)}
-.sx-head{margin:0;font:800 26px/1.05 var(--display);letter-spacing:-.035em;text-wrap:balance}
-.sx-pct{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 10px;white-space:nowrap}
-.sx-pct-n{font:800 68px/.95 var(--display);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
-.sx-pct-u{font:700 24px/1 var(--display);letter-spacing:-.03em}
-/* no progress to show: the big number steps aside for plain words, the meter stays as an empty track */
-.sx-hero.idle .sx-pct-n{display:none}
-.sx-hero.idle .sx-pct-u{font-size:46px;font-weight:800;line-height:.95;letter-spacing:-.04em}
-.sx-eat{height:11px;border-radius:999px;background:var(--mint-d);overflow:hidden}
-.sx-eat i{display:block;height:100%;width:0;border-radius:999px;background:var(--white);transition:width .6s var(--ease)}
-.sx-lede{margin:0;max-width:56ch;font-size:14px;line-height:1.45}
-.sx-facts{font-size:13px;line-height:1.45;opacity:.85}
-/* the dish's signal arcs blink while a task runs */
-.sx-hero.running .waves path{animation:wave 2.4s ease-in-out infinite}
-.sx-hero.running .waves path:nth-child(2){animation-delay:.3s}
-.sx-hero.running .waves path:nth-child(3){animation-delay:.6s}
-.sx-hero:not(.running) .waves{opacity:.4}
-/* the science vault: same band, behind a 2px rule */
-.sx-earn{display:flex;flex-direction:column;justify-content:center;gap:8px;min-width:0;margin:12px 0;padding:4px 16px;border-left:2px solid rgba(47,127,108,.45)}
-.sx-earn .eyebrow{color:var(--ink)}
-.sx-est{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px}
-.sx-est b{font:800 50px/1 var(--display);letter-spacing:-.04em;font-variant-numeric:tabular-nums;box-shadow:inset 0 -.2em 0 var(--white)}
-.sx-goose{padding:5px 12px;border-radius:999px;background:var(--ink);color:var(--paper);font:500 12px/1.2 var(--mono);letter-spacing:.14em}
-.sx-when{margin:0;font-size:14px;line-height:1.45}
-.sx-today{margin:0;display:flex;gap:6px 22px;flex-wrap:wrap;padding-top:8px;border-top:2px solid rgba(47,127,108,.45)}
-.sx-today dt{display:flex;align-items:center;gap:7px;font-size:13px}
-.sx-today dd{margin:3px 0 0;font:700 22px/1 var(--display);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-/* card heads, the GPU switch and its three rules */
-.sx-ch{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px 16px;margin-bottom:14px}
-.sx-ch>div:first-child{flex:1 1 260px;min-width:0}
-.sx-ch h3{margin:3px 0 0;font:800 25px/1.12 var(--display);letter-spacing:-.03em;text-wrap:balance}
-.sx-ch p:not(.eyebrow){margin:4px 0 0;font-size:14px;line-height:1.45;color:var(--mute)}
-.sx-rules{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.sx-rule{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px 16px}
-.sx-rule .eyebrow b{font-weight:500;color:var(--ink)}
-.sx-rule .sw-t{margin:0;align-self:flex-start}
-.sx-rule .sw-t input{box-shadow:inset 0 0 0 2px var(--line-d)}
-.sx-rule input[type=range]{margin:-1px 0 -5px}
-.sx-rule .mut{margin-top:auto}
 /* the science projects */
 .sx-tasks{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:12px}
 .sx-task{display:flex;flex-direction:column;gap:10px;padding:12px 16px;border-radius:18px;background:var(--paper)}
@@ -692,12 +644,6 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sh-sx-rows .kv .v{font-size:13.5px;font-weight:500}
 /* narrower windows */
 @media (max-width:1280px){
-  .sx-scene{width:160px}
-  .sx-pct-n{font-size:54px}
-  .sx-head{font-size:22px}
-  .sx-est b{font-size:40px}
-  .sx-earn{padding:4px 16px}
-  .sx-hero.idle .sx-pct-u{font-size:38px}
 }
 @media (max-width:1160px){
   .kl-c.lk-mid{flex:1 1 auto}   /* the link's cells stack here: the code's cell fills its row */
@@ -714,31 +660,64 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .sx .sx-step-act{grid-area:act;margin:0}
 }
 @media (max-width:1000px){
-  /* the science vault drops under the task, still in the mint */
-  .sx-hero{grid-template-columns:minmax(0,1fr)}
-  .sx-stage{padding-bottom:6px}
-  .sx-earn{margin:0 16px 14px;padding:12px 0 0;border-left:0;border-top:2px solid rgba(47,127,108,.45)}
 }
 @media (max-width:900px){
-  .sx-rules{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:760px){
   .sx-setup-pill.in-top{display:none}
   .sx-setup-pill.in-view:not([hidden]){display:inline-flex}
-  .sx-rule,.sx-task{padding:14px 16px}
   .kl-c{padding:11px 13px}
 }
 @media (max-width:600px){
-  .sx-stage{flex-direction:column;align-items:flex-start;padding:16px 20px 6px}
-  .sx-now{align-self:stretch}
-  .sx-scene{width:170px}
-  .sx-est b{font-size:42px}
-  .sx-earn{margin:0 20px 18px}
-  .sx-ch h3{font-size:22px}
   .sx .sx-step,.sh-sx .sx-step{grid-template-columns:auto 26px minmax(0,1fr);grid-template-areas:"n mark name" "n mark txt" "act act act"}
   .sx .sx-step-act,.sh-sx .sx-step-act{padding-top:6px}
   .sx-setup-title{font-size:26px}
 }
+
+.sx-ch{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px 16px;margin-bottom:14px}
+.sx-ch>div:first-child{flex:1 1 260px;min-width:0}
+.sx-ch h3{margin:3px 0 0;font:800 25px/1.12 var(--display);letter-spacing:-.03em;text-wrap:balance}
+.sx-ch p:not(.eyebrow){margin:4px 0 0;font-size:14px;line-height:1.45;color:var(--mute)}
+/* the setup strip: four dots and Finish setup, one row while something is left to do */
+.sx-strip{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;padding:10px 16px;min-height:56px}
+.sx-dots{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0;padding:0;list-style:none;flex:1 1 auto;min-width:0}
+.sx-dots li{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:500;white-space:nowrap}
+.sx-dots i{flex:none;width:12px;height:12px;border-radius:50%;background:var(--line)}
+.sx-dots .ok i{background:var(--mint-d)} .sx-dots .todo i{background:var(--clay-d)}
+.sx-strip .btn{margin-left:auto}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* the hero: the scene and what the GPU does now, in mint; the tiles beside it */
+.sx-hero{display:flex;flex-direction:column;justify-content:flex-end;gap:6px;height:360px;padding:16px;overflow:hidden;background:var(--mint)}
+.sx-scene{position:relative;flex:1 1 auto;min-height:0;align-self:center;aspect-ratio:300 / 260}
+.sx-scene .mascot{position:absolute;left:26.667%;top:6.538%;width:66%;height:auto}
+.sx-hero.running .waves path{animation:wave 2.4s ease-in-out infinite}
+.sx-hero.running .waves path:nth-child(2){animation-delay:.3s}
+.sx-hero.running .waves path:nth-child(3){animation-delay:.6s}
+.sx-hero:not(.running) .waves{opacity:.4}
+.sx-now{display:flex;flex-direction:column;gap:4px;min-width:0}
+.sx-eye{display:flex;align-items:center;gap:9px;color:var(--ink)}
+.sx-live{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ink)}
+.sx-hero.running .sx-live{animation:ping 1.8s ease-in-out infinite}
+.sx-hero.warn .sx-live{background:var(--clay-d)}
+.sx-head{margin:0;font:800 24px/1.1 var(--display);letter-spacing:-.035em;text-wrap:balance}
+.sx-lede{margin:0;font-size:13.5px;line-height:1.4}
+.sx-eat{height:10px;margin-top:6px;border-radius:999px;background:var(--line);overflow:hidden}
+.sx-eat i{display:block;height:100%;width:0;border-radius:999px;background:var(--mint-d);transition:width .6s var(--ease)}
+.sx-tiles .soon{font:600 10.5px var(--mono);letter-spacing:.04em;background:var(--yolk);color:var(--ink);border-radius:6px;padding:2px 6px;vertical-align:middle}
+.sx-nolink{margin:0;padding:10px 16px;border-radius:16px;background:var(--yolk);font-size:14px;line-height:1.45}
+/* the controls: one card, four cells */
+.sx-gpu{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:12px}
+.sx-rule{display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 14px;border-radius:18px;background:var(--paper)}
+.sx-rule h3{margin:0;font:800 20px/1.15 var(--display);letter-spacing:-.02em}
+.sx-sw .btn{align-self:flex-start;margin-top:auto}
+.sx-rule .eyebrow b{font-weight:500;color:var(--ink)}
+.sx-rule .sw-t{margin:0;align-self:flex-start}
+.sx-rule .sw-t input{box-shadow:inset 0 0 0 2px var(--line-d)}
+.sx-rule input[type=range]{margin:-1px 0 -5px}
+.sx-rule .mut{margin-top:auto}
+@media (max-width:1000px){.sx-gpu{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.sx-hero{height:auto}.sx-scene{flex:none;width:min(220px,60%)}}
+@media (max-width:520px){.sx-gpu{grid-template-columns:minmax(0,1fr)}}
 
 /* ---- the Settings tab (the old wallet's settings.css). Top to bottom: the hero (the one key block: two dials and
    three presets), the "looks after itself" checklist, a row of links, Security with Backups and Updates beside it,

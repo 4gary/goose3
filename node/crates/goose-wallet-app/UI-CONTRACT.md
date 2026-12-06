@@ -213,6 +213,11 @@ screen shows `note` plainly and offers nothing to click.
   strip with the newest blocks, and a goose pool card from `pool.stats` (what mining brought this wallet today, this week
   and all time is summed in the page from `wallet.activity`, mined and pool lines). It has no mining button (the bar has
   the switch) and no science card.
+- The Science tab is Kessler@Home only: while a setup step is left, one strip of four dots (client, account, team,
+  linked) with "Finish setup", which opens the steps in Settings; the GPU now (the scene, the task's progress, the GPU's
+  temperature), team 79's place from `pool.team`, the science vault for this wallet, and one controls card (on / off,
+  pause, on battery, heat limit). While the account is not linked, one line says this work may not be paid. Numbers the
+  wallet does not have yet are marked COMING. The link card stays under Science projects.
 - The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.
