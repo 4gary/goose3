@@ -247,7 +247,7 @@ fn a_block_is_announced_when_the_pool_cannot_write_its_file() {
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
     let (st, v) = share(port, &session, &job, nonce);
     other.execute_batch("ROLLBACK").unwrap();
-    let st_pool = n.mining().pool.as_mut().unwrap().status(GENESIS + 30);
+    let st_pool = n.mining().pool.as_mut().unwrap().status(GENESIS + 30, true);
     let found = st_pool.blocks_found;
     let height = height_soon(&n);
     n.stop();
