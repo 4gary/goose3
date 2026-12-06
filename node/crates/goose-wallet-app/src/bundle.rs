@@ -58,9 +58,24 @@ fn new_password() -> Result<Zeroizing<String>, String> {
 /// Writes the client's control password into its folder (replacing any earlier one), readable by this
 /// account only.
 fn write_password(dir: &Path, pw: &str) -> Result<(), String> {
-    use std::io::Write;
+    write_password_with(dir, pw, |p| std::fs::remove_file(p))
+}
+
+/// `write_password`, with the remove of the old file given (a test makes it fail the way Windows can).
+///
+/// A new file is made where it can be, so an old one's permissions are not kept. On Windows the old one cannot
+/// always be removed: a program that has it open (a virus scan, the search indexer, a client that is still ending)
+/// stops a remove but not a write. A new file then meets the old one ("The file exists", os error 80), so the old
+/// file is written over in place instead: a plain file only (never through a link), its read-only mark taken off
+/// and, on Unix, made this account's only. When that fails too, the words say why, not just that a file exists.
+fn write_password_with(dir: &Path, pw: &str, remove: impl Fn(&Path) -> std::io::Result<()>) -> Result<(), String> {
+    use std::io::{ErrorKind, Write};
     let path = dir.join(AUTH_FILE);
-    let _ = std::fs::remove_file(&path); // a new file: an old one's permissions are not kept
+    let words = |e: &dyn std::fmt::Display| format!("cannot write the science client's password: {e}");
+    let gone = match remove(&path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Some(e),
+        _ => None,
+    };
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
@@ -68,8 +83,35 @@ fn write_password(dir: &Path, pw: &str) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    let mut f = o.open(&path).map_err(|e| format!("cannot write the science client's password: {e}"))?;
-    f.write_all(pw.as_bytes()).map_err(|e| format!("cannot write the science client's password: {e}"))
+    let mut f = match o.open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => over_old(&path).map_err(|e2| {
+            let why = gone.as_ref().map(|g| format!(" ({g})")).unwrap_or_default();
+            words(&format!("the old one could not be removed{why} or written over ({e2})"))
+        })?,
+        Err(e) => return Err(words(&e)),
+    };
+    f.write_all(pw.as_bytes()).map_err(|e| words(&e))?;
+    f.set_len(pw.len() as u64).map_err(|e| words(&e))
+}
+
+/// The old password file, opened to be written over (emptied first): only a plain file, never a link or a folder.
+fn over_old(path: &Path) -> std::io::Result<std::fs::File> {
+    let m = std::fs::symlink_metadata(path)?;
+    if !m.file_type().is_file() {
+        return Err(std::io::Error::other("it is not a plain file"));
+    }
+    let mut perm = m.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perm.set_mode(0o600);
+    }
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
+    perm.set_readonly(false);
+    std::fs::set_permissions(path, perm)?;
+    std::fs::OpenOptions::new().write(true).truncate(true).open(path)
 }
 
 const CC_CONFIG: &str = "<cc_config>\n  <options>\n    <dont_contact_ref_site>1</dont_contact_ref_site>\n  \
@@ -377,6 +419,62 @@ mod tests {
         assert!(prefs.contains("<disk_max_used_gb>15</disk_max_used_gb>") && prefs.contains("<run_gpu_if_user_active>1<"));
         assert!(prefs.contains("<max_ncpus_pct>1<") && prefs.contains("<niu_max_ncpus_pct>1<") && prefs.contains("<niu_suspend_cpu_usage>0<"));
         assert!(std::fs::read_to_string(dir.join("data/cc_config.xml")).unwrap().contains("<dont_contact_ref_site>1<"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The bug of wallet 1.4.0 on Windows: the old password file could not be removed (a program had it open), so
+    /// a new one met it and the client never started ("The file exists", os error 80). It is written over instead.
+    #[test]
+    fn an_old_password_file_that_cannot_be_removed_is_written_over() {
+        let dir = std::env::temp_dir().join(format!("goose-bundle-pw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(AUTH_FILE);
+        // longer than a password, and read-only: what is left of it must not show past the new one
+        std::fs::write(&path, "AN-OLD-PASSWORD-THAT-IS-LONGER-THAN-THE-NEW-ONE-0123456789").unwrap();
+        let mut ro = std::fs::metadata(&path).unwrap().permissions();
+        ro.set_readonly(true);
+        std::fs::set_permissions(&path, ro).unwrap();
+        let in_use = |_: &Path| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "in use"));
+        let pw = new_password().unwrap();
+        write_password_with(&dir, &pw, in_use).unwrap();
+        // test side only: no real password is ever here
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), *pw);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // the next start, the same again: never an error for a file that is already there
+        let pw2 = new_password().unwrap();
+        write_password_with(&dir, &pw2, in_use).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), *pw2);
+        // and the ordinary way still makes a new file
+        let pw3 = new_password().unwrap();
+        write_password(&dir, &pw3).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), *pw3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Something in the way that is not a plain file is never written through, and the words say why.
+    #[test]
+    fn a_password_path_that_is_not_a_plain_file_is_refused_in_words() {
+        let dir = std::env::temp_dir().join(format!("goose-bundle-pw-odd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(AUTH_FILE).join("inside")).unwrap();
+        let e = write_password(&dir, "0123").unwrap_err();
+        assert!(e.contains("could not be removed") && e.contains("not a plain file"), "{e}");
+        #[cfg(unix)]
+        {
+            let d2 = dir.join("linked");
+            std::fs::create_dir_all(&d2).unwrap();
+            std::fs::write(dir.join("target"), "NOT-THE-WALLETS").unwrap();
+            std::os::unix::fs::symlink(dir.join("target"), d2.join(AUTH_FILE)).unwrap();
+            let in_use = |_: &Path| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "in use"));
+            let e = write_password_with(&d2, "0123", in_use).unwrap_err();
+            assert!(e.contains("not a plain file"), "{e}");
+            assert_eq!(std::fs::read_to_string(dir.join("target")).unwrap(), "NOT-THE-WALLETS", "never written through a link");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
