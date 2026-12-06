@@ -969,8 +969,8 @@ pub struct Watch {
     pub hot: bool,
     /// GPU tasks that finished while the wallet watched (seconds since 1970), the last day's only.
     finished: Vec<u64>,
-    /// Names of finished tasks already looked at, so none is counted twice (and ones finished before the first
-    /// look are not counted as new).
+    /// Names of finished tasks already looked at, so none is counted twice. Ones with no finish time of BOINC's
+    /// that were already finished at the first look are not counted; ones with a finish time are counted by it.
     done_seen: std::collections::HashSet<String>,
     /// The task list has been read at least once.
     counted: bool,

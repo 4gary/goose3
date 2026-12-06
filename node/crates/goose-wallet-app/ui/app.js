@@ -773,7 +773,7 @@
       : st === 'idle' ? (sciSub(s) || 'Kessler sends new work when it has some.') : st === 'paused' ? 'When the time is up, science stays off until you turn it on.' : 'It stays off until you turn it on. Nothing starts it but you.');
     put('sx-temp', s.temp_c != null ? s.temp_c + ' °C' : '–'); put('sx-temp-d', `pauses above ${s.temp_limit_c} °C` + (s.on_battery == null ? '' : s.on_battery ? ' · on battery' : ' · plugged in'));
     const th = s.tasks_hour, td = s.tasks_day;
-    swap($('[data-b="sx-rate"]'), th == null ? '–' : String(th)); put('sx-rate-d', th == null ? 'not read yet' : `in the last hour · ${td} in the last 24 h, counted since the wallet started`);
+    swap($('[data-b="sx-rate"]'), th == null ? '–' : String(th)); put('sx-rate-d', th == null ? 'not read yet' : `in the last hour · ${td} in the last 24 h, from the tasks BOINC still lists`);
     const t = S.team && S.team.ready ? S.team : null;
     put('sx-rank', t ? '#' + num(t.rank) : '–'); put('sx-rank-d', t ? `of ${num(t.teams)} teams, by total credit` : S.teamErr ? 'the goose pool is not answering' : 'the goose pool has not read it yet');
     put('sx-tc', t ? num(Math.round(t.recent_credit)) : '–'); put('sx-tc-d', t ? 'recent average, the whole team' : '');
