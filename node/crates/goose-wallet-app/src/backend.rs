@@ -1620,9 +1620,12 @@ impl Backend {
 
     /// `science.sign_out`: science off, then the bundled client lets go of the account.
     fn science_sign_out(&self) -> R {
-        // the job first (it holds the client up until it is over), then the switch
-        self.start_account_job(crate::account::Job::SignOut)?;
-        self.science_set(&json!({"gpu": "off"}))
+        // the job first (it holds the client up until it is over), then the switch. The switch goes off even when
+        // the job cannot start (one is running, the wallet is closing): the person asked for science off.
+        let job = self.start_account_job(crate::account::Job::SignOut);
+        let off = self.science_set(&json!({"gpu": "off"}));
+        job?;
+        off
     }
 
     fn science_join_team(&self) -> R {
@@ -2429,6 +2432,12 @@ impl Backend {
     /// Uses a stand-in for the bundled BOINC (tests): the stand-in programs are not checked against the pinned hashes.
     pub fn set_science_bundle(&self, b: crate::bundle::Bundle) {
         lock(&self.science).bundle = Some(b);
+    }
+
+    /// Makes a sign-in or sign-out look as if one were running, or ends that (tests).
+    #[doc(hidden)]
+    pub fn account_hold_for_test(&self, busy: bool) {
+        self.account.state.lock().unwrap_or_else(|e| e.into_inner()).phase = if busy { "working" } else { "" };
     }
 
     /// Another site than kesslerathome.org for sign-in and the team join (tests).
