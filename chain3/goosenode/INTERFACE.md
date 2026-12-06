@@ -170,13 +170,13 @@ Only on a node started as a pool.
 
 - **The report desk** (`POST /pool/report`, Rust node only). A wallet sends a bug report only to its
   own pool, which passes it on as one Discord webhook message. `text` is 5 to 1,000 characters once
-  trimmed, with no control character but the line break; `app` and `os` are at most 40 characters of
+  trimmed, with no control character but the line break and the tab; `app` and `os` are at most 40 characters of
   letters, digits, space and `. _ + -`. A bad field is `bad_request`. One peer may send 3 reports an
   hour and the pool 60 (`too_many`, 429). The webhook link is read once from `GOOSE_REPORT_WEBHOOK`
   and must be a Discord webhook link (host `discord.com` or `discordapp.com`, path of the form `/api/` + `webhooks/<id>/<token>`); with none the desk is
   closed and answers `not_ready` (503, "the report desk is closed"). The answer is `{"ok": true}` at
   once: the message is sent in the background (no mention can fire), and holds the text, `app` and
-  `os` only, in a code block, with no link preview, cut at 1,900 characters; never the sender's address (the peer key stays in memory up to an hour for the limit only). A report counts toward the limits even if Discord refuses it. A call with an `Origin` header (a web page) is `not_allowed` (403). The pool-wide limit can be used up by many peers: accepted. `text` also holds no invisible format character (bidi overrides, zero-width, U+2028/9). The link is never logged.
+  `os` only, in a code block, with no link preview, cut at 1,900 characters; never the sender's address (the peer key stays in memory up to an hour for the limit only). A report counts toward the limits even if Discord refuses it. A call with an `Origin` header (a web page) is `not_allowed` (403). The pool-wide limit can be used up by many peers: accepted. `text` also holds no bidi override or isolate (U+202A-202E, U+2066-2069), no U+200B, U+2028/9 or other format or separator character; the joiners and direction marks U+200C-200F and the soft hyphen U+00AD are allowed. The link is never logged.
 - **Sign-in.** `sig` is an ML-DSA-44 signature of the key whose address is `addr` over
   `CHAIN_ID || ASCII("pool-signin") || u16(len) || ASCII(pool name) || u64(expiry)`, with the
   context `ASCII(NET_ID) || ASCII("/pool")` (01 §4: different from the six contexts of the

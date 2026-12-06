@@ -135,17 +135,20 @@ pub fn text_ok(s: &str) -> W<String> {
     if !(TEXT_MIN..=TEXT_MAX).contains(&n) {
         return Err(bad(format!("text: {TEXT_MIN} to {TEXT_MAX} characters")));
     }
-    if t.chars().any(|c| (c.is_control() && c != '\n') || invisible(c)) {
+    if t.chars()
+        .any(|c| (c.is_control() && c != '\n' && c != '\t') || invisible(c))
+    {
         return Err(bad("text: no control characters"));
     }
     Ok(t.to_string())
 }
 
-/// Format and separator characters: bidi overrides, zero-width marks, U+2028 and U+2029.
+/// Format and separator characters that stay refused: bidi overrides and isolates, U+200B, U+2028/9 and
+/// the like. Joiners and direction marks (U+200C-200F) and the soft hyphen are ordinary text.
 fn invisible(c: char) -> bool {
     matches!(c,
-        '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{180e}'
-        | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}'
+        '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{180e}'
+        | '\u{200b}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}'
         | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
@@ -219,6 +222,23 @@ mod tests {
         for t in ["abc\u{202e}def", "abc\u{200b}def", "abc\u{2028}def", "abc\u{feff}def"] {
             assert!(text_ok(t).is_err(), "{t:?}");
         }
-        assert!(text_ok("plain text\nline two").is_ok());
+        for t in [
+            "a\u{202a}bcde",
+            "a\u{2066}bcde",
+            "a\u{2069}bcde",
+            "a\u{2029}bcde",
+            "a\u{0}bcde",
+            "a\u{1b}bcde",
+        ] {
+            assert!(text_ok(t).is_err(), "{t:?}");
+        }
+        for t in [
+            "plain text\nline two",
+            "at main\n\tat run",
+            "a\u{200c}b\u{200d}c\u{200e}d\u{200f}e",
+            "soft\u{ad}hyphen",
+        ] {
+            assert!(text_ok(t).is_ok(), "{t:?}");
+        }
     }
 }

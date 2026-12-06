@@ -696,7 +696,7 @@ fn a_bad_report_is_refused_and_not_sent() {
         ("    hi    ", "1.4.0", "Linux"),
         (long.as_str(), "1.4.0", "Linux"),
         ("bell\u{7}in it", "1.4.0", "Linux"),
-        ("tab\tin it", "1.4.0", "Linux"),
+        ("esc\u{1b}in it", "1.4.0", "Linux"),
         ("fine text", "1.4.0\n@here", "Linux"),
         ("fine text", "1.4.0", "Li<nux>"),
         ("fine text", &"a".repeat(41), "Linux"),
