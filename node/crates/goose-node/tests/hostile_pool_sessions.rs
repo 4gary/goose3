@@ -148,7 +148,7 @@ impl Env {
     }
 
     fn window(&mut self, now: u64) -> Vec<(Addr, usize)> {
-        self.pool.status(now).window
+        self.pool.status(now, true).window
     }
 
     /// The split of the block at the tip.
@@ -216,7 +216,7 @@ fn a_share_is_counted_once_and_a_low_one_not_at_all() {
     assert_eq!(e.share(&s, "zz.x", other, T0), Err("old_job"));
     assert_eq!(e.share("nobody", &w.job, other, T0), Err("no_session"));
     assert_eq!(e.window(T0), vec![(addr(1), 1)]);
-    assert_eq!(e.pool.status(T0).shares, 1);
+    assert_eq!(e.pool.status(T0, true).shares, 1);
 }
 
 #[test]
@@ -337,7 +337,11 @@ fn a_found_block_pays_the_window_by_share_counts_and_is_counted_once() {
     assert_eq!(e.core.tip.height, e.p.genesis_height + 1);
     assert_eq!(e.share(&b, &job, n, T0 + 15), Err("old_job"));
     assert_eq!(e.pool.blocks_found, 1);
-    assert_eq!(e.pool.status(T0 + 15).blocks_found, 1);
+    assert_eq!(e.pool.status(T0 + 15, true).blocks_found, 1);
+    let st = e.pool.status(T0 + 15, true);
+    let sum: f64 = st.rates.iter().map(|r| r.1).sum();
+    assert!((sum - st.hashrate).abs() <= st.hashrate * 1e-9, "each miner's speed adds up to the pool's");
+    assert!(e.pool.status(T0 + 15, false).rates.is_empty(), "the plain status does not split per miner");
     let ev = e.pool.tick(&mut e.core, T0 + 16, true).unwrap();
     assert_eq!(ev.iter().filter(|x| x["kind"] == "block").count(), 1);
     assert_eq!(
@@ -479,7 +483,7 @@ fn sign_ins_are_bounded_per_peer_per_minute_per_address_and_in_all() {
         assert!(e.hello(i, &format!("p{i}"), T0).is_ok());
     }
     assert_eq!(e.hello(4, "p4", T0 + 1), Err("busy"));
-    assert_eq!(e.pool.status(T0 + 1).sessions, 3);
+    assert_eq!(e.pool.status(T0 + 1, true).sessions, 3);
 }
 
 #[test]

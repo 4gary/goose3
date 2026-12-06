@@ -965,7 +965,8 @@ impl Pool {
         Ok(std::mem::take(&mut self.events))
     }
 
-    pub fn status(&mut self, now: u64) -> Status {
+    /// `with_rates` also splits the recent speed per miner (only `/pool/stats` needs that).
+    pub fn status(&mut self, now: u64, with_rates: bool) -> Status {
         let span_start = now.saturating_sub(self.lim.rate_seconds);
         while self
             .rate
@@ -979,7 +980,7 @@ impl Pool {
         if self.rate.len() >= 2 {
             let span = now.saturating_sub(self.rate[0].0).max(1) as f64;
             rate = self.rate.iter().map(|r| r.1).sum::<f64>() / span;
-            for r in &self.rate {
+            for r in self.rate.iter().filter(|_| with_rates) {
                 *rates.entry(r.2).or_insert(0.0) += r.1 / span;
             }
         }
@@ -1005,7 +1006,7 @@ impl Pool {
 
     /// What `GET /pool/stats` needs from memory, and the reader that scans the file (outside the pool's lock).
     pub fn stats_parts(&mut self, now: u64) -> (Status, StatsReader) {
-        (self.status(now), self.store.reader())
+        (self.status(now, true), self.store.reader())
     }
 
     pub fn store_ok(&self) -> bool {

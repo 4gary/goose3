@@ -359,7 +359,7 @@ impl Node {
             d.insert("solo".into(), json!({"blocks": s.found}));
         }
         if let Some(p) = g.pool.as_mut() {
-            let s = p.status(now);
+            let s = p.status(now, false);
             let window: Vec<Value> = s
                 .window
                 .iter()
@@ -647,7 +647,8 @@ fn pool_call<T: Send + 'static>(
 
 /// `GET /pool/stats` (Rust node addition, read-only). The field names of `pool` follow MiningBoard's
 /// listing JSON (`coin`, `pool.hashrate` in H/s, `pool.miners`). Days are UTC days: "day" is today so
-/// far, "week" the last 7 days with today. Uptime is the share of that time in which shares came in.
+/// far, "week" the last 7 days with today. Each miner's `hashrate` is an estimate from its shares of the last
+/// minutes (the pool's own span), so the listed ones need not add up to `pool.hashrate`. Uptime is the share of that time in which shares came in.
 pub fn pool_stats(n: &Arc<Node>) -> W<(u16, Value)> {
     let now = n.clock.now();
     // under the lock only what is in memory; the scans of the file run on a connection of their own
@@ -676,7 +677,7 @@ pub fn pool_stats(n: &Arc<Node>) -> W<(u16, Value)> {
         .miners
         .iter()
         .map(|m| {
-            let rate = st.rates.iter().find(|r| r.0 == m.addr).map_or(0, |r| r.1.round() as u64);
+            let rate = st.rates.binary_search_by(|r| r.0.cmp(&m.addr)).map_or(0, |i| st.rates[i].1.round() as u64);
             json!({"addr": crate::hex(&m.addr), "hashrate": rate, "shares": three(m.shares), "blocks": three(m.blocks),
                    "active_seconds": three(m.active),
                    "uptime": {"day": part(m.active[0], day_span), "week": part(m.active[1], week_span)},
