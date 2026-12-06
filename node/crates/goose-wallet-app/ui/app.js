@@ -254,9 +254,8 @@
   const actAmt = a => esc((a.kind === 'sent' ? '−' : '+') + fmt(a.amount_goose));
   const actStatus = a => { const st = String(a.status || ''); return st === 'on its way' ? '<span class="chip y">on its way</span>' : /^refused/.test(st) ? `<span class="chip c">refused</span>${refusedCode(st) ? ' ' + esc(why(refusedCode(st))) : ''}` : esc(st.replace(/\d+/, d => grp(d))); };
   const actAgo = a => esc(ago(a.time));
-  // where a line leads in the Explorer: a send or receipt to its send page, a mined block to its block page; nothing for the rest
-  const actGo = a => /^refused/.test(String(a.status || '')) ? null : (a.kind === 'sent' || a.kind === 'received') && /^[0-9a-f]{64}$/i.test(String(a.id || '')) ? 'explorer/tx/' + a.id
-    : a.kind === 'mined' && a.height != null && Number.isSafeInteger(int(a.height)) ? 'explorer/block/' + int(a.height) : null;
+  // where a line leads in the Explorer: a send or receipt to its send page; nothing for the rest (a mined line's height is when the wallet noticed the reward, not the block it found)
+  const actGo = a => /^refused/.test(String(a.status || '')) ? null : (a.kind === 'sent' || a.kind === 'received') && /^[0-9a-f]{64}$/i.test(String(a.id || '')) ? 'explorer/tx/' + a.id : null;
   const actTitle = a => { const g = actGo(a); return g ? `<a class="act-go" data-act="act-open" href="#${g}" title="Open in the Explorer">${esc(actLabel(a))}</a>` : esc(actLabel(a)); };
   const actNo = a => /^refused/.test(String(a.status || '')) ? ' no' : '';   // a refused send: its amount never left
   const pending = () => S.items.filter(a => a.kind === 'sent' && a.status === 'on its way');
