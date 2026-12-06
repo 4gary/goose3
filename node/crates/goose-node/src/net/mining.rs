@@ -676,7 +676,8 @@ pub fn pool_stats(n: &Arc<Node>) -> W<(u16, Value)> {
         .miners
         .iter()
         .map(|m| {
-            json!({"addr": crate::hex(&m.addr), "shares": three(m.shares), "blocks": three(m.blocks),
+            let rate = st.rates.iter().find(|r| r.0 == m.addr).map_or(0, |r| r.1.round() as u64);
+            json!({"addr": crate::hex(&m.addr), "hashrate": rate, "shares": three(m.shares), "blocks": three(m.blocks),
                    "active_seconds": three(m.active),
                    "uptime": {"day": part(m.active[0], day_span), "week": part(m.active[1], week_span)},
                    "last_share": m.last})
