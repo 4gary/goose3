@@ -1521,12 +1521,15 @@
   ACT['quit-now'] = async t => { t.disabled = true; t.textContent = 'Stopping everything…'; try { await call('app.quit'); sheetBody('<p>Everything is stopped. You can close this window.</p>'); } catch (e) { const m = $('#q-err'); if (m) m.textContent = e.message; t.disabled = false; t.textContent = 'Quit wallet'; } };
   /* Report a bug (report.send): the typed text only; the wallet adds its version and system, nothing else. */
   ACT.report = () => openSheet('Report a bug', `<form data-form="report" novalidate><p>What went wrong? Say what you did and what you saw.</p>
-    <label class="lab" for="r-text">Your report</label><textarea class="field" id="r-text" rows="6" maxlength="1000" ${FIELD_OFF}></textarea>
-    <p class="mut" id="r-n" aria-live="off">0 / 1000</p>
+    <label class="lab" for="r-text">Your report</label><textarea class="field" id="r-text" rows="6" ${FIELD_OFF}></textarea>
+    <p class="mut" id="r-n">0 / 1000</p>
     <p class="mut">Sent to your goose pool and read by the team. Do not paste keys, passwords or secret words.</p>
-    <p class="err" id="r-err" role="alert"></p>
+    <p class="err" id="r-err" role="alert">${REPORT.solo() ? 'Reports go through your goose pool.' : ''}</p>
     <div style="display:flex;gap:10px"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn go big" id="r-go" style="flex:1" disabled>Send</button></div></form>`);
-  IN['r-text'] = t => { $('#r-go').disabled = t.value.trim().length < 5; $('#r-n').textContent = t.value.length + ' / 1000'; $('#r-err').textContent = ''; };
+  // lengths count characters (code points) of the trimmed text, as the desk does; a long paste is never cut, Send waits
+  const REPORT = { solo: () => !!S.mining && S.mining.mode === 'alone', n: v => [...v.trim()].length };
+  IN['r-text'] = t => { const n = REPORT.n(t.value), long = n > 1000; $('#r-go').disabled = n < 5 || long || REPORT.solo();
+    $('#r-n').textContent = n + ' / 1000' + (long ? '. Too long: shorten it to send.' : ''); $('#r-err').textContent = REPORT.solo() ? 'Reports go through your goose pool.' : ''; };
   FORMS.report = async f => { const inp = $('#r-text'), btn = $('#r-go'); if (btn.disabled) return; btn.disabled = inp.readOnly = true; btn.textContent = 'Sending…';
     try { await call('report.send', { text: inp.value }); if (!f.isConnected) return;
       sheetBody('<p class="center" role="status"><b>Sent.</b> Thank you. The team will read it.</p><div class="btns" style="justify-content:center"><button class="btn go big" data-act="close" data-focus>Done</button></div>'); const d = $('.sheet [data-focus]'); if (d) d.focus(); }

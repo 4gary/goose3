@@ -1343,7 +1343,9 @@ impl Backend {
     /// `report.send`: a bug report to this wallet's own goose pool (`POST /pool/report`, issue #107). The body holds
     /// the typed text, this wallet's version and the system name, nothing else: no address, key, balance or setting.
     fn report_send(&self, a: &Value) -> R {
-        let text = arg_str(a, "text")?.trim();
+        // a tab becomes a space and a soft hyphen goes, so a paste does not trip the desk's character rule
+        let text = arg_str(a, "text")?.replace('\t', " ").replace('\u{ad}', "");
+        let text = text.trim();
         let n = text.chars().count();
         if !(5..=1000).contains(&n) {
             return Err("Write between 5 and 1,000 characters.".into());
@@ -1367,10 +1369,10 @@ impl Backend {
             .map_err(|_| "The goose pool did not answer. Try again in a moment.".to_string())?;
         match (status, o.get("error").and_then(Value::as_str)) {
             (200, _) if o.get("ok") == Some(&json!(true)) => Ok(json!({})),
-            (429, _) => Err("Too many reports for now (3 an hour). Try again later.".into()),
+            (429, _) => Err("The report desk is busy. Try again later.".into()),
             (503, _) => Err("The report desk of your goose pool is closed. Try again later.".into()),
             (404, _) => Err("This goose pool does not take reports yet.".into()),
-            (_, Some("bad_request")) => Err("The desk did not take this text. Remove odd characters and try again.".into()),
+            (400, _) | (_, Some("bad_request")) => Err("The text has characters the desk does not take.".into()),
             _ => Err("The goose pool did not take the report. Try again later.".into()),
         }
     }
