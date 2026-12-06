@@ -200,7 +200,7 @@
       if (!first && !seen.has(k) && a.kind !== 'sent') { const g = got.get(a.kind) || { n: 0, base: 0n, one: actLabel(a), h: null }; g.n++; if (a.height != null) g.h = int(a.height); g.base += toBase(a.amount_goose); got.set(a.kind, g); a._new = true; }
       seen.add(k);
     }
-    got.forEach((g, kind) => { if (kind === 'mined') minedToast(0, g.n, g.base); else gotToast(kind, g.n, g.base, g.one); if (PAYK.has(kind)) paidIn(kind, g); });
+    got.forEach((g, kind) => { if (kind === 'mined') minedToast(0, g.n, g.base); else gotToast(kind, g.n, g.base, g.one); if (PAYK.has(kind)) paidIn(kind, g); if (kind === 'vault') sxCallout(g); });
     S.seen = seen; S.items = items;
   }
   function onLanded(l, item) {
@@ -696,7 +696,17 @@
       </section>
       <div class="mv-top">
         <section class="card sx-hero idle" id="sx-hero" aria-labelledby="sx-head">
-          <div class="sx-scene" id="sxScene" aria-hidden="true">${A.homeScene()}</div>
+          <div class="raid sky" id="sky"><div class="raid-scene" id="skyScene">
+            <div class="raid-key">
+              <div class="key-links"><button class="link" id="sxFull" data-act="sx-full" aria-pressed="false">Full view</button><button class="link" data-act="sx-real" aria-expanded="false" aria-controls="sxReal">What am I looking at?</button></div>
+              <div class="real" id="sxReal" tabindex="0" role="note" hidden>
+                <p><b>Real:</b> the pieces of debris left are this PC's Kessler@Home task: one piece goes for every 5% done, and a new task brings a full sky. He works only while a science task runs on the GPU; off or paused, the picture stands still.</p>
+                <p><b>"Task finished"</b> pops when the task's progress starts again from the beginning. Notes by the island are science vault releases that reached this wallet.</p>
+                <p><b>Theatre only:</b> which piece he eats next, the stars, the moon and the clouds. Nothing in the picture switches science on or off.</p>
+              </div>
+            </div>
+            <div id="sxCallouts" aria-live="polite"></div>
+          </div></div>
           <div class="sx-now">
             <p class="eyebrow sx-eye"><i class="sx-live"></i>Right now on this PC's GPU</p>
             <h2 class="sx-head" id="sx-head" data-b="sx-head">Checking the science client</h2>
@@ -751,7 +761,7 @@
     $('#sx-nolink').hidden = lkState(s) === 'linked';
     sxSheetPaint();
     // the hero and the tiles: what the GPU does now, the team, the science vault
-    hero.classList.toggle('idle', p == null); hero.classList.toggle('running', st === 'run'); hero.classList.toggle('warn', st === 'idle' && down);
+    skyFeed(); hero.classList.toggle('idle', p == null); hero.classList.toggle('running', st === 'run'); hero.classList.toggle('warn', st === 'idle' && down);
     put('sx-head', st === 'run' ? 'Simulating orbital debris' : st === 'idle' ? (down ? cap(s.boinc) : 'No task on the GPU right now') : st === 'paused' ? ('GPU science is paused ' + sciUntil(s)).trim() : 'GPU science is off');
     put('sx-pn', p != null ? pct : { run: 'Running', idle: 'Waiting', paused: 'Paused', off: 'Off' }[st]); put('sx-pu', p != null ? '% done' : '');
     $('#sx-eat').style.width = p != null ? pct + '%' : '0'; $('#sx-eatbar').setAttribute('aria-valuenow', p != null ? String(Math.round(p * 100)) : '0');
@@ -801,11 +811,42 @@
   CH['sci-bat'] = t => { if (S.sci) sciSet({ pause_on_battery: t.checked }); else t.checked = !t.checked; };
   const sendTemp = debounce(v => sciSet({ temp_limit_c: v }), 350);
   IN['sci-temp'] = t => { if (!S.sci) return; t.style.setProperty('--p', ((+t.value - 60) / 35 * 100) + '%'); put('tempk', t.value + ' °C'); sendTemp(+t.value); S.sci.temp_limit_c = +t.value; sciUpd(); };
+  /* the sky watch (sky.js): real are the task's progress (pieces left), whether a task runs, a pause, a finished task */
+  const SKY = { canvas: null, scene: null, last: null };
+  function skyFeed() {
+    const sc = SKY.scene, s = S.sci; if (!sc || !s) return;
+    const st = sciState(s), p = sciProg();
+    if (st === 'run' && SKY.last != null && SKY.last >= 0.9 && (p == null || p < 0.2)) sc.taskDone(null);   // the task started over: it finished
+    if (p != null) SKY.last = p; else if (st !== 'run') SKY.last = null;
+    sc.setData({ running: st === 'run', progress: p != null ? p : SKY.last || 0, paused: st === 'paused' ? (s.paused_until ? clock(s.paused_until) : 'later') : '' });
+  }
+  function sxFull(on) {
+    const f = $('#sky'); if (!f || f.classList.contains('full') === on) return;
+    f.classList.toggle('full', on); const b = $('#sxFull'); b.textContent = on ? 'Exit full view' : 'Full view'; b.setAttribute('aria-pressed', String(on)); if (SKY.scene) SKY.scene.resize();
+  }
+  ACT['sx-full'] = () => sxFull(!$('#sky').classList.contains('full'));
+  ACT['sx-real'] = t => { const r = $('#sxReal'), open = r.hidden; r.hidden = !open; t.setAttribute('aria-expanded', String(open)); };
+  // a science vault release reached this wallet while the Science tab is open: a note floats up over the island
+  function sxCallout(g) {
+    const box = $('#sxCallouts'); if (!box || S.tab !== 'science') return;
+    const el = document.createElement('div'); el.className = 'callout sci' + (RM ? ' hold' : '');
+    el.innerHTML = `Science vault release +${esc(fmt(fromBase(g.base), 4, 4))} <small>GOOSE</small>`;
+    el.style.left = '50%'; el.style.top = 64 + box.children.length * 40 + 'px'; box.appendChild(el); setTimeout(() => el.remove(), 3200);
+  }
   // team 79's place, as the goose pool read it (pool.team): once every 5 minutes while the Science tab is open
   async function pullTeam() { try { S.team = await call('pool.team'); S.teamErr = false; } catch (e) { S.teamErr = true; } S.teamAt = Date.now(); sciUpd(); }
   // "Finish setup": the setup steps live in Settings
   ACT['sx-finish'] = () => { SX.goSetup = true; location.hash = 'settings'; };
-  WIRE.science = () => { sciUpd(); if (!S.teamAt || Date.now() - S.teamAt > 60000) pullTeam(); every(pullTeam, 300000); if (SX.goLink) { SX.goLink = false; requestAnimationFrame(() => ACT['sx-golink']()); } pullScience().then(() => { if (S.sci && S.sci.account === 'working') sxWatch(); }); if (!S.bal) pullWallet(); every(pullScience, 15000); };
+  WIRE.science = () => {
+    if (!SKY.scene) {
+      const c = SKY.canvas = document.createElement('canvas'); c.id = 'skyCanvas'; c.setAttribute('role', 'img');
+      c.setAttribute('aria-label', 'A paper diorama of a small island under a night sky ringed with orbital debris. The goose stands by a radar dish and eats a piece of debris for every bit of the science task that is done.');
+      SKY.scene = GOOSE_SKY.createSky(c); SKY.scene.readColors(); SKY.scene.setLevel(RM ? 'still' : 'full');
+    }
+    $('#skyScene').prepend(SKY.canvas); SKY.scene.setShown(true); skyFeed(); requestAnimationFrame(() => SKY.scene && SKY.scene.resize());
+    const ro = new ResizeObserver(() => SKY.scene.resize()); ro.observe($('#skyScene'));
+    onLeave(() => { ro.disconnect(); SKY.scene.setShown(false); });
+    sciUpd(); if (!S.teamAt || Date.now() - S.teamAt > 60000) pullTeam(); every(pullTeam, 300000); if (SX.goLink) { SX.goLink = false; requestAnimationFrame(() => ACT['sx-golink']()); } pullScience().then(() => { if (S.sci && S.sci.account === 'working') sxWatch(); }); if (!S.bal) pullWallet(); every(pullScience, 15000); };
 
   /* ---- the setup sheet (the pill and "Account details" open it) and the Kessler@Home sign-in.
      The sign-in is only for the BOINC that comes with the wallet. The email and the password go to science.sign_in
@@ -1671,7 +1712,7 @@
   /* ---------- wiring: one listener per kind of event ---------- */
   document.addEventListener('click', e => { const t = e.target.closest('[data-act]'); if (!t || t.disabled) return; const fn = ACT[t.dataset.act]; if (fn) { e.preventDefault(); fn(t, e); } });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { if (!$('.sheet')) mineFull(false); closeSheet(); }
+    if (e.key === 'Escape') { if (!$('.sheet')) { mineFull(false); sxFull(false); } closeSheet(); }
     if (e.key === 'Tab') sheetTab(e);
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('a[role=button][data-act]')) { e.preventDefault(); const fn = ACT[e.target.dataset.act]; if (fn) fn(e.target, e); }
   });
