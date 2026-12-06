@@ -254,6 +254,10 @@
   const actAmt = a => esc((a.kind === 'sent' ? '−' : '+') + fmt(a.amount_goose));
   const actStatus = a => { const st = String(a.status || ''); return st === 'on its way' ? '<span class="chip y">on its way</span>' : /^refused/.test(st) ? `<span class="chip c">refused</span>${refusedCode(st) ? ' ' + esc(why(refusedCode(st))) : ''}` : esc(st.replace(/\d+/, d => grp(d))); };
   const actAgo = a => esc(ago(a.time));
+  // where a line leads in the Explorer: a send or receipt to its send page, a mined block to its block page; nothing for the rest
+  const actGo = a => /^refused/.test(String(a.status || '')) ? null : (a.kind === 'sent' || a.kind === 'received') && /^[0-9a-f]{64}$/i.test(String(a.id || '')) ? 'explorer/tx/' + a.id
+    : a.kind === 'mined' && a.height != null && Number.isSafeInteger(int(a.height)) ? 'explorer/block/' + int(a.height) : null;
+  const actTitle = a => { const g = actGo(a); return g ? `<a class="act-go" data-act="act-open" href="#${g}" title="Open in the Explorer">${esc(actLabel(a))}</a>` : esc(actLabel(a)); };
   const actNo = a => /^refused/.test(String(a.status || '')) ? ' no' : '';   // a refused send: its amount never left
   const pending = () => S.items.filter(a => a.kind === 'sent' && a.status === 'on its way');
   const cap = t => { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); };
@@ -293,7 +297,7 @@
     const [i] = balParts(), box = a.parentElement.clientWidth;
     a.style.fontSize = Math.max(30, Math.min(56, Math.floor((box - 110) / (i.length * .56 + 1.4)))) + 'px';
   }
-  const feedHTML = n => S.items.length ? S.items.slice(0, n).map(a => `<div class="item${a._new ? ' new' : ''}${actNo(a)}"><i style="--c:${kindC(a)}"></i><div class="l"><b>${esc(actLabel(a))}</b><span>${actStatus(a)}</span></div><div class="r"><span class="amt-s">${actAmt(a)}</span><span class="when">${actAgo(a)}</span></div></div>`).join('')
+  const feedHTML = n => S.items.length ? S.items.slice(0, n).map(a => `<div class="item${a._new ? ' new' : ''}${actNo(a)}"><i style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)}</span></div><div class="r"><span class="amt-s">${actAmt(a)}</span><span class="when">${actAgo(a)}</span></div></div>`).join('')
     : '<p class="none">Nothing yet. GOOSE you mine, receive or send shows up here.</p>';
   // what mining, the pool and the science vault brought in since local midnight, as far as the activity list goes back
   const earnedToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); const t0 = d.getTime() / 1000;
@@ -338,9 +342,10 @@
   const ACT_F = [['all', 'All'], ['received', 'Received'], ['sent', 'Sent'], ['mined', 'Mined'], ['pool', 'Pool'], ['vault', 'Vault']];
   const actFits = a => S.actF === 'all' || (S.actF === 'received' ? a.kind === 'received' || a.kind === 'closed' : a.kind === S.actF);
   const actFilterHTML = () => `<div class="filt" role="group" aria-label="Show">${ACT_F.map(([k, w]) => `<button type="button" class="fbtn" data-act="act-filter" data-f="${k}" aria-pressed="${S.actF === k}">${w}</button>`).join('')}</div>`;
-  const actRows = () => { const list = S.items.filter(actFits); return list.length ? list.map(a => `<div class="row${actNo(a)}"><i class="dot" style="--c:${kindC(a)}"></i><div class="l"><b>${esc(actLabel(a))}</b><span>${actStatus(a)} · ${actAgo(a)}</span></div><div class="r">${actAmt(a)}<span>GOOSE</span></div></div>`).join('') : S.items.length ? `<p>No ${esc(ACT_F.find(f => f[0] === S.actF)[1].toLowerCase())} lines yet.</p>` : '<p>Nothing yet. GOOSE you mine, receive or send shows up here.</p>'; };
+  const actRows = () => { const list = S.items.filter(actFits); return list.length ? list.map(a => `<div class="row${actNo(a)}"><i class="dot" style="--c:${kindC(a)}"></i><div class="l"><b>${actTitle(a)}</b><span>${actStatus(a)} · ${actAgo(a)}</span></div><div class="r">${actAmt(a)}<span>GOOSE</span></div></div>`).join('') : S.items.length ? `<p>No ${esc(ACT_F.find(f => f[0] === S.actF)[1].toLowerCase())} lines yet.</p>` : '<p>Nothing yet. GOOSE you mine, receive or send shows up here.</p>'; };
   const ACT = Object.create(null), FORMS = Object.create(null), IN = Object.create(null), CH = Object.create(null);
   ACT.close = closeSheet;
+  ACT['act-open'] = t => { closeSheet(true); location.hash = t.getAttribute('href').slice(1); };
   ACT.link = async t => { const url = link(t.dataset.link); if (!url) return; try { await call('app.open_link', { url }); toast('Opened in your browser', t.textContent, 4000, 'calm'); } catch (e) { oops(e); } };
   ACT['act-filter'] = t => { S.actF = t.dataset.f; document.querySelectorAll('.filt .fbtn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === S.actF))); $('#act-rows').innerHTML = actRows(); };
   ACT.activity = () => { const b = S.bal || {}; S.actF = 'all'; openSheet('Activity', `<p>Everything that reached or left your wallet, newest first.</p>${actFilterHTML()}<div class="rows" id="act-rows">${actRows()}</div>
