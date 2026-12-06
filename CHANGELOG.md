@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0 (2026-12-06)
+
+Plain update, no chain change.
+
+- A slimmer wallet: a thinner header and tighter spacing on every tab.
+- A bar with the mining and science switches sits on every tab, so you can turn either one on or off from anywhere.
+- The Wallet home is compact and fits one window.
+- Settings opens with backup, sign a message and Kessler setup.
+- The "See all" activity sheet has filter buttons: All, Received, Sent, Mined, Pool, Vault.
+- The wallet remembers the peers it has learned, ships a seed list, and warns sooner when it has no peers.
+  (This is the fix that was planned as 1.3.2; it ships here.)
+
 ## 1.3.1 (2026-12-05)
 
 Plain update, no chain change.
