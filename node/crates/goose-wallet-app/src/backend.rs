@@ -1465,6 +1465,7 @@ impl Backend {
             json!({"gpu": gpu, "paused_until": if paused_until > t { json!(paused_until) } else { Value::Null },
                   "pause_on_battery": pause_on_battery, "temp_limit_c": temp_limit_c, "gpu_pct": gpu_pct, "gpu_pct_live": sc.client == "bundled" && lock(&self.throttle).working(),
                   "on_battery": crate::power::on_battery(), "temp_c": sc.temp_c, "boinc": sc.boinc,
+                  "tasks_hour": sc.finished_within(3600, now()), "tasks_day": sc.finished_within(86_400, now()),
                   "running": sc.running, "progress": sc.progress.map(|p| (p * 1000.0).round() / 1000.0), "linked": link == "linked" || link == "move waiting", "user": user,
                   "link": link, "code": code, "link_note": link_note, "allow_move_to": self.allowed_move(),
                   "team": 79, "note": note, "client": sc.client, "account": acct.0, "account_name": acct.1,
