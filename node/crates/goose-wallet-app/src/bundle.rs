@@ -477,4 +477,26 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Windows, for real: another program holds the old file open the way C's fopen does (others may read and
+    /// write, not delete), so it cannot be removed and a new one meets it (os error 80). It is written over.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_password_file_held_open_by_another_program_is_written_over() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("goose-bundle-pw-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(AUTH_FILE);
+        std::fs::write(&path, "AN-OLD-PASSWORD-THAT-IS-LONGER-THAN-THE-NEW-ONE-0123456789").unwrap();
+        // FILE_SHARE_READ | FILE_SHARE_WRITE, no FILE_SHARE_DELETE
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0x1 | 0x2).open(&path).unwrap();
+        assert!(std::fs::remove_file(&path).is_err(), "the held file cannot be removed (the bug's start)");
+        let pw = new_password().unwrap();
+        write_password(&dir, &pw).unwrap();
+        drop(held);
+        // test side only: no real password is ever here
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), *pw);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
