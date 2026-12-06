@@ -55,7 +55,7 @@ const GOOSE_POOL = (() => {
       + soon('NEXT CUT', 'your part of a block') + st('YOUR UPTIME', m ? pct(m.uptime.day) : '–', m ? pct(m.uptime.week) + ' over 7 days' : 'today', 'me') + soon('PAID TODAY', 'to miners'));
     const rows = s ? s.list.filter(r => r.shares.day > 0).sort((a, b) => b.shares.day - a.shares.day).slice(0, 40) : [];
     set('#pMinersK', s ? `MINERS · ${x.num(s.miners)} ONLINE · ${x.num(s.miners_all_time)} EVER` : 'MINERS');
-    set('#pMiners', rows.length ? rows.map(r => `<button class="lr${r.you ? ' me' : ''}" data-act="pool-miner" data-a="${x.esc(r.address)}"><i class="av" style="background:${hue(r.address)}"></i><span class="ad">${r.you ? 'You' : `<i>${x.esc(r.address.slice(0, 9))}</i><u>…${x.esc(r.address.slice(-4))}</u>`}</span><span>${x.num(r.shares.day)} sh</span><span class="ut">${pct(r.uptime.day)}</span><span>${x.num(r.blocks.day)} blk</span></button>`).join('')
+    set('#pMiners', rows.length ? rows.map(r => `<button class="lr${r.you ? ' me' : ''}" data-act="pool-miner" data-a="${x.esc(r.address)}"><i class="av" style="background:${hue(r.address)}"></i><span class="ad">${r.you ? 'You' : `<i>${x.esc(r.address.slice(0, 9))}</i><u>…${x.esc(r.address.slice(-4))}</u>`}</span><span>${x.num(r.shares.day)} sh</span><span class="sp">${speed(r)}</span><span class="ut">${pct(r.uptime.day)}</span><span class="blk">${x.num(r.blocks.day)} blk</span></button>`).join('')
       : `<p class="pnote">${s ? 'No shares yet today.' : P.err ? 'The goose pool is not answering.' : 'Asking the goose pool…'}</p>`);
     const on = sci && sci.gpu === 'on', gpuWord = !sci ? '–' : sci.gpu === 'on' ? 'On' : sci.gpu === 'paused' ? 'Paused' : 'Off';
     set('#pSciStrip', (t && t.ready ? st('TEAM PLACE', '#' + x.num(t.rank), `of ${x.num(t.teams)} teams`) + st('TEAM CREDIT', big(t.credit), 'all time') + st('LATELY', big(t.recent_credit), `credit a day · #${x.num(t.rank_recent)} by pace`)
@@ -84,10 +84,12 @@ const GOOSE_POOL = (() => {
     const lo = Math.min(...rk), hi = Math.max(...rk), X = i => 6 + i * (W - 12) / (rk.length - 1), Y = v => 8 + (hi === lo ? 0.5 : (v - lo) / (hi - lo)) * (H - 30);
     a.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${rk.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join('')}" fill="none" stroke="#2F7F6C" stroke-width="3" stroke-linejoin="round"/>${rk.map((v, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${i === rk.length - 1 ? 5 : 2.5}" fill="${i === rk.length - 1 ? '#E07A4F' : '#2F7F6C'}"/>`).join('')}<text x="6" y="${H - 4}">place, ${days} days</text><text x="${W - 6}" y="${H - 4}" text-anchor="end">today #${rk[rk.length - 1]}</text></svg>`;
   }
+  // a miner's speed now (the pool's estimate over the last 10 minutes); an older pool sends none
+  function speed(r) { const h = r.hashrate; return typeof h === 'number' && isFinite(h) && h >= 0 ? P.x.hashParts(h).join(' ') : '–'; }
   function minerSheet(t) {
     const x = P.x, r = P.stats && P.stats.list.find(m => m.address === t.dataset.a); if (!r) return;
     const tri = (k, o, f = x.num) => `<span class="lab">${k}</span><div class="tri3"><div><span>today</span><b>${f(o.day)}</b></div><div><span>7 days</span><b>${f(o.week)}</b></div>${o.all != null ? `<div><span>all time</span><b>${f(o.all)}</b></div>` : ''}</div>`;
-    x.openSheet(r.you ? 'You, in the goose pool' : 'A miner in the goose pool', `<div class="addr">${x.esc(r.address)}</div>${tri('Shares', r.shares)}${tri('Blocks found', r.blocks)}${tri('Time at work', r.uptime, pct)}<p class="hint">Last share ${r.last_share ? x.ago(r.last_share) : 'never'}. What each miner was paid is coming.</p>`);
+    x.openSheet(r.you ? 'You, in the goose pool' : 'A miner in the goose pool', `<div class="addr">${x.esc(r.address)}</div>${tri('Shares', r.shares)}${tri('Blocks found', r.blocks)}${tri('Time at work', r.uptime, pct)}<span class="lab">Speed now</span><div class="tri3"><div><span>over the last 10 minutes, an estimate</span><b>${speed(r)}</b></div></div><p class="hint">Last share ${r.last_share ? x.ago(r.last_share) : 'never'}. What each miner was paid is coming.</p>`);
   }
 
   /* ---------- asking: the pool's numbers every 15 s (and at each new block), the team's place every 5 minutes ---------- */

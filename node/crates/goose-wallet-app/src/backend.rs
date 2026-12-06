@@ -229,7 +229,25 @@ fn pool_miner(m: &Value, mine: Option<&str>) -> Option<Value> {
     let part = |v: &Value| v.as_f64().filter(|x| (0.0..=1.0).contains(x)).unwrap_or(0.0);
     Some(json!({"you": mine == Some(address.as_str()), "address": address, "shares": three(&m["shares"]),
         "blocks": three(&m["blocks"]), "uptime": {"day": part(&m["uptime"]["day"]), "week": part(&m["uptime"]["week"])},
-        "last_share": count(&m["last_share"])}))
+        "last_share": count(&m["last_share"]),
+        // hashes a second over the last minutes; null when an older pool does not send it
+        "hashrate": m["hashrate"].as_f64().filter(|x| x.is_finite() && *x >= 0.0)}))
+}
+
+#[cfg(test)]
+mod pool_miner_tests {
+    use super::pool_miner;
+    use serde_json::json;
+
+    #[test]
+    fn a_miners_speed_passes_through_or_is_null() {
+        let addr = "00".repeat(std::mem::size_of::<goose_rules::hash::Addr>());
+        let with = pool_miner(&json!({"addr": addr, "hashrate": 1234.5}), None).unwrap();
+        assert_eq!(with["hashrate"], json!(1234.5));
+        for bad in [json!({"addr": addr}), json!({"addr": addr, "hashrate": null}), json!({"addr": addr, "hashrate": "fast"}), json!({"addr": addr, "hashrate": -1})] {
+            assert!(pool_miner(&bad, None).unwrap()["hashrate"].is_null(), "{bad}");
+        }
+    }
 }
 
 /// Why a send to the wallet's own address is not quoted or sent.

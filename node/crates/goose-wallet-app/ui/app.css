@@ -1060,7 +1060,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .poolview .legend{display:grid;grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 8px;font-size:12px;align-items:center}
 .poolview .legend i{width:10px;height:10px;border-radius:3px;display:block} .poolview .legend b{font:500 12px var(--mono);text-align:right}
 .poolview .lst{margin-top:6px;overflow-y:auto;min-height:0;flex:1}
-.poolview .lr{display:grid;grid-template-columns:18px minmax(0,1fr) 92px 42px 72px;gap:8px;align-items:center;width:100%;min-height:30px;padding:5px 2px;border:0;border-top:2px solid var(--line);background:none;font:500 11.5px var(--mono);text-align:right;white-space:nowrap}
+.poolview .lr{display:grid;grid-template-columns:18px minmax(0,1fr) 92px 74px 42px 72px;gap:8px;align-items:center;width:100%;min-height:30px;padding:5px 2px;border:0;border-top:2px solid var(--line);background:none;font:500 11.5px var(--mono);text-align:right;white-space:nowrap}
 .poolview .lr:hover{background:var(--paper)} .poolview .lr.me{background:#F7E4B4;border-radius:8px}
 .poolview .lr .ad{display:flex;min-width:0;text-align:left;overflow:hidden} .poolview .lr .ad i{font-style:normal;min-width:0;overflow:hidden} .poolview .lr .ad u{flex:none;text-decoration:none} .poolview .av{width:18px;height:18px;border-radius:6px;display:block}
 .poolview .tm{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px;align-items:center}
@@ -1085,7 +1085,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
   .poolview .lst{max-height:340px} .poolview .lr{min-height:40px}
 }
 /* a narrow column keeps the address whole: time at work is in the miner's sheet */
-@media (min-width:761px) and (max-width:980px),(max-width:420px){.poolview .lr{grid-template-columns:18px minmax(0,1fr) 92px 72px} .poolview .lr .ut{display:none} .poolview .lr .ad i{max-width:6ch} .poolview .tm{grid-template-columns:1fr}}
+@media (min-width:761px) and (max-width:980px),(max-width:420px){.poolview .lr{grid-template-columns:18px minmax(0,1fr) 92px 74px} .poolview .lr .ut,.poolview .lr .blk{display:none} .poolview .lr .ad i{max-width:6ch} .poolview .tm{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.poolview .ptoast{transition:none}}
 
 @media (forced-colors:active){
