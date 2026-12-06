@@ -157,6 +157,10 @@ textarea.field{resize:vertical}
 .row .r span{display:block;font:400 12.5px var(--sans);color:var(--mute)}
 .row.total .l b,.row.total .r{font-weight:700;font-size:16px}
 .row.no .r{text-decoration:line-through;text-decoration-thickness:2px;color:var(--mute)}
+.filt{display:flex;flex-wrap:wrap;gap:6px}
+.fbtn{font:500 13px/1.2 var(--sans);padding:6px 10px;border:2px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);cursor:pointer;white-space:nowrap}
+.fbtn:hover:not([aria-pressed=true]){background:var(--line)}
+.fbtn[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--paper)}
 .lab{font:600 13px/1.2 var(--sans);color:var(--ink);margin:4px 0 -7px;display:block}
 .paperpad{background:var(--paper);border-radius:18px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .paperpad .lab{font:400 11.5px/1.2 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
@@ -1139,15 +1143,15 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 @media (forced-colors:active){
   .card,.raid-card,.sheet,.inset,.paperpad,.st-dial,.st-blk,.st-adv,.sx-task,.kl-c,.tcell,.tape-none,.tape-lbl,.toast,.real,.upbar,.pill,.chip,.rtag,.adv,.callout,
   .warn,.hint.warn,.st-note,.words li,.st-now,.unit,.amt small,.sending small,.sx-goose,.numchip,.rail,.tabbar{border:1px solid CanvasText}
-  .btn,.choice,.st-preset,.x,.st-adv-chev{border:1px solid ButtonText}
+  .btn,.choice,.st-preset,.fbtn,.x,.st-adv-chev{border:1px solid ButtonText}
   .btn:disabled,.st-preset:disabled,.btn[aria-disabled=true]{border-color:GrayText;opacity:1}
-  .nav.on,.st-preset.on,.btn.go,.btn.ink,.choice.go,.sx-setup-pill{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none;
+  .nav.on,.st-preset.on,.fbtn[aria-pressed=true],.btn.go,.btn.ink,.choice.go,.sx-setup-pill{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none;
     --ink:HighlightText;--mute:HighlightText;--line:HighlightText;--paper:Highlight;--clay-d:HighlightText}
   .btn.go:hover:not(:disabled),.btn.ink:hover:not(:disabled),.choice.go:hover{background:Highlight}
   .btn.go:disabled,.btn.ink:disabled{background:Canvas;color:GrayText;border-color:GrayText}
   .hold .fill{opacity:.3}
   :focus-visible{outline-color:CanvasText}
-  .nav.on:focus-visible,.st-preset.on:focus-visible,.btn.go:focus-visible,.btn.ink:focus-visible,.choice.go:focus-visible,.sx-setup-pill:focus-visible{outline-color:Highlight}
+  .nav.on:focus-visible,.st-preset.on:focus-visible,.fbtn[aria-pressed=true]:focus-visible,.btn.go:focus-visible,.btn.ink:focus-visible,.choice.go:focus-visible,.sx-setup-pill:focus-visible{outline-color:Highlight}
   .field:focus,.amount:focus,.proofbox:focus{outline:2px solid Highlight;outline-offset:1px}
   .sw,.sw-t input,.rng,.st-rng,input[type=range],.meter,.sx-eat,.sx-mark,.stepdots,.st-ticks,.tcell .split,.pulse,.sx-live,.sx-task-dot,.st-dial-key,.up-title.busy,.st-busy,.done{forced-color-adjust:none;
     --ink:CanvasText;--mute:CanvasText;--paper:Canvas;--white:Canvas;--line:GrayText;--line-d:GrayText;--faint:GrayText;--mint:Highlight;--mint-d:Highlight;--clay:Highlight;--clay-d:Highlight;--yolk-d:Highlight;--c:Highlight}
