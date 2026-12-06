@@ -1383,7 +1383,7 @@ impl Backend {
         let s = &i.settings;
         Ok(
             json!({"threads": s.threads, "max_threads": max_threads(), "proxy": s.proxy, "pool_url": s.pool_url,
-                  "start_mining": s.start_mining, "own_node": s.own_node}),
+                  "start_mining": s.start_mining, "mining_toasts": s.mining_toasts, "own_node": s.own_node}),
         )
     }
 
@@ -1397,6 +1397,9 @@ impl Backend {
         }
         if let Some(s) = a.get("start_mining") {
             lock(&self.inner).settings.start_mining = s.as_bool().ok_or("start_mining is true or false")?;
+        }
+        if let Some(s) = a.get("mining_toasts") {
+            lock(&self.inner).settings.mining_toasts = s.as_bool().ok_or("mining_toasts is true or false")?;
         }
         if let Some(t) = a.get("threads") {
             let t = t

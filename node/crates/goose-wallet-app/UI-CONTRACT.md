@@ -100,8 +100,8 @@ answers an error in words. Only numbers reach the screens. Days are UTC days; "w
 
 | name | args | answer |
 |---|---|---|
-| `settings.get` | | `threads`, `max_threads`, `proxy` (string, "" for none), `pool_url` (the goose pool's address; "" means mining solo. The light mode's pool must be https, or this computer), `start_mining` (bool), `own_node` (bool, default false) |
-| `settings.set` | any of `threads`, `proxy`, `start_mining` (off for a new wallet, until the person turns it on), `own_node`, `pool_url` (own node only; light mode is refused in words. Https, or this computer, as `https://host[:port]` only: a path or user name is refused; "" mines solo; running mining moves over at once. A refused or failed change leaves the address as it was. Turning `own_node` off while solo is refused in words) | what `settings.get` gives. A proxy is `socks5://host:port` or `http://host:port`. `own_node` switches the running wallet between light mode and its own node (a few seconds; the wallet stays open; mining moves over); it can fail with words, and then nothing changed. The own node's first peer is the goose pool's node unless the app was given peers. |
+| `settings.get` | | `threads`, `max_threads`, `proxy` (string, "" for none), `pool_url` (the goose pool's address; "" means mining solo. The light mode's pool must be https, or this computer), `start_mining` (bool), `mining_toasts` (bool, default false: a toast for each mining, goose pool or science vault payout), `own_node` (bool, default false) |
+| `settings.set` | any of `threads`, `proxy`, `start_mining` (off for a new wallet, until the person turns it on), `mining_toasts` (bool), `own_node`, `pool_url` (own node only; light mode is refused in words. Https, or this computer, as `https://host[:port]` only: a path or user name is refused; "" mines solo; running mining moves over at once. A refused or failed change leaves the address as it was. Turning `own_node` off while solo is refused in words) | what `settings.get` gives. A proxy is `socks5://host:port` or `http://host:port`. `own_node` switches the running wallet between light mode and its own node (a few seconds; the wallet stays open; mining moves over); it can fail with words, and then nothing changed. The own node's first peer is the goose pool's node unless the app was given peers. |
 
 ### Science (Kessler@Home, team 79)
 
@@ -213,7 +213,7 @@ screen shows `note` plainly and offers nothing to click.
   from `wallet.activity` (mined, pool and vault lines since local midnight). A phone scrolls the page as one.
 - "See all" on the Wallet tab opens a sheet with every activity line and a filter row: All, Received (a line that came in
   while the wallet was closed counts as received), Sent, Mined, Pool, Vault. One pick at a time; the sheet opens on All.
-  The filter only chooses which `wallet.activity` lines show; the "Not spendable yet" lines under it stay.
+  Payouts of one block (mined, pool, vault, and a receipt with no sender) show as one "Block payouts" line with the total; it opens to its parts. A send, or a receipt with a sender, is always its own line (and opens the Explorer). The filter only chooses which `wallet.activity` lines show; the "Not spendable yet" lines under it stay.
 - The Mine tab is mining only and only shows: the raid scene in a 360 px frame (Full view opens it over the window), the
   mining tiles (speed, shares and blocks this session, earned this session, mined today) with the CPU threads, the chain
   strip with the newest blocks, and a goose pool card from `pool.stats` (what mining brought this wallet today, this week

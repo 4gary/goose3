@@ -63,6 +63,11 @@ fn settings_science_and_the_wallet_file_without_a_node() {
     // a wallet without a node: create, then the settings survive a restart and the GPU stays off
     let made = b.call("settings.set", &json!({"start_mining": false}));
     assert_eq!(made["start_mining"], false);
+    assert_eq!(made["mining_toasts"], false, "mining toasts are off for a new wallet");
+    let made = b.call("settings.set", &json!({"mining_toasts": true}));
+    assert_eq!(made["mining_toasts"], true);
+    assert!(b.call("settings.set", &json!({"mining_toasts": "yes"}))["ok"] == Value::Bool(false));
+    b.call("settings.set", &json!({"mining_toasts": false}));
     let w = b.call("wallet.create", &json!({"password": null, "passphrase": null}));
     assert!(w["warnings"][0].as_str().unwrap().contains("No password"), "{w}");
     assert!(b.call("wallet.create", &json!({}))["error"]
