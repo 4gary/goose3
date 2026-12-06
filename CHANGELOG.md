@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.0 (2026-12-06)
+
+Plain update, no chain change. (This also carries the changes planned as 1.5.0; there is no separate 1.5.0.)
+
+- The Mine tab is only about mining: tiles for your mining, a strip with the chain, and a goose pool card.
+- The Science tab is only about science (Kessler): a setup strip, science tiles and one controls card.
+- A sky-watch scene on the Science tab.
+- The Science tab counts finished science tasks per hour.
+- The Pool miners list fits its card, and the phone's block tape no longer shows the age.
+- Sends and receipts in Activity open the Explorer.
+- The Pool tab shows the pool address, and a "Mine solo" switch lets you mine on your own instead of through the goose pool.
+- A "Report a bug" button sends a note to your goose pool, which forwards it to the team (the pool gets a small report desk for this).
+
 ## 1.4.0 (2026-12-06)
 
 Plain update, no chain change.
