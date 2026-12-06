@@ -65,17 +65,12 @@ fn write_password(dir: &Path, pw: &str) -> Result<(), String> {
 ///
 /// A new file is made where it can be, so an old one's permissions are not kept. On Windows the old one cannot
 /// always be removed: a program that has it open (a virus scan, the search indexer, a client that is still ending)
-/// stops a remove but not a write. A new file then meets the old one ("The file exists", os error 80), so the old
-/// file is written over in place instead: a plain file only (never through a link), its read-only mark taken off
-/// and, on Unix, made this account's only. When that fails too, the words say why, not just that a file exists.
-fn write_password_with(dir: &Path, pw: &str, remove: impl Fn(&Path) -> std::io::Result<()>) -> Result<(), String> {
-    use std::io::{ErrorKind, Write};
+/// stops a remove but not a write. A new file then meets the old one ("The file exists", os error 80, or "access
+/// denied" while its remove waits), so the old file is written over in place instead (`over_old`).
+fn write_password_with(dir: &Path, pw: &str, remove: fn(&Path) -> std::io::Result<()>) -> Result<(), String> {
+    use std::io::Write;
     let path = dir.join(AUTH_FILE);
-    let words = |e: &dyn std::fmt::Display| format!("cannot write the science client's password: {e}");
-    let gone = match remove(&path) {
-        Err(e) if e.kind() != ErrorKind::NotFound => Some(e),
-        _ => None,
-    };
+    let gone = remove(&path);
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
@@ -83,31 +78,24 @@ fn write_password_with(dir: &Path, pw: &str, remove: impl Fn(&Path) -> std::io::
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    let mut f = match o.open(&path) {
-        Ok(f) => f,
-        // Windows: a file whose remove is still waiting on a program that has it open answers "access denied"
-        Err(e) if e.kind() == ErrorKind::AlreadyExists || (gone.is_some() && e.kind() == ErrorKind::PermissionDenied) => over_old(&path).map_err(|e2| {
-            let why = gone.as_ref().map(|g| format!(" ({g})")).unwrap_or_default();
-            words(&format!("the old one could not be removed{why} or written over ({e2})"))
-        })?,
-        Err(e) => return Err(words(&e)),
-    };
-    f.write_all(pw.as_bytes()).map_err(|e| words(&e))?;
-    f.set_len(pw.len() as u64).map_err(|e| words(&e))
+    match o.open(&path) {
+        Err(_) if gone.is_err() => over_old(&path),
+        f => f,
+    }
+    .and_then(|mut f| f.write_all(pw.as_bytes()))
+    .map_err(|e| format!("cannot write the science client's password: {e}"))
 }
 
-/// The old password file, opened to be written over (emptied first): only a plain file, never a link or a folder.
+/// The old password file, opened to be written over (emptied first): a plain file only, never a link or a folder,
+/// its read-only mark taken off (on Unix: made this account's only).
 fn over_old(path: &Path) -> std::io::Result<std::fs::File> {
     let m = std::fs::symlink_metadata(path)?;
-    if !m.file_type().is_file() {
-        return Err(std::io::Error::other("it is not a plain file"));
+    if !m.is_file() {
+        return Err(std::io::Error::other("its old file is not a plain file"));
     }
     let mut perm = m.permissions();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        perm.set_mode(0o600);
-    }
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o600);
     #[cfg(not(unix))]
     #[allow(clippy::permissions_set_readonly_false)]
     perm.set_readonly(false);
@@ -464,7 +452,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(AUTH_FILE).join("inside")).unwrap();
         let e = write_password(&dir, "0123").unwrap_err();
-        assert!(e.contains("could not be removed") && e.contains("not a plain file"), "{e}");
+        assert!(e.contains("not a plain file"), "{e}");
         #[cfg(unix)]
         {
             let d2 = dir.join("linked");

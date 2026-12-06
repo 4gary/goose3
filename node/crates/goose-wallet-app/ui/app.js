@@ -924,9 +924,9 @@
     SX.signing = false;
   };
   // the sign-in runs in the wallet for a few seconds to a minute: ask every 2 seconds until it is over, then say how it ended
-  let sxTimer = 0, sxOut = false;   // sxOut: the job watched is a sign-out
+  let sxTimer = 0, sxOut = false;   // sxOut: watching a sign-out
   function sxWatch(out) {
-    sxOut = !!out;   // one job at a time (the wallet refuses a second): the latest one asked for is the one watched
+    sxOut = !!out;
     if (sxTimer) return;
     let n = 0;
     sxTimer = setInterval(async () => {
@@ -942,11 +942,10 @@
   ACT['sx-signout'] = () => openSheet('Sign out of Kessler@Home?', `<p>This PC is detached from Kessler@Home and GPU science is turned off. Your Kessler account itself is not touched.</p>
     <div class="btns"><button class="btn" data-act="close">Stay signed in</button><button class="btn ink big grow" data-act="sx-signout-now" data-focus>Sign out</button></div>`);
   const sxOutFailed = why => toast('The sign-out did not finish', dot(cap(why || 'try again in a moment')) + ' GPU science is off.', 12000, 'calm');
-  // The dialog always closes: on the answer, on words, or after 15 s with none (the wallet goes on by itself). The
-  // sign-out itself runs in the wallet: how it ends is said when it is over, never as done before it is.
+  // the dialog always closes (answer, words, or 15 s without one); how the sign-out ended is said once it is over
   ACT['sx-signout-now'] = async t => { t.disabled = true;
     let r = null, err = null;
-    const slow = new Promise((_, no) => setTimeout(() => { const e = new Error('the wallet is still busy with the science client: this says how it ended when it is over'); e.slow = true; no(e); }, 15000));
+    const slow = new Promise((_, no) => setTimeout(() => { const e = new Error('the wallet is still busy with the science client: you are told how it ends'); e.slow = true; no(e); }, 15000));
     try { r = await Promise.race([call('science.sign_out'), slow]); } catch (e) { err = e; }
     if (t.isConnected) closeSheet();
     if (r) setSci(r);
