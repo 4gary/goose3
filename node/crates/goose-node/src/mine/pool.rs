@@ -156,6 +156,8 @@ pub struct Status {
     pub members: usize,
     pub shares: usize,
     pub hashrate: f64,
+    /// Each miner's share of `hashrate`: the work of its accepted shares over the same recent span.
+    pub rates: Vec<(Addr, f64)>,
     pub blocks_found: u64,
     pub sessions: usize,
     pub faults: u64,
@@ -240,7 +242,7 @@ pub struct Pool {
     xn: u64,
     events: Vec<Value>,
     pub block_id: Option<Id>,
-    rate: VecDeque<(u64, f64)>, // (time, work) of accepted shares
+    rate: VecDeque<(u64, f64, Addr)>, // (time, work, miner) of accepted shares
     last_prune: u64,
     pub faults: u64,
     pub template_faults: u64,
@@ -854,7 +856,7 @@ impl Pool {
             s.last_ok = now;
         }
         self.rate
-            .push_back((now, to_f64(&work_of_target(&U512::from_be32(&share)))));
+            .push_back((now, to_f64(&work_of_target(&U512::from_be32(&share))), addr));
         if self.rate.len() > 20_000 {
             self.rate.pop_front();
         }
@@ -963,7 +965,8 @@ impl Pool {
         Ok(std::mem::take(&mut self.events))
     }
 
-    pub fn status(&mut self, now: u64) -> Status {
+    /// `with_rates` also splits the recent speed per miner (only `/pool/stats` needs that).
+    pub fn status(&mut self, now: u64, with_rates: bool) -> Status {
         let span_start = now.saturating_sub(self.lim.rate_seconds);
         while self
             .rate
@@ -973,10 +976,16 @@ impl Pool {
             self.rate.pop_front();
         }
         let mut rate = 0.0;
+        let mut rates: HashMap<Addr, f64> = HashMap::new();
         if self.rate.len() >= 2 {
             let span = now.saturating_sub(self.rate[0].0).max(1) as f64;
             rate = self.rate.iter().map(|r| r.1).sum::<f64>() / span;
+            for r in self.rate.iter().filter(|_| with_rates) {
+                *rates.entry(r.2).or_insert(0.0) += r.1 / span;
+            }
         }
+        let mut rates: Vec<(Addr, f64)> = rates.into_iter().collect();
+        rates.sort_by_key(|r| r.0);
         let mut counts: HashMap<Addr, usize> = HashMap::new();
         for (_, a) in &self.win {
             *counts.entry(*a).or_insert(0) += 1;
@@ -987,6 +996,7 @@ impl Pool {
             members: window.len(),
             shares: self.win.len(),
             hashrate: rate,
+            rates,
             blocks_found: self.blocks_found,
             sessions: self.sessions.len(),
             faults: self.faults,
@@ -996,7 +1006,7 @@ impl Pool {
 
     /// What `GET /pool/stats` needs from memory, and the reader that scans the file (outside the pool's lock).
     pub fn stats_parts(&mut self, now: u64) -> (Status, StatsReader) {
-        (self.status(now), self.store.reader())
+        (self.status(now, true), self.store.reader())
     }
 
     pub fn store_ok(&self) -> bool {
