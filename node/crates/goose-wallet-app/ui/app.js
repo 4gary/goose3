@@ -188,7 +188,7 @@
   }
   async function pullMining() { try { setMining(await call('mining.status')); } catch (e) {} }
   async function pullScience() { const seq = ++sciSeq; try { const s = await call('science.status'); if (seq !== sciSeq) return; S.sci = tidyScience(s); S.moved = null; if (S.tab === 'science') sciUpd(); else if (S.tab === 'wallet') paintRun(); else if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); rbPaint(); } catch (e) {} }
-  async function pullSettings() { try { S.settings = tidySettings(await call('settings.get')); if (S.tab === 'settings') setUpd(); } catch (e) {} }
+  async function pullSettings() { try { S.settings = tidySettings(await call('settings.get')); if (S.tab === 'settings') setUpd(); else if (S.tab === 'mine') mineUpd(); } catch (e) {} }
 
   const itemKey = a => a.id || [a.kind, a.height, a.amount_goose, a.time].join('|');
   function setItems(items) {
@@ -503,6 +503,13 @@
     </section>
     <section class="card mv-pool" aria-label="The goose pool">
       <h2><span>Goose pool</span><span class="pill" data-b="p-name">…</span></h2>
+      <div class="pa">
+        <p class="eyebrow">Goose pool address</p>
+        <div class="lk-code"><span class="mono-wrap" data-b="pa-cur"></span><button type="button" class="btn sm" data-act="pa-copy" id="pa-copy">Copy</button></div>
+        <form class="pa-form" data-form="pa" id="pa-form"><input class="field mono" id="pa-in" placeholder="https://pool.example.org" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Goose pool address"><button class="btn">Save</button></form>
+        <label class="sw-t" id="pa-solo-l"><input type="checkbox" id="pa-solo"><span>Mine solo</span></label>
+        <p class="mut" id="pa-msg" role="status"></p>
+      </div>
       <div class="mv-stats" id="mPool"></div>
       <div class="mv-mined"><p class="eyebrow">Mining brought this wallet</p><div class="mv-stats">${tile('Today', 'p-day')}${tile('This week', 'p-week')}${tile('All time', 'p-all')}</div>
         <p class="mut" data-b="p-src"></p></div>
@@ -566,6 +573,30 @@
     try { S.pstats = await call('pool.stats'); S.pErr = ''; } catch (e) { S.pErr = e.message || 'The goose pool is not answering.'; }
     S.pAt = Date.now(); mineUpd();
   }
+  // the goose pool's address (settings.pool_url): readable and copyable, editable with the wallet's own node, and
+  // "Mine solo" clears it. Light mode always has a pool, so there the address is only shown.
+  const PA = { msg: '', bad: false };
+  function mineAddr() {
+    const s = S.settings, f = $('#pa-form'); if (!s || !f) return;
+    const url = s.pool_url || '', own = !!S.info && !mini(), inp = $('#pa-in'), solo = $('#pa-solo');
+    put('pa-cur', url || 'None: this wallet mines solo'); $('#pa-copy').hidden = !url;
+    f.hidden = !own; $('#pa-solo-l').hidden = !own;
+    if (document.activeElement !== inp && !PA.dirty) inp.value = url || PA.last || '';
+    if (!PA.busy) solo.checked = !url;
+    const m = $('#pa-msg'); m.className = PA.bad ? 'mut bad' : 'mut'; m.textContent = PA.msg || (own ? '' : !S.info ? '' : 'Light mode always mines for a goose pool. Turn on Run my own node in Settings to change it or mine solo.');
+  }
+  async function paSet(url, ok) {
+    if (PA.busy) return; PA.busy = true; PA.bad = false; PA.msg = 'Saving…'; mineAddr();
+    try { if (url) PA.last = url; else if (S.settings && S.settings.pool_url) PA.last = S.settings.pool_url;
+      S.settings = tidySettings(await call('settings.set', { pool_url: url })); PA.dirty = false; PA.msg = ok(S.settings); PA.busy = false; await pullMining(); }
+    catch (e) { PA.bad = true; PA.msg = e.message || 'The wallet could not change it.'; pullSettings(); }
+    PA.busy = false; mineAddr(); }
+  FORMS.pa = () => { const v = $('#pa-in').value.trim(); if (!v) { PA.bad = true; PA.msg = 'Type a goose pool address, or switch on Mine solo.'; mineAddr(); return; }
+    paSet(v, () => 'Saved. Mining uses this goose pool.'); };
+  CH['pa-solo'] = t => { if (t.checked) paSet('', () => 'Saved. This wallet mines solo.');
+    else { const v = $('#pa-in').value.trim() || PA.last || ''; if (!v) { t.checked = true; PA.bad = true; PA.msg = 'Type a goose pool address first.'; mineAddr(); return; } paSet(v, () => 'Saved. Mining uses this goose pool.'); } };
+  IN['pa-in'] = () => { PA.dirty = true; PA.msg = ''; PA.bad = false; };
+  ACT['pa-copy'] = t => { const u = S.settings && S.settings.pool_url; if (u) copyText(u, t); };
   function minePool() {
     const p = S.pstats, m = S.mining, me = p && Array.isArray(p.list) ? p.list.find(r => r.you) : null, box = $('#mPool'); if (!box) return;
     const pct = f => Math.round(Math.min(1, Math.max(0, Number(f) || 0)) * 100) + '%';
@@ -585,7 +616,7 @@
   function mineUpd() {
     if (S.tab !== 'mine' || !$('#raid')) return;
     const m = S.mining, live = !!m && m.on && m.state === 'mining', [v, u] = hashParts(m && m.on ? m.hashrate : 0);
-    mineFeed();
+    mineAddr(); mineFeed();
     swap($('#mRate'), live ? `${esc(v)}<small>${u}</small>` : `<span class="word${m && m.on ? '' : ' nil'}">${!m ? '–' : m.on ? 'Waiting' : 'Stopped'}</span>`);
     put('m-rl', !m ? 'Asking the miner…' : live ? `${m.threads} of ${m.max_threads} CPU threads · last 10 minutes` : !m.on ? 'Mining is off. The Mining switch below turns it on.'
       : m.state === 'pool not answering' ? 'The goose pool is not answering. Mining keeps trying.' : m.state === 'waiting for the chain' ? 'Waiting for the chain to catch up. Mining starts by itself.' : cap(m.state) + '.');

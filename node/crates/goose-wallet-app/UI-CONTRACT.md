@@ -94,8 +94,8 @@ answers an error in words. Only numbers reach the screens. Days are UTC days; "w
 
 | name | args | answer |
 |---|---|---|
-| `settings.get` | | `threads`, `max_threads`, `proxy` (string, "" for none), `pool_url` (read only; the light mode's pool must be https, or this computer), `start_mining` (bool), `own_node` (bool, default false) |
-| `settings.set` | any of `threads`, `proxy`, `start_mining` (off for a new wallet, until the person turns it on), `own_node` | what `settings.get` gives. A proxy is `socks5://host:port` or `http://host:port`. `own_node` switches the running wallet between light mode and its own node (a few seconds; the wallet stays open; mining moves over); it can fail with words, and then nothing changed. The own node's first peer is the goose pool's node unless the app was given peers. |
+| `settings.get` | | `threads`, `max_threads`, `proxy` (string, "" for none), `pool_url` (the goose pool's address; "" means mining solo. The light mode's pool must be https, or this computer), `start_mining` (bool), `own_node` (bool, default false) |
+| `settings.set` | any of `threads`, `proxy`, `start_mining` (off for a new wallet, until the person turns it on), `own_node`, `pool_url` (own node only; light mode is refused in words. Https, or this computer, as `https://host[:port]` only: a path or user name is refused; "" mines solo; running mining moves over at once. A refused or failed change leaves the address as it was. Turning `own_node` off while solo is refused in words) | what `settings.get` gives. A proxy is `socks5://host:port` or `http://host:port`. `own_node` switches the running wallet between light mode and its own node (a few seconds; the wallet stays open; mining moves over); it can fail with words, and then nothing changed. The own node's first peer is the goose pool's node unless the app was given peers. |
 
 ### Science (Kessler@Home, team 79)
 
