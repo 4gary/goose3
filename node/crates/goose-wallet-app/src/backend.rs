@@ -508,6 +508,7 @@ impl Backend {
             "chain.tx" => self.chain_tx(args),
             "pool.stats" => self.pool_stats(),
             "pool.team" => self.pool_team(),
+            "report.send" => self.report_send(args),
             "settings.get" => self.settings_get(),
             "settings.set" => self.settings_set(args),
             "science.status" => self.science_status(),
@@ -1336,6 +1337,41 @@ impl Backend {
             "gap_ahead": o["gap_ahead"].as_u64().map(|_| count(&o["gap_ahead"])), "created": o["created"].as_u64().map(|_| count(&o["created"])),
             "updated": count(&o["updated"]),
             "first": day(&o["first"]), "history": history}))
+    }
+
+    /// `report.send`: a bug report to this wallet's own goose pool (`POST /pool/report`, issue #107). The body holds
+    /// the typed text, this wallet's version and the system name, nothing else: no address, key, balance or setting.
+    fn report_send(&self, a: &Value) -> R {
+        let text = arg_str(a, "text")?.trim();
+        let n = text.chars().count();
+        if !(5..=1000).contains(&n) {
+            return Err("Write between 5 and 1,000 characters.".into());
+        }
+        let url = lock(&self.inner).settings.pool_url.clone();
+        if url.is_empty() {
+            return Err("Reports go through your goose pool.".into());
+        }
+        self.pool_url_ok(&url)?;
+        let (scheme, host, port) = goose_node::net::wire::peer_address(&url).ok_or("the pool's address does not read")?;
+        let os = if cfg!(windows) {
+            "Windows"
+        } else if cfg!(target_os = "macos") {
+            "macOS"
+        } else {
+            "Linux"
+        };
+        let body = json!({"text": text, "app": VERSION, "os": os});
+        let lim = goose_node::net::limits::NetLimits::default();
+        let (status, o, _) = goose_node::net::client::fetch(&scheme, &host, port, "POST", "/pool/report", Some(&body), 1 << 16, false, &lim)
+            .map_err(|_| "The goose pool did not answer. Try again in a moment.".to_string())?;
+        match (status, o.get("error").and_then(Value::as_str)) {
+            (200, _) if o.get("ok") == Some(&json!(true)) => Ok(json!({})),
+            (429, _) => Err("Too many reports for now (3 an hour). Try again later.".into()),
+            (503, _) => Err("The report desk of your goose pool is closed. Try again later.".into()),
+            (404, _) => Err("This goose pool does not take reports yet.".into()),
+            (_, Some("bad_request")) => Err("The desk did not take this text. Remove odd characters and try again.".into()),
+            _ => Err("The goose pool did not take the report. Try again later.".into()),
+        }
     }
 
     // ------------------------------------------------------------------ settings

@@ -64,6 +64,12 @@ for "none".
 | `message.sign` | `text` (one line of plain text, 1 to 1024 bytes: no line breaks, tabs or blanks at the ends) | `address`, `message`, `proof` (the signed message as text, about 5 KB, to copy: pasted into Discord it becomes a file, which is fine). Needs an open wallet. Nothing is sent anywhere and nothing costs GOOSE. A signed message can never move GOOSE |
 | `message.verify` | `proof` (the text someone pasted) | `address` (who signed), `message` (exactly what they signed), `mine` (bool: this wallet signed it). Needs no wallet and no network; a bad proof is an error with words |
 
+### Bug reports (issue #107)
+
+| name | args | answer |
+|---|---|---|
+| `report.send` | `text` (5 to 1,000 characters once trimmed) | nothing. Sends one report to this wallet's own goose pool (`POST /pool/report`). The pool gets `text`, `app` (the wallet's version) and `os` ("Windows", "Linux" or "macOS"), never the address, keys, balance or settings. Errors in words: no goose pool ("Reports go through your goose pool."), the pool's desk is closed, too many reports (3 an hour), a pool without a desk. Needs no unlocked wallet. The screens say: do not paste keys, passwords or secret words |
+
 ### Mining
 
 | name | args | answer |

@@ -734,3 +734,103 @@ fn the_gpu_work_dial_is_kept_checked_and_never_turns_science_on() {
     let s = b.call("science.status", &json!({}));
     assert_eq!((s["gpu_pct"].as_u64(), s["gpu"].as_str()), (Some(45), Some("off")));
 }
+
+/// A stand-in pool desk: answers each POST /pool/report with the next (status, body) and keeps what it was sent.
+type Sent = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+fn desk(answers: Vec<(u16, &'static str)>) -> (String, Sent) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    let got = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let g = got.clone();
+    std::thread::spawn(move || {
+        for ((status, body), s) in answers.into_iter().zip(l.incoming().flatten()) {
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            let mut len = 0;
+            loop {
+                let mut h = String::new();
+                r.read_line(&mut h).unwrap();
+                if h.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap();
+                }
+            }
+            let mut b = vec![0; len];
+            r.read_exact(&mut b).unwrap();
+            g.lock().unwrap().push((line.trim().to_string(), serde_json::from_slice(&b).unwrap()));
+            let mut s = s;
+            let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (url, got)
+}
+
+#[test]
+fn a_bug_report_goes_to_the_pool_with_the_text_the_version_and_the_system_only() {
+    let (url, got) = desk(vec![
+        (200, r#"{"ok":true}"#),
+        (503, r#"{"ok":false,"error":"not_ready","detail":"the report desk is closed"}"#),
+        (429, r#"{"ok":false,"error":"too_many","detail":"later"}"#),
+    ]);
+    let dir = std::env::temp_dir().join(format!("goose-app-report-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = quiet(Backend::open(Config {
+        edition: Some(Edition::Mini),
+        data: dir.clone(),
+        net: "goosecoin-3-test".into(),
+        test_params: vec![],
+        genesis_time: None,
+        peers: vec![],
+        pool_url: Some(url),
+        allow_private_peers: false,
+    })
+    .unwrap());
+    let a = b.call("wallet.create", &json!({"password": null, "passphrase": null}));
+    assert_eq!(a["ok"], true);
+    // too short: refused before anything is sent
+    assert_eq!(b.call("report.send", &json!({"text": " hi "}))["ok"], false);
+    assert_eq!(got.lock().unwrap().len(), 0);
+
+    assert_eq!(b.call("report.send", &json!({"text": "  The send button does nothing  "}))["ok"], true);
+    {
+        let g = got.lock().unwrap();
+        assert_eq!(g[0].0, "POST /pool/report HTTP/1.1");
+        let o = g[0].1.as_object().unwrap();
+        let mut keys: Vec<_> = o.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["app", "os", "text"]);
+        assert_eq!(o["text"], "The send button does nothing");
+        assert_eq!(o["app"], env!("CARGO_PKG_VERSION"));
+        assert!(["Windows", "Linux", "macOS"].contains(&o["os"].as_str().unwrap()));
+        assert!(!g[0].1.to_string().contains(a["address"].as_str().unwrap()));
+    }
+    let r = b.call("report.send", &json!({"text": "second report"}));
+    assert_eq!((r["ok"].clone(), r["error"].as_str().unwrap().contains("closed")), (json!(false), true));
+    let r = b.call("report.send", &json!({"text": "third report"}));
+    assert!(r["error"].as_str().unwrap().contains("Too many reports"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_bug_report_without_a_goose_pool_says_so() {
+    let dir = std::env::temp_dir().join(format!("goose-app-report-solo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = quiet(Backend::open(Config {
+        edition: Some(Edition::Full),
+        data: dir.clone(),
+        net: "goosecoin-3-test".into(),
+        test_params: vec![],
+        genesis_time: None,
+        peers: vec![],
+        pool_url: None,
+        allow_private_peers: false,
+    })
+    .unwrap());
+    assert_eq!(b.call("report.send", &json!({"text": "something broke"}))["error"], "Reports go through your goose pool.");
+    let _ = std::fs::remove_dir_all(&dir);
+}

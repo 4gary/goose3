@@ -245,6 +245,8 @@
       emit('balance', balance()); return Object.assign({ id, status: 'on its way' }, qv); },
     'wallet.activity': () => { need('open'); return { items: st.items.map(({ _at, _total, _refuse, _stuck, ...x }) => x) }; },
     'message.sign': a => { need('open'); const text = msgText(a.text); return { address: st.address, message: text, proof: armor(text, st.address) }; },
+    'report.send': a => { const t = String(a.text || '').trim(); if (t.length < 5 || t.length > 1000) throw err('Write between 5 and 1,000 characters.');
+      const f = q.get('report'); if (f === 'closed') throw err('The report desk of your goose pool is closed. Try again later.'); if (f === 'many') throw err('Too many reports for now (3 an hour). Try again later.'); return {}; },
     'message.verify': a => unarmor(a.proof),
     'mining.status': () => mining(),
     // the Pool tab: made-up numbers in the shapes of pool.stats and pool.team. &team=0: the pool has not read the team yet
