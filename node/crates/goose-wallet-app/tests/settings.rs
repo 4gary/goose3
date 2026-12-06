@@ -734,3 +734,37 @@ fn the_gpu_work_dial_is_kept_checked_and_never_turns_science_on() {
     let s = b.call("science.status", &json!({}));
     assert_eq!((s["gpu_pct"].as_u64(), s["gpu"].as_str()), (Some(45), Some("off")));
 }
+
+#[test]
+fn the_goose_pool_address_is_checked_and_solo_needs_the_own_node() {
+    let dir = std::env::temp_dir().join(format!("goose-app-pool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    let r = b.call("settings.set", &json!({"pool_url": ""}));
+    assert!(r["error"].as_str().unwrap().contains("light mode"), "{r}");
+    assert_eq!(b.call("settings.get", &json!({}))["pool_url"], "http://127.0.0.1:9");
+    b.close();
+    drop(b);
+    let full = quiet(Backend::open(Config {
+        edition: Some(Edition::Full),
+        data: dir.clone(),
+        net: "goosecoin-3-test".into(),
+        test_params: vec![],
+        genesis_time: None,
+        peers: vec![],
+        pool_url: Some("http://127.0.0.1:9".into()),
+        allow_private_peers: false,
+    })
+    .unwrap());
+    let bad = |u: &str| full.call("settings.set", &json!({"pool_url": u}));
+    assert!(bad("ftp://pool.example.org")["ok"] == Value::Bool(false));
+    assert!(bad("http://pool.example.org")["error"].as_str().unwrap().contains("https://"));
+    assert!(bad("https://pool .example.org")["ok"] == Value::Bool(false));
+    assert_eq!(full.call("settings.get", &json!({}))["pool_url"], "http://127.0.0.1:9");
+    assert_eq!(bad("https://pool.example.org/")["pool_url"], "https://pool.example.org");
+    assert_eq!(bad("")["pool_url"], "");
+    assert_eq!(full.call("mining.status", &json!({}))["mode"], "alone");
+    assert_eq!(bad("http://localhost:8080")["pool_url"], "http://localhost:8080");
+    assert_eq!(full.call("mining.status", &json!({}))["mode"], "pool");
+    full.close();
+}

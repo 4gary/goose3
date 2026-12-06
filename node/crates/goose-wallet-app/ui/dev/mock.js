@@ -113,7 +113,7 @@
   const LINKS = { kessler_team: 'https://kessler.example/team/79', source: 'https://code.example/goosecoin/goosecoin', explorer: 'https://explorer.goosecoin.example/' };
   const opened = [];
   const WORDS = 'goose lake river stone paper lantern coal miner honest vault science orbit debris feather winter harbor signal anchor meadow copper violin puzzle garden thunder window bridge marble forest candle pencil island rocket silver danger wisdom yellow'.split(' ');
-  const POOL = 'the goose pool', POOL_URL = 'https://pool.goosecoin.test';
+  const POOL = 'the goose pool', POOL_URL = 'https://pool.goosecoin.test'; st.settings.pool_url = O.mode === 'alone' ? '' : POOL_URL;
 
   const subs = {};
   const emit = (ev, data) => (subs[ev] || []).forEach(fn => { try { fn(JSON.parse(JSON.stringify(data))); } catch (e) { console.error(e); } });
@@ -122,7 +122,7 @@
   const syncing = () => !mini() && Date.now() < st.syncUntil;
   const mstate = () => !st.mining.on ? 'stopped' : O.mstate || (syncing() ? 'waiting for the chain' : 'mining');
   const mining = () => { const m = st.mining, live = m.on && mstate() === 'mining'; return { on: m.on, threads: m.threads, max_threads: m.max_threads, hashrate: live ? Math.round(m.threads * 820 * (.97 + Math.random() * .06)) : 0, mode: m.mode, pool: m.mode === 'pool' ? POOL : null, shares: m.shares, blocks: m.blocks, state: mstate() }; };
-  const settings = () => ({ threads: st.mining.threads, max_threads: st.mining.max_threads, proxy: st.settings.proxy, pool_url: POOL_URL, start_mining: st.settings.start_mining, own_node: !mini() });
+  const settings = () => ({ threads: st.mining.threads, max_threads: st.mining.max_threads, proxy: st.settings.proxy, pool_url: mini() ? POOL_URL : st.settings.pool_url, start_mining: st.settings.start_mining, own_node: !mini() });
   function science() {
     const s = st.sci; if (s.gpu === 'paused' && s.paused_until && s.paused_until <= now()) { s.gpu = 'off'; s.paused_until = null; }   // a pause that runs out reads "off" (UI-CONTRACT.md): science never starts again by itself
     const down = O.client === 'none' || O.boinc === 'down', boinc = O.client === 'none' ? 'BOINC was not found on this PC' : down ? 'BOINC is not running' : 'connected';
@@ -272,6 +272,9 @@
     'settings.set': a => { if (a.threads != null) st.mining.threads = Math.max(1, Math.min(st.mining.max_threads, a.threads | 0));
       if (a.proxy != null) { const p = String(a.proxy).trim(); if (p && !/^(socks5|http):\/\/[^\s:/]+:\d{1,5}$/.test(p)) throw err('A proxy looks like socks5://host:port or http://host:port.'); st.settings.proxy = p; }
       if (a.start_mining != null) st.settings.start_mining = !!a.start_mining;
+      if (a.pool_url != null) { const u = String(a.pool_url).trim().replace(/\/+$/, ''); if (mini()) throw err('light mode always uses a goose pool. Turn on Run my own node in Settings to change it.');
+        if (u && !/^https:\/\/[^\s/]+(\/\S*)?$/.test(u) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\S*)?$/.test(u)) throw err("the pool's address must start with https://");
+        st.settings.pool_url = u; st.mining.mode = O.mode = u ? 'pool' : 'alone'; }
       if (a.own_node != null) { if (typeof a.own_node !== 'boolean') throw err('own_node is true or false.');
         if (O.nodefail && a.own_node) throw err('Your own node could not start: its port is already in use on this PC. The wallet stays in light mode.');
         if (a.own_node === mini()) { O.edition = a.own_node ? 'full' : 'mini'; O.mode = st.mining.mode = a.own_node ? fullMode : 'pool'; st.syncUntil = a.own_node ? Date.now() + 9000 : 0; if (st.wallet === 'open') setTimeout(() => emit('balance', balance()), 0); } }

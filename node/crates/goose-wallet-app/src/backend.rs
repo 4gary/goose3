@@ -1375,7 +1375,35 @@ impl Backend {
         if let Some(o) = a.get("own_node") {
             self.switch(o.as_bool().ok_or("own_node is true or false")?)?;
         }
+        if let Some(u) = a.get("pool_url") {
+            self.set_pool(u.as_str().ok_or("the goose pool's address is text, or empty to mine solo")?)?;
+        }
         self.settings_get()
+    }
+
+    /// Which goose pool the wallet mines for. Empty means mining solo, and only the wallet's own node can do
+    /// that. The same check as everywhere else: https, or this computer. Mining moves over at once.
+    fn set_pool(&self, url: &str) -> Result<(), String> {
+        let url = url.trim().trim_end_matches('/');
+        if self.edition() == Edition::Mini {
+            return Err("light mode always uses a goose pool. Turn on Run my own node in Settings to change it.".into());
+        }
+        if !url.is_empty() {
+            if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(char::is_whitespace) {
+                return Err("a goose pool's address looks like https://pool.example.org".into());
+            }
+            self.pool_url_ok(url)?;
+        }
+        {
+            let mut i = lock(&self.inner);
+            i.settings.pool_url = url.to_string();
+            i.pool_name = None;
+            i.settings.save(&self.cfg.data)?;
+        }
+        if lock(&self.inner).mining_on && self.keys().is_ok() {
+            self.apply_mining(true, None)?;
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------------ science
