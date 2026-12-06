@@ -679,7 +679,8 @@ fn a_good_report_is_passed_on_without_the_sender_or_a_mention() {
     let c = m["content"].as_str().unwrap();
     assert!(c.contains("the wallet froze\nsecond line") && c.contains("1.4.0") && c.contains("Windows 11"));
     assert!(!c.contains("@everyone") && !c.contains("127.0.0.1") && c.chars().count() < 2000);
-    assert_eq!(m.as_object().unwrap().len(), 2);
+    assert_eq!(m.as_object().unwrap().len(), 3);
+    assert_eq!(m["flags"], 4);
 }
 
 #[test]

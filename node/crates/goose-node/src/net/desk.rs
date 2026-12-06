@@ -166,7 +166,12 @@ pub fn message(text: &str, app: &str, os: &str) -> Value {
     let head = format!("Report from the wallet (app {app}, system {os}):\n```\n");
     // the text sits in a code block, so no markdown or link acts; its own fences are turned into quotes
     let room = CONTENT_MAX - head.chars().count() - 4;
-    let body: String = text.replace("```", "\x27\x27\x27").replace('@', "@\u{200b}").chars().take(room).collect();
+    let body: String = text
+        .replace("```", "\x27\x27\x27")
+        .replace('@', "@\u{200b}")
+        .chars()
+        .take(room)
+        .collect();
     json!({"content": format!("{head}{body}\n```"), "allowed_mentions": {"parse": []}, "flags": 4})
 }
 
