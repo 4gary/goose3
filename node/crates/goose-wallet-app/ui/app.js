@@ -534,7 +534,7 @@
   }
   // the scene sits in a 360 px frame (less on a phone) or, in full view, over the whole window: tell it its size
   function mineLayout() { const sc = MINE.scene; if (!sc || S.tab !== 'mine' || !$('#raid')) return; sc.keepClear(null); sc.resize(); }
-  // full view: nothing but the diorama and the block tape, over the whole window. Esc or the link brings the page back.
+  // full view: nothing but the diorama, over the whole window. Esc or the link brings the page back.
   function mineFull(on) {
     const raid = $('#raid'); if (!raid || raid.classList.contains('full') === on) return;
     raid.classList.toggle('full', on); const b = $('#mFull'); b.textContent = on ? 'Exit full view' : 'Full view'; b.setAttribute('aria-pressed', String(on)); mineLayout();
@@ -1755,7 +1755,7 @@
   function route() {
     const w = S.info.wallet;
     if (w === 'open') return enterApp();
-    S.seen = null; S.items = []; S.bal = null; S.pend.clear(); S.moved = null; LK.err = LK.mvErr = ''; LK.other = false; SES.earned = 0n; SES.paid = 0; S.sci = null; S.mining = null; S.thLock = 0; S.miningAt = 0;
+    S.seen = null; S.items = []; S.bal = null; S.pend.clear(); S.moved = null; LK.err = LK.mvErr = ''; LK.other = false; SES.earned = 0n; SES.paid = 0; S.pstats = null; S.pErr = ''; S.pAt = 0; S.sci = null; S.mining = null; S.thLock = 0; S.miningAt = 0;
     gate(w === 'locked' ? 'unlock' : 'welcome');
   }
   async function boot() {

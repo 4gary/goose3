@@ -1108,7 +1108,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 @media (prefers-reduced-motion:reduce){.poolview .ptoast{transition:none}}
 
 @media (forced-colors:active){
-  .card,.raid-card,.sheet,.inset,.paperpad,.st-dial,.st-blk,.st-adv,.sx-task,.kl-c,.tcell,.tape-none,.tape-lbl,.toast,.real,.upbar,.pill,.chip,.rtag,.adv,.callout,
+  .card,.sheet,.inset,.paperpad,.st-dial,.st-blk,.st-adv,.sx-task,.kl-c,.tcell,.tape-none,.tape-lbl,.toast,.real,.upbar,.pill,.chip,.rtag,.adv,.callout,
   .warn,.hint.warn,.st-note,.words li,.st-now,.unit,.amt small,.sending small,.sx-goose,.numchip,.rail,.tabbar{border:1px solid CanvasText}
   .btn,.choice,.st-preset,.fbtn,.x,.st-adv-chev{border:1px solid ButtonText}
   .btn:disabled,.st-preset:disabled,.btn[aria-disabled=true]{border-color:GrayText;opacity:1}
