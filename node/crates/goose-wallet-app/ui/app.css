@@ -1172,8 +1172,8 @@ button.grp{width:100%;font:inherit;color:inherit;text-align:left;background:none
 button.grp .l>span::after{content:" ▾";opacity:.6}
 button.grp.open .l>span::after{content:" ▴"}
 button.grp:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
-.sub{padding:0 0 4px 22px}
-.sub .item,.sub .row{border-top:0;min-height:24px;padding-top:2px;padding-bottom:2px}
-.sub .row{padding:4px 0}
-.sub .l b{font-size:13.5px;color:var(--mute)}
-.sub .l{display:block}
+.gsub{padding:0 0 4px 22px}
+.gsub .item,.gsub .row{border-top:0;min-height:24px;padding-top:2px;padding-bottom:2px}
+.gsub .row{padding:4px 0}
+.gsub .l b{font-size:13.5px;color:var(--mute)}
+.gsub .l{display:block}
