@@ -208,6 +208,11 @@ screen shows `note` plainly and offers nothing to click.
 - "See all" on the Wallet tab opens a sheet with every activity line and a filter row: All, Received (a line that came in
   while the wallet was closed counts as received), Sent, Mined, Pool, Vault. One pick at a time; the sheet opens on All.
   The filter only chooses which `wallet.activity` lines show; the "Not spendable yet" lines under it stay.
+- The Mine tab is mining only and only shows: the raid scene in a 360 px frame (Full view opens it over the window), the
+  mining tiles (speed, shares and blocks this session, earned this session, mined today) with the CPU threads, the chain
+  strip with the newest blocks, and a goose pool card from `pool.stats` (what mining brought this wallet today, this week
+  and all time is summed in the page from `wallet.activity`, mined and pool lines). It has no mining button (the bar has
+  the switch) and no science card.
 - The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.

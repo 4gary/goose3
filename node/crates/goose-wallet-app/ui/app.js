@@ -458,12 +458,9 @@
   const PAYK = new Set(['mined', 'pool', 'vault']);   // what mining and science bring in
   const SES = { earned: 0n, paid: 0 };                // GOOSE they brought to this wallet since the app opened
   const MINE = { canvas: null, scene: null, rates: [], blocks: [], heights: null, prog: 0 };
-  const OVER_W = 1120, OVER_H = 600;                  // a stage this big: the scene fills it and the cards lie on the scene
   const rng = (cls, id, attrs) => `<div class="rng ${cls}"><span class="bar"></span><span class="fill"></span><input type="range" id="${id}" ${attrs}></div>`;
   const paintRng = el => { const lo = +el.min, hi = +el.max; el.parentElement.style.setProperty('--f', hi > lo ? String((el.value - lo) / (hi - lo)) : '1'); };
   const kv = (k, key) => `<div class="kv"><span>${k}</span><span class="v" data-b="${key}">…</span></div>`;
-  const cardPill = id => `<span class="pill" id="${id}"><i></i><span></span></span>`;
-  const setPill = (id, color, text) => { const p = document.getElementById(id); if (!p) return; p.style.setProperty('--d', color); const t = p.lastElementChild; if (t.textContent !== text) t.textContent = text; };
   // the newest blocks, as the screens saw them: the tip when the app opened, then every block event
   function noteBlock(h, t) {
     const B = MINE.blocks; h = int(h); if (!(h > 0) || (B.length && h <= B[0].h)) return;
@@ -471,65 +468,42 @@
   }
   V.mine = () => {
     const m = S.mining || { threads: 1, max_threads: 1 };
+    const tile = (k, key) => `<div class="mt"><p class="eyebrow" data-b="${key}-k">${k}</p><div class="mt-v" data-b="${key}">…</div><p class="mt-d" data-b="${key}-d"></p></div>`;
     return head('Mine', 'He is raiding the campus. You get paid.') + `<div class="mineview" id="v-mine">
-    <div class="raid" id="raid">
-      <div class="raid-scene" id="raidScene">
-        <div class="raid-key">
-          <div class="key-links"><a class="link" href="#pool">The whole goose pool</a><button class="link" id="mFull" data-act="mine-full" aria-pressed="false">Full view</button><button class="link" data-act="mine-real" aria-expanded="false" aria-controls="mReal">What am I looking at?</button></div>
-          <div class="real" id="mReal" tabindex="0" role="note" hidden>
-            <p><b>Live from this PC:</b> your mining speed, the CPU threads that mine, your shares and blocks, every block the chain finds, and whether a Kessler@Home task is on the GPU.</p>
-            <p><b>He runs</b> while this PC is mining and strolls while only Kessler is working. When the chain finds a block he stops and honks.</p>
-            <p><b>The campus</b> is the Kessler task. Every bite out of a building is a little more of it done, when the science client says how far it is. A new task brings a fresh campus.</p>
-            <p><b>The science vault</b> is the pile by the sign. The sign shows what is set aside for this wallet.</p>
-            <p><b>Theatre only:</b> the scientists, the crumbs, the flying paper, what he carries and his nibbles. Proof of work has no progress to show.</p>
+    <div class="mv-top">
+      <div class="raid" id="raid">
+        <div class="raid-scene" id="raidScene">
+          <div class="raid-key">
+            <div class="key-links"><button class="link" id="mFull" data-act="mine-full" aria-pressed="false">Full view</button><button class="link" data-act="mine-real" aria-expanded="false" aria-controls="mReal">What am I looking at?</button></div>
+            <div class="real" id="mReal" tabindex="0" role="note" hidden>
+              <p><b>He runs</b> while this PC is mining and strolls while it is not. When the chain finds a block he stops and honks.</p>
+              <p><b>The campus</b> takes a bite for every bit of this PC's Kessler task that is done, when the science client says how far it is.</p>
+              <p><b>The pile by the sign</b> is what is set aside for this wallet in the science vault.</p>
+              <p><b>Theatre only:</b> the scientists, the crumbs, the flying paper, what he carries and his nibbles. Proof of work has no progress to show.</p>
+            </div>
           </div>
+          <div id="mCallouts" aria-live="polite"></div>
         </div>
-        <div id="mCallouts" aria-live="polite"></div>
       </div>
-      <div class="raid-hud">
-        <section class="raid-card raid-gpu" id="hudGpu" aria-label="GPU: Kessler@Home">
-          <p class="eyebrow">GPU · Kessler@Home</p>
-          <div class="raid-title" data-b="m-gt"></div>
-          <div class="raid-sub" data-b="m-gs"></div>
-          <div class="raid-big" id="mPct"></div>
-          <div class="meter sci"><i id="mPctBar"></i></div>
-          <div class="raid-mini" data-b="m-gm"></div>
-          <div class="raid-go">
-            <button class="btn go big" id="mine-btn" data-act="mine-toggle">Start mining</button>
-            <div class="raid-earned"><p class="eyebrow">Earned this session</p>
-              <div class="num"><span data-b="m-earn">+0.0000</span><small>GOOSE</small></div>
-              <div class="raid-mini"><span data-b="m-paid"></span><span data-b="m-bal"></span><span data-b="m-src"></span></div></div>
-          </div>
-        </section>
-        <section class="raid-card raid-cpu" id="hudCpu" aria-label="CPU: GOOSE mining">
-          <p class="eyebrow">CPU · GOOSE mining</p>
-          <div class="raid-big" id="mRate"></div>
-          <div class="raid-line" data-b="m-rl"></div>
-          <div class="raid-mini" data-b="m-rp"></div>
-          <div class="raid-levers">
-            <label class="lvr-lbl" for="th"><span>CPU threads</span><b data-b="thk"></b></label>
-            <div class="stepper"><button class="btn sm" data-act="th-dn" aria-label="One thread fewer">−</button>${rng('acc', 'th', `min="1" max="${Math.max(1, m.max_threads)}" step="1" value="${m.threads}" aria-label="CPU threads for mining"`)}<button class="btn sm" data-act="th-up" aria-label="One more thread">+</button></div>
-          </div>
-        </section>
-        <div class="tape" id="mTape" aria-label="Newest blocks"></div>
-      </div>
+      <section class="card mv-tiles" aria-label="Mining on this PC">
+        <div class="mt mt-speed"><p class="eyebrow">Your speed</p><div class="mt-big" id="mRate"></div>
+          <svg class="spark" id="mRateSpark" viewBox="0 0 300 46" preserveAspectRatio="none" aria-hidden="true"></svg><p class="mt-d" data-b="m-rl"></p></div>
+        <div class="mt-grid">${tile('Shares this session', 'm-sh')}${tile('Blocks found', 'm-bl')}${tile('Earned this session', 'm-earn')}${tile('Mined today', 'm-day')}</div>
+        <div class="mt-th"><label class="lvr-lbl" for="th"><span>CPU threads</span><b data-b="thk"></b></label>
+          <div class="stepper"><button class="btn sm" data-act="th-dn" aria-label="One thread fewer">−</button>${rng('acc', 'th', `min="1" max="${Math.max(1, m.max_threads)}" step="1" value="${m.threads}" aria-label="CPU threads for mining"`)}<button class="btn sm" data-act="th-up" aria-label="One more thread">+</button></div></div>
+      </section>
     </div>
-    <div class="grid2 mine-cards">
-      <section class="card" aria-label="GPU science">
-        <h2><span class="mine-h"><i class="sx-sq sci"></i>GPU science</span>${cardPill('gPill')}</h2>
-        ${kv('Kessler@Home', 'g-st')}${kv('Task', 'g-task')}${kv('Temperature', 'g-temp')}${kv('Power', 'g-pow')}
-        <div class="inset mine-lever"><p class="eyebrow">The switch is yours</p>
-          <p class="mut">GPU science has its own on and off switch, a pause and a heat limit on the Science tab. Nothing on this tab turns it on, and the mining button leaves it alone.</p>
-          <div class="btns"><a class="btn sm" href="#science">Open Science</a></div></div>
-      </section>
-      <section class="card" aria-label="Mining">
-        <h2><span class="mine-h"><i class="sx-sq acc"></i>Mining</span>${cardPill('hPill')}</h2>
-        ${kv('Speed', 'h-rate')}${kv('Block height', 'h-height')}${kv('Newest block', 'h-new')}${kv('<span data-b="m-ck">Shares accepted</span>', 'm-cv')}${kv('Mining with', 'h-with')}
-        <svg class="spark" id="mRateSpark" viewBox="0 0 300 46" preserveAspectRatio="none" aria-hidden="true"></svg>
-        <div class="inset mine-lever"><p class="eyebrow">CPU threads</p><p class="mut" data-b="m-tt"></p></div>
-        <p class="mut mine-foot">Mining runs on the CPU. The GPU is left to science.</p>
-      </section>
-    </div></div>`;
+    <section class="card mv-net" aria-label="The chain">
+      <div class="mv-stats">${tile('Block height', 'n-h')}${tile('Newest block', 'n-new')}${tile('Block time', 'n-bt')}${tile('Your part of the goose pool', 'n-you')}</div>
+      <div class="tape" id="mTape" aria-label="Newest blocks"></div>
+    </section>
+    <section class="card mv-pool" aria-label="The goose pool">
+      <h2><span>Goose pool</span><span class="pill" data-b="p-name">…</span></h2>
+      <div class="mv-stats" id="mPool"></div>
+      <div class="mv-mined"><p class="eyebrow">Mining brought this wallet</p><div class="mv-stats">${tile('Today', 'p-day')}${tile('This week', 'p-week')}${tile('All time', 'p-all')}</div>
+        <p class="mut" data-b="p-src"></p></div>
+      <p class="mv-open"><a class="link" href="#pool">Open the Pool tab</a></p>
+    </section></div>`;
   };
   function spark(svg, vals, color) {
     if (!svg) return; if (vals.length < 2) { svg.innerHTML = ''; return; }
@@ -558,21 +532,8 @@
     sc.setData({ ein: { running: sciRun(), progress: MINE.prog }, hash: { on: !!m && m.on && m.state === 'mining', rate: m ? m.hashrate : 0 },
       vault: { total: 0, held: b ? Number(b.held_goose) || 0 : 0, note: mini() ? 'reported by the pool' : 'released after its hold' }, unit: 'GOOSE' });
   }
-  /* Where the scene sits. In a wide window it fills the window: it slides up under the tab's title (which rides on its
-     sky) and the two cards and the block tape lie along its bottom. In a narrow one, the cards go under it. */
-  function mineLayout() {
-    const raid = $('#raid'), view = $('#v-mine'), sc = MINE.scene; if (!raid || !view || !sc || S.tab !== 'mine') return;
-    const stage = $('#stage'), phone = mq.matches, w = stage.clientWidth, h = phone ? innerHeight - tbH() - rbH() : stage.clientHeight, full = raid.classList.contains('full');
-    const over = !full && !phone && w >= OVER_W && h >= OVER_H, y0 = view.offsetTop, lift = over ? y0 : 0;
-    const sceneH = over ? Math.max(OVER_H, h - (y0 - lift)) : Math.round(Math.max(330, Math.min(h - 96, w * 0.5)));
-    raid.classList.toggle('over', over); raid.classList.toggle('lifted', lift > 0);
-    raid.style.setProperty('--bleed', Math.max(0, (w - view.clientWidth) / 2) + 'px');
-    raid.style.setProperty('--lift', lift + 'px'); raid.style.setProperty('--scene-h', sceneH + 'px');
-    let box = null;
-    if (over) { const r = $('#raidScene').getBoundingClientRect(), a = $('#hudGpu').getBoundingClientRect(), b = $('#hudCpu').getBoundingClientRect();
-      box = { left: a.right - r.left, right: r.right - b.left, top: Math.min(a.top, b.top) - r.top }; }
-    sc.keepClear(box); sc.resize();
-  }
+  // the scene sits in a 360 px frame (less on a phone) or, in full view, over the whole window: tell it its size
+  function mineLayout() { const sc = MINE.scene; if (!sc || S.tab !== 'mine' || !$('#raid')) return; sc.keepClear(null); sc.resize(); }
   // full view: nothing but the diorama and the block tape, over the whole window. Esc or the link brings the page back.
   function mineFull(on) {
     const raid = $('#raid'); if (!raid || raid.classList.contains('full') === on) return;
@@ -592,41 +553,54 @@
     const html = '<span class="tape-lbl">Blocks</span>' + cells + (B.length < 3 ? `<span class="tape-none">${B.length ? 'New blocks land here as the chain finds them.' : 'No blocks yet. They show up here as the chain finds them.'}</span>` : '');
     if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
   }
+  // GOOSE that mining brought in (mined blocks and goose pool payouts) since a time, as far as the activity list goes back
+  const minedSince = t0 => S.items.reduce((n, a) => (a.kind === 'mined' || a.kind === 'pool') && int(a.time) >= t0 ? n + toBase(a.amount_goose) : n, 0n);
+  const dayStart = (back = 0) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - back); return d.getTime() / 1000; };
+  const g4 = b => '+' + fmt(fromBase(b), 4, 4);
+  // the goose pool's own numbers (pool.stats): asked once a minute while the Mine tab is open
+  async function pullPoolStats() {
+    try { S.pstats = await call('pool.stats'); S.pErr = ''; } catch (e) { S.pErr = e.message || 'The goose pool is not answering.'; }
+    S.pAt = Date.now(); mineUpd();
+  }
+  function minePool() {
+    const p = S.pstats, m = S.mining, me = p && Array.isArray(p.list) ? p.list.find(r => r.you) : null, box = $('#mPool'); if (!box) return;
+    const pct = f => Math.round(Math.min(1, Math.max(0, Number(f) || 0)) * 100) + '%';
+    const st = (k, v, d) => `<div class="mt"><p class="eyebrow">${k}</p><div class="mt-v">${v}</div><p class="mt-d">${d}</p></div>`;
+    put('p-name', m && m.mode === 'alone' ? 'not used: mining alone' : (m && m.pool) || 'the goose pool');
+    const [hv, hu] = hashParts(p ? p.hashrate : 0);
+    const html = !p ? `<p class="mut">${esc(S.pErr || 'Asking the goose pool…')}</p>`
+      : st('Miners now', num(p.miners), `${num(p.miners_all_time)} ever`) + st('Pool speed', `${esc(hv)} <small>${hu}</small>`, S.pErr ? 'its last numbers' : 'all miners together')
+      + st('Pay window', num(p.window_shares), 'newest shares') + st('Pool blocks', num(p.blocks.day), `today · ${num(p.blocks.all)} all time`)
+      + st('Your shares today', me ? num(me.shares.day) : '0', me && p.shares.day ? (me.shares.day / p.shares.day * 100).toFixed(1) + '% of the pool\'s' : 'none today')
+      + st('Your uptime', me ? pct(me.uptime.day) : '–', me ? pct(me.uptime.week) + ' over 7 days' : 'today') + st('Next pool block pays you', '<span class="soon">COMING</span>', 'the pool does not say yet');
+    if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
+    put('p-day', g4(minedSince(dayStart()))); put('p-week', g4(minedSince(dayStart(6)))); put('p-all', g4(minedSince(0)));
+    ['p-day', 'p-week', 'p-all'].forEach(k => put(k + '-d', 'GOOSE'));
+    put('p-src', 'Mined blocks and goose pool payouts in this wallet\'s activity' + (srcWords() ? ', ' + srcWords() : '') + '.');
+  }
   function mineUpd() {
     if (S.tab !== 'mine' || !$('#raid')) return;
-    const m = S.mining, s = S.sci, st = s ? sciState(s) : '', live = !!m && m.on && m.state === 'mining', [v, u] = hashParts(m && m.on ? m.hashrate : 0), p = sciProg();
+    const m = S.mining, live = !!m && m.on && m.state === 'mining', [v, u] = hashParts(m && m.on ? m.hashrate : 0);
     mineFeed();
-    // GPU · Kessler@Home
-    const down = !!s && s.boinc !== 'connected', pct = p != null ? (p * 100).toFixed(1) : '';
-    put('m-gt', !s ? 'Asking the science client…' : st === 'run' ? 'Orbital debris simulation' : st === 'idle' ? (down ? cap(s.boinc) : 'No task on the GPU right now') : st === 'paused' ? ('GPU science is paused ' + sciUntil(s)).trim() : 'GPU science is off');
-    put('m-gs', !s ? '' : st === 'run' ? `Kessler@Home · the GOOSECOIN team (team ${s.team})` : st === 'idle' ? (sciSub(s) || 'Kessler sends new work when it has some.') : st === 'paused' ? 'After the pause it stays off until you turn it on.' : 'It stays off until you turn it on, on the Science tab.');
-    swap($('#mPct'), p != null ? `${pct}<small>% eaten</small>` : `<span class="word${st === 'run' ? '' : ' nil'}">${!s ? '–' : { run: 'Running', idle: 'Waiting', paused: 'Paused', off: 'Off' }[st]}</span>`);
-    $('#mPctBar').style.width = p != null ? pct + '%' : '0';
-    put('m-gm', !s ? '' : [s.temp_c != null ? `GPU ${s.temp_c} °C` : '', `limit ${s.temp_limit_c} °C`, s.on_battery == null ? '' : s.on_battery ? 'on battery' : 'plugged in'].filter(Boolean).join(' · '));
-    const b = $('#mine-btn'); b.disabled = !m; b.textContent = m && m.on ? 'Stop mining' : 'Start mining'; b.classList.toggle('ink', !!m && m.on); b.classList.toggle('go', !(m && m.on));   // clay to start, ink to stop
-    put('m-earn', '+' + fmt(fromBase(SES.earned), 4, 4)); put('m-paid', SES.paid === 1 ? '1 payout reached you' : `${SES.paid} payouts reached you`);
-    put('m-bal', S.bal ? 'balance ' + fmt(S.bal.balance_goose) : ''); put('m-src', S.bal ? srcWords() : '');
-    // CPU · GOOSE mining
     swap($('#mRate'), live ? `${esc(v)}<small>${u}</small>` : `<span class="word${m && m.on ? '' : ' nil'}">${!m ? '–' : m.on ? 'Waiting' : 'Stopped'}</span>`);
-    put('m-rl', !m ? 'Asking the miner…' : live ? `${m.threads} of ${m.max_threads} CPU threads` : !m.on ? 'Mining is stopped.' + (st === 'run' ? ' Kessler keeps going.' : '')
+    put('m-rl', !m ? 'Asking the miner…' : live ? `${m.threads} of ${m.max_threads} CPU threads · last 10 minutes` : !m.on ? 'Mining is off. The Mining switch below turns it on.'
       : m.state === 'pool not answering' ? 'The goose pool is not answering. Mining keeps trying.' : m.state === 'waiting for the chain' ? 'Waiting for the chain to catch up. Mining starts by itself.' : cap(m.state) + '.');
-    put('m-rp', !m ? '' : m.mode === 'alone' ? `alone on your own node · ${num(m.blocks)} ${m.blocks === 1 ? 'block' : 'blocks'} found` : `with the goose pool · ${num(m.shares)} ${m.shares === 1 ? 'share' : 'shares'} accepted`);
-    if (m) { const r = $('#th'); r.max = Math.max(1, m.max_threads); if (document.activeElement !== r || Date.now() > S.thLock) r.value = m.threads; paintRng(r); put('thk', `${m.threads} of ${m.max_threads}`); }
-    // the two cards under the scene
-    setPill('gPill', st === 'run' ? 'var(--mint-d)' : st === 'paused' ? 'var(--yolk-d)' : 'var(--faint)', !s ? '…' : { run: 'Kessler task', idle: 'Idle', paused: 'Paused', off: 'Off' }[st]);
-    put('g-st', !s ? '…' : { run: 'running now', idle: down ? s.boinc : 'on, no task right now', paused: ('paused ' + sciUntil(s)).trim(), off: 'switched off' }[st]);
-    put('g-task', !s ? '…' : p != null ? pct + '% done' : st === 'run' ? 'running' : 'none');
-    const hot = !!s && s.temp_c != null && s.temp_c > s.temp_limit_c;
-    put('g-temp', !s ? '…' : s.temp_c == null ? 'not known' : `${s.temp_c} °C (pauses above ${s.temp_limit_c} °C)`); $$('[data-b="g-temp"]').forEach(e => e.classList.toggle('down', hot));
-    put('g-pow', !s ? '…' : s.on_battery == null ? 'not known' : s.on_battery ? 'on battery' + (s.pause_on_battery ? ', science pauses' : '') : 'plugged in');
-    setPill('hPill', live ? 'var(--clay)' : m && m.on ? 'var(--yolk-d)' : 'var(--faint)', !m ? '…' : live ? 'Running' : m.on ? cap(m.state) : 'Stopped');
-    const top = MINE.blocks[0], h = tipHeight();
-    put('h-rate', m ? `${v} ${u}` : '…'); put('h-height', h == null ? '…' : num(h)); put('h-new', top ? `${num(top.h)}, ${ago(top.t)}` : '–');
-    if (m) { put('m-ck', m.mode === 'alone' ? 'Blocks you found' : 'Shares accepted'); put('m-cv', num(m.mode === 'alone' ? m.blocks : m.shares));
-      put('h-with', m.mode === 'alone' ? 'nobody, alone on your own node' : m.pool || 'the goose pool');
-      put('m-tt', `Mining uses ${m.threads} of ${m.max_threads} CPU threads. One thread always stays free.`); }
     spark($('#mRateSpark'), MINE.rates, 'var(--clay)');
-    mineTape();
+    const alone = !!m && m.mode === 'alone';
+    put('m-sh', !m ? '…' : alone ? '–' : num(m.shares)); put('m-sh-d', !m ? '' : alone ? 'mining alone: no shares' : 'accepted by the goose pool');
+    put('m-bl', !m ? '…' : num(m.blocks)); put('m-bl-d', alone ? 'found alone, this session' : 'alone only: the pool finds its own');
+    put('m-earn', g4(SES.earned)); put('m-earn-d', SES.paid === 1 ? '1 payout reached you' : `${SES.paid} payouts reached you`);
+    put('m-day', g4(minedSince(dayStart()))); put('m-day-d', 'GOOSE since midnight');
+    if (m) { const r = $('#th'); r.max = Math.max(1, m.max_threads); if (document.activeElement !== r || Date.now() > S.thLock) r.value = m.threads; paintRng(r); put('thk', `${m.threads} of ${m.max_threads}`); }
+    // the chain strip
+    const B = MINE.blocks, top = B[0], h = tipHeight();
+    put('n-h', h == null ? '…' : num(h)); put('n-h-d', S.chain && S.chain.synced === false ? 'catching up' : 'the chain\'s tip');
+    put('n-new', top ? ago(top.t) : '–'); put('n-new-d', top ? 'block ' + num(top.h) : 'none seen yet');
+    const span = B.length >= 3 ? (B[0].t - B[B.length - 1].t) / (B.length - 1) : null;
+    put('n-bt', span != null ? Math.round(span) + ' s' : '–'); put('n-bt-d', `average of the last ${B.length >= 3 ? B.length : 'few'} blocks · aim ${S.chain ? S.chain.block_seconds : 30} s`);
+    const ph = S.pstats ? Number(S.pstats.hashrate) : 0;
+    put('n-you', live && !alone && ph > 0 ? Math.min(100, m.hashrate / ph * 100).toFixed(1) + '%' : '–'); put('n-you-d', alone ? 'not used: mining alone' : !live ? 'while this PC mines' : ph > 0 ? 'of the pool\'s speed' : 'asking the goose pool…');
+    minePool(); mineTape();
   }
   // the chain found a block: he stops and honks. Mining alone, ask at once whether it was this wallet's.
   function mineBlock() {
@@ -650,10 +624,11 @@
     }
     const sc = MINE.scene; $('#raidScene').prepend(MINE.canvas); MINE.heights = null;
     mineUpd(); sc.setShown(true); mineLayout(); requestAnimationFrame(mineLayout);
-    const ro = new ResizeObserver(mineLayout); [$('#stage'), $('#hudGpu'), $('#hudCpu')].forEach(x => ro.observe(x));
+    const ro = new ResizeObserver(mineLayout); [$('#stage'), $('#raidScene')].forEach(x => ro.observe(x));
     onLeave(() => { ro.disconnect(); sc.setShown(false); });
     pullMining(); pullScience(); if (!S.bal) pullWallet();
     every(mineUpd, 5000); every(() => { if (Date.now() - S.miningAt > 5000) pullMining(); }, 4000); every(pullScience, 15000);
+    if (!S.pAt || Date.now() - S.pAt > 30000) pullPoolStats(); every(pullPoolStats, 60000);
   };
 
   /* ================= POOL: the whole goose pool, mining and science side by side (pool.js) ================= */

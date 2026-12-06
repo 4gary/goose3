@@ -455,63 +455,53 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 .sx-sq.acc{background:var(--clay)} .sx-sq.sci{background:var(--mint-d)} .sx-sq.white{background:var(--white)}
 .card>h3 .pill,.card>h2 .pill{font:500 12.5px/1.2 var(--sans);letter-spacing:0;padding:4px 11px;gap:7px}
 
-/* ---- the Mine tab: the campus raid (the old wallet's mine.css). The scene (raid.js) is one canvas that paints its
-   sky in the page's own paper color, so it has no frame: the tab's title rides on its sky and its sea runs to the
-   window's edges. app.js (mineLayout) decides the arrangement and sets, on .raid:
-     .over     wide window: the scene is as tall as the window and the two cards and the tape lie along its bottom
-     .lifted   the scene has slid up under the tab's title (--lift)
-     .full     full view: nothing but the diorama and the tape, over the whole window
-     --bleed   how far the stage's side padding is, so the scene can reach the edges
-     --scene-h the scene's height ---- */
-body[data-tab=mine] .top{position:relative;z-index:4;background:none;align-items:flex-start;pointer-events:none}
-body[data-tab=mine] .top .title,body[data-tab=mine] .top .status{pointer-events:auto}
-.mineview{display:flow-root;min-width:0}      /* so the scene's negative top margin moves the scene and not the whole view */
-.raid{position:relative;margin:calc(-1 * var(--lift,0px)) calc(-1 * var(--bleed,0px)) 0;--edge:44px}
-.raid-scene{position:relative;height:var(--scene-h,560px);overflow:hidden;-webkit-user-select:none;user-select:none}
+/* ---- the Mine tab (mining only): the campus raid (raid.js, one canvas) in a 360 px frame on the left, the mining
+   tiles on the right, the chain strip with the newest blocks under them, then the goose pool card. Full view (.full)
+   puts the scene alone over the whole window. ---- */
+.mineview{display:flex;flex-direction:column;gap:12px;min-width:0}
+.mv-top{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:12px;align-items:stretch}
+.raid{position:relative;--edge:14px;border-radius:24px;overflow:hidden;background:var(--paper2)}
+.raid-scene{position:relative;height:360px;overflow:hidden;-webkit-user-select:none;user-select:none}
 .raid-scene canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-/* the sea ends in a wavy cut of the page's paper */
-.raid-scene::after{content:"";position:absolute;z-index:1;left:0;right:0;bottom:-1px;height:15px;background:var(--paper);pointer-events:none;
-  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='15' viewBox='0 0 56 15'%3E%3Cpath d='M0 15V8Q14 -3 28 8T56 8V15z'/%3E%3C/svg%3E") repeat-x left bottom/56px 15px;
-  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='15' viewBox='0 0 56 15'%3E%3Cpath d='M0 15V8Q14 -3 28 8T56 8V15z'/%3E%3C/svg%3E") repeat-x left bottom/56px 15px}
 /* top right: the two links, and what the scene shows */
 .raid-key{position:absolute;z-index:3;right:var(--edge);top:10px;display:flex;flex-direction:column;align-items:flex-end;gap:9px;max-width:calc(100% - 2 * var(--edge))}
-.raid.lifted .raid-key{top:58px}
 .key-links{display:flex;gap:18px;justify-content:flex-end}
 .key-links .link{font-size:13px}
 .raid-key .real{text-align:left;background:var(--paper2);border-radius:18px;padding:16px 18px;font-size:13.5px;line-height:1.45;
-  width:min(390px,calc(100vw - 150px));box-shadow:var(--shadow);animation:rise .25s var(--ease)}
-.raid-key .real{max-height:calc(var(--scene-h,560px) - 58px);overflow-y:auto;overscroll-behavior:contain}   /* the scene cuts what leaves it, so a long text scrolls inside */
-.raid.lifted .raid-key .real{max-height:calc(var(--scene-h,560px) - 106px)}
+  width:min(390px,calc(100vw - 150px));box-shadow:var(--shadow);animation:rise .25s var(--ease);max-height:300px;overflow-y:auto;overscroll-behavior:contain}
 .real p{margin:0 0 9px}.real p:last-child{margin:0}
 .real b{font-weight:600}
-/* the two cards and the tape */
-.raid-hud{display:grid;gap:14px}
-.raid-gpu{grid-area:gpu} .raid-cpu{grid-area:cpu} .tape{grid-area:tape}
-.raid-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:14px 16px 16px;background:var(--paper2);border-radius:24px;box-shadow:var(--shadow)}
-.raid-card .eyebrow{font-size:11px}
-.raid-title{font-size:15px;font-weight:600;line-height:1.3}
-.raid-sub{font-size:13px;line-height:1.35;color:var(--mute);margin-top:-4px}
-.raid-sub:empty,.raid-mini:empty,.raid-mini span:empty{display:none}
-.raid-big{display:flex;align-items:baseline;gap:8px;margin-top:2px;font:800 66px/.9 var(--display);letter-spacing:-.04em;font-variant-numeric:tabular-nums;white-space:nowrap}
-.raid-big small{font-weight:700;font-size:23px;letter-spacing:-.01em}
-.raid-big .word{font-size:46px;line-height:1.28}
-.raid-big .nil{color:var(--faint)}
-.raid-card .meter{flex:none;height:12px;margin-top:1px}
-.raid-mini{font:400 11.5px/1.4 var(--mono);color:var(--mute);font-variant-numeric:tabular-nums}
-.raid-line{font-size:14px;line-height:1.35}
-.raid-go{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;margin-top:5px}
-.raid-go .btn{flex:none;padding:0 20px;font-size:17px}
-.raid-earned{min-width:0;display:flex;flex-direction:column;gap:1px;white-space:nowrap}
-.raid-earned .eyebrow{font-size:10.5px;letter-spacing:.08em}
-.raid-earned .num{font:800 25px/1.1 var(--display);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.raid-earned .num small{font:400 10.5px/1 var(--mono);letter-spacing:.1em;margin-left:6px}
-.raid-earned .raid-mini{font-size:10.5px}
-.raid-earned .raid-mini span{display:block}
-/* the thread slider: a real range input over two flat bars, so the fill stops under the thumb */
-.raid-levers{display:flex;flex-direction:column;gap:3px;margin-top:7px}
+.raid.full{position:fixed;inset:0;z-index:40;border-radius:0;background:var(--paper)}
+.raid.full .raid-scene{height:100%}
+.raid.full .raid-key{top:22px;--edge:32px}
+.raid.full .raid-key .real{max-height:calc(100vh - 70px)}
+/* the tiles: big speed with its sparkline, four small numbers, the CPU threads */
+.mv-tiles{display:flex;flex-direction:column;gap:10px;padding:14px 16px}
+.mt{min-width:0}
+.mt .eyebrow{font-size:10.5px;letter-spacing:.08em}
+.mt-v{font:800 22px/1.15 var(--display);letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-v small{font:400 11px/1 var(--mono);letter-spacing:.06em}
+.mt-d{margin:1px 0 0;font:400 11px/1.35 var(--mono);color:var(--mute);overflow-wrap:anywhere}
+.mt-d:empty{display:none}
+.mt-big{display:flex;align-items:baseline;gap:8px;font:800 44px/1 var(--display);letter-spacing:-.04em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mt-big small{font-weight:700;font-size:18px;letter-spacing:-.01em}
+.mt-big .word{font-size:32px}
+.mt-big .nil{color:var(--faint)}
+.mt-speed .spark{height:36px;margin-top:4px}
+.mt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;padding-top:10px;border-top:2px solid var(--line)}
+.mt-th{display:flex;flex-direction:column;gap:3px;margin-top:auto}
 .lvr-lbl{display:flex;justify-content:space-between;font:400 10.5px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
 .lvr-lbl b{font-weight:400}
 .stepper .rng{flex:1;min-width:0}
+/* the chain strip and the goose pool card */
+.mv-net,.mv-pool{display:flex;flex-direction:column;gap:10px;padding:12px 16px}
+.mv-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 16px}
+.mv-pool h2{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0;flex-wrap:wrap}
+.mv-pool .pill{font:500 12.5px/1.2 var(--sans);padding:4px 11px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.mv-pool .soon{font:600 10.5px var(--mono);letter-spacing:.04em;background:var(--yolk);color:var(--ink);border-radius:6px;padding:2px 6px;vertical-align:middle}
+.mv-mined{display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:2px solid var(--line)}
+.mv-open{margin:0}
+.mv-net .tcell,.mv-net .tape-none{background:var(--paper)}
 .rng{position:relative;height:22px;--c:var(--mint-d);--f:1}
 .rng.acc{--c:var(--clay)}
 .rng .bar,.rng .fill{position:absolute;left:0;top:6px;height:10px;border-radius:999px}
@@ -537,19 +527,6 @@ body[data-tab=mine] .top .title,body[data-tab=mine] .top .status{pointer-events:
 .tcell .e{font:400 12px/1.3 var(--mono);overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .tcell .mutec{color:var(--mute)}
 .tape .tcell:nth-child(n+10){display:none}
-/* wide: the cards lie on the scene */
-.raid.over .raid-hud{position:absolute;z-index:2;left:var(--edge);right:var(--edge);bottom:32px;grid-template-columns:346px minmax(0,1fr) 292px;
-  grid-template-areas:"gpu . cpu" "tape tape tape";align-items:end;pointer-events:none}
-.raid.over .raid-hud>*{pointer-events:auto}
-/* narrow: they go under it */
-.raid:not(.over) .raid-hud{margin:22px var(--bleed,0px) 0;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"gpu cpu" "tape tape"}
-/* full view */
-.raid.full{position:fixed;inset:0;z-index:40;margin:0;background:var(--paper)}
-.raid.full .raid-scene{height:100%}
-.raid.full .raid-scene::after,.raid.full .raid-card{display:none}
-.raid.full .raid-hud{display:block;position:absolute;z-index:2;left:var(--edge);right:var(--edge);bottom:24px;margin:0}
-.raid.full .raid-key{top:22px}
-.raid.full .raid-key .real{max-height:calc(100vh - 70px)}
 /* notes that float up by the science vault: "+0.0220", a goose pool payout, a science vault release */
 #mCallouts{position:absolute;inset:0;pointer-events:none;z-index:3}
 .callout{position:absolute;transform:translate(-50%,-100%);padding:5px 12px 6px;border-radius:12px;background:var(--white);box-shadow:3px 3px 0 var(--line);
@@ -558,29 +535,19 @@ body[data-tab=mine] .top .title,body[data-tab=mine] .top .status{pointer-events:
 .callout.sci,.callout.pool{color:var(--mint-t)}
 .callout.hold{animation:none}
 @keyframes floatUp{0%{opacity:0;transform:translate(-50%,-70%) scale(.8)}10%{opacity:1;transform:translate(-50%,-100%) scale(1)}72%{opacity:1}100%{opacity:0;transform:translate(-50%,-230%)}}
-/* the two cards under the scene */
-.mine-cards{margin-top:12px}
-.mine-cards .card>h2{margin-bottom:14px}
-.mine-h{display:inline-flex;align-items:center;gap:9px;min-width:0}
-.mine-lever{margin-top:14px;padding:14px 18px 16px}
-.mine-lever .eyebrow{margin-bottom:6px}
-.mine-lever .btns{margin-top:12px}
 a.btn{text-decoration:none}
-.mine-foot{margin-top:12px}
 @media (max-width:1320px){.tape .tcell:nth-child(n+8){display:none}}
-@media (min-width:761px) and (max-width:1060px){.raid{--edge:32px}}
 @media (max-width:900px){
   .tape .tcell:nth-child(n+6){display:none}
   .grid2{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:760px){
-  .raid{--edge:16px}
-  .raid:not(.over) .raid-hud{grid-template-columns:minmax(0,1fr);grid-template-areas:"gpu" "cpu" "tape"}
+  .mv-top{grid-template-columns:minmax(0,1fr)}
+  .raid-scene{height:clamp(220px,62vw,360px)}
   .tape-lbl{display:none}
   .tape .tcell:nth-child(n+5){display:none}
-  .raid-big{font-size:56px}
+  .mv-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .raid-key .real{width:min(390px,calc(100vw - 32px))}
-  .mine-cards{margin-top:12px;gap:12px}
 }
 
 /* ---- the Science tab (the old wallet's science.css): the setup steps while something is left to do, the mint band
