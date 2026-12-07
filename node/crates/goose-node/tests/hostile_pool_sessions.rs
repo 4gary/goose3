@@ -819,26 +819,53 @@ fn the_stats_carry_the_hours_the_luck_the_recent_blocks_and_each_miners_cut() {
     assert_eq!(h["blocks"], 2);
     assert!(h["work"].as_f64().unwrap() >= 7.0, "seven shares of at least a hash");
     let per_share = h["expected"].as_f64().unwrap() / 7.0;
-    assert!(per_share > 0.0 && per_share <= 1.0, "a share is worth part of a block: {per_share}");
+    assert!(
+        per_share > 0.0 && per_share <= 1.0,
+        "a share is worth part of a block: {per_share}"
+    );
     assert_eq!(p["luck_24h"]["blocks"], 2);
-    assert!(near(p["luck_24h"]["expected"].as_f64().unwrap(), h["expected"].as_f64().unwrap()));
+    assert!(near(
+        p["luck_24h"]["expected"].as_f64().unwrap(),
+        h["expected"].as_f64().unwrap()
+    ));
 
     let recent = p["recent_blocks"].as_array().unwrap();
     assert_eq!(recent.len(), 2);
     assert_eq!(recent[0]["addr"], crate_hex(&addr(1)), "newest first");
     assert_eq!(recent[1]["addr"], crate_hex(&addr(2)));
-    assert_eq!((recent[0]["height"].as_u64().unwrap(), recent[1]["height"].as_u64().unwrap()), (2, 1));
+    assert_eq!(
+        (
+            recent[0]["height"].as_u64().unwrap(),
+            recent[1]["height"].as_u64().unwrap()
+        ),
+        (2, 1)
+    );
     assert_eq!(recent[0]["time"], T0 + 180);
-    assert!(near(recent[1]["effort"].as_f64().unwrap(), 5.0 * per_share), "round one: five shares");
-    assert!(near(recent[0]["effort"].as_f64().unwrap(), 2.0 * per_share), "round two starts again at zero");
+    assert!(
+        near(recent[1]["effort"].as_f64().unwrap(), 5.0 * per_share),
+        "round one: five shares"
+    );
+    assert!(
+        near(recent[0]["effort"].as_f64().unwrap(), 2.0 * per_share),
+        "round two starts again at zero"
+    );
 
     let r1 = e.p.max_supply / e.p.emission_k;
     let r2 = (e.p.max_supply - r1) / e.p.emission_k;
-    assert_eq!((recent[1]["reward"].as_u64(), recent[0]["reward"].as_u64()), (Some(r1), Some(r2)));
+    assert_eq!(
+        (recent[1]["reward"].as_u64(), recent[0]["reward"].as_u64()),
+        (Some(r1), Some(r2))
+    );
     let part = |r: u64| (r - r / 100) / 5;
-    assert_eq!(p["paid_today"], serde_json::json!({"blocks": 2, "miners": part(r1) + part(r2)}));
+    assert_eq!(
+        p["paid_today"],
+        serde_json::json!({"blocks": 2, "miners": part(r1) + part(r2)})
+    );
     let r3 = (e.p.max_supply - r1 - r2) / e.p.emission_k;
-    assert_eq!((p["reward"].as_u64(), p["miners_part"].as_u64()), (Some(r3), Some(part(r3))));
+    assert_eq!(
+        (p["reward"].as_u64(), p["miners_part"].as_u64()),
+        (Some(r3), Some(part(r3)))
+    );
 
     // the cuts of the listed miners: shares 5 (miner 1) and 2 (miner 2) in the window, weights clamped
     let cut = |i: u8| {
@@ -853,7 +880,11 @@ fn the_stats_carry_the_hours_the_luck_the_recent_blocks_and_each_miners_cut() {
     };
     let (c1, c2) = (cut(1), cut(2));
     assert!(c1 >= c2 && c2 > 0.0, "{c1} {c2}");
-    assert!(c1 + c2 <= 1.0 + 1e-3 && c1 + c2 >= 1.0 - 1e-3, "the cuts add up to one: {}", c1 + c2);
+    assert!(
+        c1 + c2 <= 1.0 + 1e-3 && c1 + c2 >= 1.0 - 1e-3,
+        "the cuts add up to one: {}",
+        c1 + c2
+    );
 
     // the same answer after a restart (the history is on disk)
     e.restart(lim());

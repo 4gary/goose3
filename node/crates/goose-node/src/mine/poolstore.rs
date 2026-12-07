@@ -484,10 +484,7 @@ mod tests {
     const T: u64 = 1_800_000_000 / HOUR * HOUR; // the start of an hour
 
     fn block(height: u64) -> Option<BlockInfo> {
-        Some(BlockInfo {
-            height,
-            reward: 1_000,
-        })
+        Some(BlockInfo { height, reward: 1_000 })
     }
 
     #[test]
@@ -554,8 +551,10 @@ mod tests {
         {
             let mut s = open(&d);
             s.add_share(&A, T, block(1), 0, 1.0, 0.5).unwrap();
-            s.db.execute_batch("DROP TABLE pool_hours; DROP TABLE pool_blocks; DELETE FROM meta WHERE k = 'round_exp';")
-                .unwrap();
+            s.db.execute_batch(
+                "DROP TABLE pool_hours; DROP TABLE pool_blocks; DELETE FROM meta WHERE k = 'round_exp';",
+            )
+            .unwrap();
         }
         let mut s = open(&d);
         assert!(near(s.round_exp(), 0.0));
@@ -576,16 +575,20 @@ mod tests {
         s.add_share(&A, T, None, 0, 1.0, 0.1).unwrap();
         // eight days later the first hour is out (eight days back stays)
         s.add_share(&A, T + 8 * DAY, None, 0, 1.0, 0.1).unwrap();
-        let n = |s: &PoolStore| -> i64 { s.db.query_row("SELECT COUNT(*) FROM pool_hours", [], |r| r.get(0)).unwrap() };
+        let n = |s: &PoolStore| -> i64 {
+            s.db.query_row("SELECT COUNT(*) FROM pool_hours", [], |r| r.get(0))
+                .unwrap()
+        };
         assert_eq!(n(&s), 2);
         s.add_share(&A, T + 8 * DAY + HOUR, None, 0, 1.0, 0.1).unwrap();
         assert_eq!(n(&s), 2, "the hour 8 days and an hour back is gone");
         for k in 0..205u64 {
             s.add_share(&A, T + 9 * DAY + k, block(k), 0, 1.0, 0.1).unwrap();
         }
-        let (count, low): (i64, i64) = s
-            .db
-            .query_row("SELECT COUNT(*), MIN(height) FROM pool_blocks", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        let (count, low): (i64, i64) =
+            s.db.query_row("SELECT COUNT(*), MIN(height) FROM pool_blocks", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .unwrap();
         assert_eq!((count, low), (200, 5));
         let r = s.reader().read(T + 9 * DAY + 300, 10).unwrap();
