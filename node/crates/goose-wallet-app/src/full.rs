@@ -216,8 +216,7 @@ mod tests {
         for (i, u) in SEEDS.iter().enumerate() {
             let host = u.strip_prefix("https://").expect("https");
             assert!(!host.contains('/') && !host.contains(':'), "bare host: {u}");
-            assert!(host.chars().any(|c| c.is_ascii_alphabetic()) && host.contains('.'), "a name: {u}");
-            assert!(host.split('.').any(|l| l.chars().any(|c| c.is_ascii_alphabetic())), "not an IP: {u}");
+            assert!(host.contains('.') && host.split('.').any(|l| l.chars().any(|c| c.is_ascii_alphabetic())), "a name, not an IP: {u}");
             assert!(!SEEDS[..i].contains(u), "duplicate: {u}");
         }
     }
