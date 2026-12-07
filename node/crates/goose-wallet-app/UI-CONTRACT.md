@@ -96,14 +96,15 @@ for "none".
 
 ### The goose pool (its own numbers, read only)
 
-Both are asked of the goose pool (`pool_url`), in light mode and with the wallet's own node; a wallet without a pool
-answers an error in words. Only numbers reach the screens. Days are UTC days; "week" is the last 7 with today.
+Each is one call to its own page of the goose pool (`pool_url`: `/pool/stats`, `/pool/team`, `/pool/science`), in light
+mode and with the wallet's own node; a wallet without a pool answers an error in words. Only numbers reach the screens,
+and from `pool.science` also a bounded GPU model text. Days are UTC days; "week" is the last 7 with today.
 
 | name | args | answer |
 |---|---|---|
 | `pool.stats` | | the pool's `GET /pool/stats`: `time`, `hashrate` (hashes a second), `miners` (addresses with shares in the pay window), `sessions`, `miners_all_time`, `window_shares`, `blocks_found`, `shares` and `blocks` as `{day, week, all}`, and `list`: up to 200 miners (this wallet's own line is always among them when the pool lists it), each `{address (goose1...), you (bool: this wallet), shares, blocks (both {day, week, all}), uptime ({day, week}, each 0 to 1), last_share (time, 0 for none), hashrate (hashes a second, the pool's estimate over the last 10 minutes; null when an older pool does not send it), cut (the part of `miners_part`, 0 to 1, this miner would get if a block were found now, an estimate; null when not sent)}`. Numbers only, each null (or an empty list) when an older pool does not send it: `reward` and `miners_part` (base units of the next block, and of it what all miners together get), `hours` (up to 25 rows, newest last, each `{t (the hour's start, seconds), seconds (3600, less for the current hour), work (hashes), blocks, expected (blocks expected)}`), `luck_24h` (`{blocks, expected}`), `recent_blocks` (up to 10, newest first, each `{height, time, address (goose1...), you, effort (1 is the expected work, under 1 is lucky; null when not sent), reward}`), `paid_today` (`{blocks, miners}`: base units paid to miners from this UTC day's pool blocks) and `vault` (`{height, time, set_aside}`: what the pool's last payout day set aside for the science vault, in base units, 0 for nothing; null for an older pool or before a payout day was seen) |
 | `pool.team` | | the pool's `GET /pool/team`, where Kessler@Home team 79 stands: `ready` (false while the pool has not read the numbers, or has no such call; then nothing else), `team` (79), `rank` (by total credit, 1 is the most), `rank_recent` (by recent average credit), `teams` (how many there are), `credit`, `recent_credit`, `gap_ahead` (credit the team one place up has more, or null), `created` (when the team was made, or null), `updated` (when the pool read them), `first` (the pool's first daily sample, or null) and `history` (its newest daily samples, 60 at most, oldest first), each `{day (UTC day number), rank, teams, credit}`. The pool reads the project's public statistics itself, about once an hour: the wallet never asks the statistics site for this |
-| `pool.science` | | the pool's `GET /pool/science`, the GPUs on team 79 and how fast each works: `ready` (false while the pool has not read the numbers, or has no such call (404); then nothing else), `team` (79), `time`, `updated` (when the pool read them), `count` (how many GPUs the pool counts) and `workers` (100 at most, fastest first, no ids or names), each `{gpu (model text of 64 characters at most, control characters dropped, or null), credit (all-time credit), credit_hour (credit an hour, the recent average, one decimal), last_seen (UNIX time of the day's start, or null)}`. Numbers and the bounded model text only. This PC's own GPU is not marked: the pool sends no ids. The wallet never asks the statistics site |
+| `pool.science` | | the pool's `GET /pool/science`, the GPUs on team 79 and how fast each works: `ready` (false while the pool has not read the numbers, or has no such call (404, which also adds `missing`: true); then nothing else), `team` (79), `time`, `updated` (when the pool read them), `count` (how many GPUs the pool counts: it can be more than `workers` holds) and `workers` (100 at most, fastest first, no ids or names), each `{gpu (model text of 64 characters at most, only letters, digits and space . _ ( ) + - /; a name with any other character reads null, whole), credit (all-time credit), credit_hour (credit an hour, the recent average, one decimal), last_seen (UNIX time of the day's start, or null; the pool's 0, "no time", reads null)}`. Numbers and the bounded model text only. This PC's own GPU is not marked: the pool sends no ids. The wallet never asks the statistics site |
 
 ### Settings (mining intensity, the proxy, mining at start, the idle lock, and the wallet's own node)
 
@@ -223,7 +224,7 @@ wallet has no network listener for any of this.
 | `science_move` | `{user}` once when the chain shows someone asking to move this wallet's Kessler account to another wallet: the wallet cancels it by itself every 5 minutes; the screen tells the person to change their Kessler password |
 | `refused` | `{id, code}` when a send on its way is now refused by the chain (it will not land; its GOOSE stays) |
 | `update` | what `update.check` gives, when it changes |
-| `locked` | `{why: "idle"}` when the idle lock locked the wallet: the screens go back to the unlock screen |
+| `locked` | `{why: "idle"}` when the idle lock locked the wallet: the screens go back to the unlock screen and show a toast, "Locked after 15 minutes without use." (the time is `idle_lock_minutes`) |
 | `tray` | `{first: true}` once, the first time the window is closed to the tray (never again, also after a restart: `tray_hint_seen` in settings.json): the screens show a toast saying the wallet is still running and how to quit it. The window stays on screen for 5 seconds so that it can be read, then goes to the tray |
 
 ## Rules for the screens
@@ -241,20 +242,32 @@ wallet has no network listener for any of this.
   (`contacts.save`; the wallet's words show under the form). The Send sheet has "Pick from the address book" under the
   To field: there a click on a row fills To and goes back to Send (the typed amount stays). When To holds a saved
   address, the hint says "That is NAME." and the review step shows the name beside "To". Sending never needs the book.
+- Receive (a sheet) shows a QR code of the plain address above the address text. `ui/qr.js` draws it from the vendored
+  `ui/vendor/qrcode.js` (qrcode-generator, MIT; its version, checksum and license are in `ui/vendor/`): byte mode, error
+  correction M, no network. It holds only the address, no amount and no link format.
 - "See all" on the Wallet tab opens a sheet with every activity line and a filter row: All, Received (a line that came in
   while the wallet was closed counts as received), Sent, Mined, Pool, Vault. One pick at a time; the sheet opens on All.
   Payouts of one block (mined, pool, vault, and a receipt with no sender) show as one "Block payouts" line with the total; it opens to its parts. A send, or a receipt with a sender, is always its own line (and opens the Explorer). The filter only chooses which `wallet.activity` lines show; the "Not spendable yet" lines under it stay.
-- The Mine tab is mining only and only shows: the raid scene in a 360 px frame (Full view opens it over the window), the
-  mining tiles (speed, shares and blocks this session, earned this session, mined today) with the CPU threads, the chain
-  strip with the newest blocks, and a goose pool card from `pool.stats` (what mining brought this wallet today, this week
-  and all time is summed in the page from `wallet.activity`, mined and pool lines). It has no mining button (the bar has
-  the switch) and no science card.
+- Science and Mine share one layout of three top panels: the scene card (the picture, Full view, "What am I looking
+  at?", and a "Right now on this PC's ..." caption under it), the numbers card (one big number, four tiles, and the
+  effort slider as its last row: CPU threads on Mine, GPU effort on Science), and a controls band of four cells whose
+  first cell is the big on / off button (52 px, the whole cell wide, the same spot on both tabs).
+- The Mine tab is mining only: the raid scene and its caption (what the CPU does now), the mining tiles (speed, shares
+  and blocks this session, earned this session, mined today) with the CPU threads, the controls band (Start mining /
+  Stop mining, which sends `mining.set` as the bar's switch does, so the two always agree; "Start with the wallet", the
+  `start_mining` setting; where it mines, goose pool with its address or solo), the chain strip with the newest blocks,
+  and a goose pool card from `pool.stats` (what mining brought this wallet today, this week and all time is summed in
+  the page from `wallet.activity`, mined and pool lines). It has no science card.
 - The Science tab is Kessler@Home only: while a setup step is left, one strip of four dots (client, account, team,
   linked) with "Finish setup", which opens the steps in Settings; the GPU now (the scene, the task's progress, the GPU's
-  temperature), team 79's place from `pool.team`, the science vault for this wallet, and one controls card (on / off,
-  pause, on battery, heat limit). While the account is not linked, one line says this work may not be paid. Numbers the
-  wallet does not have yet are marked COMING. The link card stays under Science projects.
-- The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
+  temperature, tasks an hour), the science vault for this wallet, the GPU effort slider (`gpu_pct`, 30 to 100, with
+  − and +; it moves with the bar's slider, never turns science on or ends a pause, and says in one line when the
+  wallet only keeps it: `gpu_pct_live` false, or no BOINC), one controls band (Turn science on / off in the big
+  button, which reads "Resume now" while paused; pause, with "Turn science off" while paused; on battery; heat limit),
+  then a team 79 row from `pool.team` (place, place by recent credit, team credit a day, credit to the next place).
+  While the account is not linked, one line says this work may not be paid. Numbers the wallet does not have yet are
+  marked COMING. The link card stays under Science projects.
+- The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve (an older pool, or a number it has not read yet) shows as a dash with a plain line under it, never as COMING: a dash means "not known".
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.
 - Never show a full secret anywhere but the words screen; never put a password or the words in a URL,

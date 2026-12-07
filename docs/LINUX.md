@@ -13,9 +13,9 @@ wallet's own. "Gone" is how long the client lives on after the wallet stops it.
 |---|---|---|---|---|---|
 | Ubuntu 24.04 (7.24.1) | pass | 0.99 s | 0.51 s | under 1 ms | yes, with `/usr/lib/wsl/lib` |
 | Debian 13 (8.0.4) | pass | 0.86 s | 0.50 s | under 1 ms | yes, with `/usr/lib/wsl/lib` |
-| Fedora 42 (8.x) | pass | 0.78 s | 0.50 s | under 1 ms | yes, with `/usr/lib/wsl/lib` |
-| Arch Linux (8.2.15) | pass | 0.71 s | 0.51 s | under 1 ms | yes |
-| openSUSE Tumbleweed (8.2.15) | pass | 0.61 s | 0.51 s | under 1 ms | yes |
+| Fedora 42 (version not recorded) | pass | 0.78 s | 0.50 s | under 1 ms | yes, with `/usr/lib/wsl/lib` |
+| Arch Linux (8.2.15) | pass | 0.71 s | 0.51 s | under 1 ms | yes, no WSL note recorded |
+| openSUSE Tumbleweed (8.2.15) | pass | 0.61 s | 0.51 s | under 1 ms | yes, no WSL note recorded |
 
 Under WSL2 the NVIDIA driver's libraries are in `/usr/lib/wsl/lib`. Without that folder on `LD_LIBRARY_PATH`
 BOINC reports "No usable GPUs found" (seen on Ubuntu, Debian and Fedora); the wallet adds it for its own client.
@@ -47,10 +47,14 @@ openSUSE Tumbleweed:
 
 ```sh
 sudo zypper -n refresh
-sudo zypper -n install gcc gcc-c++ make cmake pkg-config perl libopenssl-devel webkit2gtk3-devel gtk3-devel libayatana-appindicator3-devel boinc-client git curl
+sudo zypper -n install gcc gcc-c++ make cmake pkg-config perl libopenssl-devel 'pkgconfig(webkit2gtk-4.1)' gtk3-devel libayatana-appindicator3-devel boinc-client git curl
 ```
 
-You also need Rust stable (1.100 was used here): see <https://rustup.rs>.
+The wallet needs webkit2gtk 4.1 (`webkit2gtk-4.1`). On openSUSE the line above asks for it by that name, because
+`webkit2gtk3-devel` can be the older 4.0 series there. `zypper search --provides 'pkgconfig(webkit2gtk-4.1)'` shows the
+package it picks.
+
+You also need Rust stable (the tests ran with 1.100; this repository does not pin a toolchain): see <https://rustup.rs>.
 
 ## 2. Build
 
