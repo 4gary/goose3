@@ -735,7 +735,7 @@
       !bundled ? { name: 'Kessler@Home account', ok: null, txt: s.client === 'none' ? 'Needs the science client.' : 'Your own BOINC holds the account. The wallet does not sign in there.' }
         : acct === 'signed in' ? { name: 'Kessler@Home account', ok: true, txt: s.account_name || 'Signed in' }
         : acct === 'working' ? { name: 'Kessler@Home account', ok: null, txt: s.setup_note || 'Signing in…' }
-        : s.installed_account ? { name: 'Kessler@Home account', ok: false, txt: acct === 'failed' ? dot(s.setup_note || 'That did not work') : 'The BOINC on this PC already has a Kessler@Home account. The wallet can use it, with no password to type.', btn: ['Use my BOINC account', 'sx-useinstalled', ''] }
+        : s.installed_account && acct !== 'failed' ? { name: 'Kessler@Home account', ok: false, txt: acct === 'failed' ? dot(s.setup_note || 'That did not work') : 'The BOINC on this PC already has a Kessler@Home account. The wallet can use it, with no password to type.', btn: ['Use my BOINC account', 'sx-useinstalled', ''] }
         : { name: 'Kessler@Home account', ok: false, txt: acct === 'failed' ? dot(s.setup_note || 'The sign-in did not work') : 'Not signed in yet.', btn: ['Sign in', 'sx-signin', ''] },
       !inn ? { name: teamWords(s), ok: null, txt: bundled ? 'Joined automatically after you sign in.' : 'Join it on the Kessler@Home site, so your credit counts with the team.', btn: bundled ? null : view, quiet: true }
         : s.team_state === 'joined' ? { name: teamWords(s), ok: true, txt: 'Joined', btn: view, quiet: true }
@@ -980,8 +980,8 @@
     <p class="err" id="ui-err" role="alert"></p>
     <div class="btns"><button class="btn" data-act="sx-signin">No, I'll sign in</button><button class="btn ink big grow" id="ui-go" data-act="sx-useinstalled-now" data-focus>Yes, use it</button></div>`); };
   ACT['sx-useinstalled-now'] = async t => { if (SX.signing) return; SX.signing = true; t.disabled = true;
-    try { setSci(await call('science.use_installed_account')); closeSheet(); if (S.tab === 'science') sciUpd(); else if (S.tab === 'settings') setUpd(); sxWatch(); }
-    catch (e) { const er = $('#ui-err'); if (t.isConnected) { if (!coded(e) && er) er.textContent = dot(cap(e && e.message)) + ' You can sign in with your password instead.'; t.disabled = false; } }
+    try { setSci(await call('science.use_installed_account')); if (t.isConnected) closeSheet(); if (S.tab === 'science') sciUpd(); else if (S.tab === 'settings') setUpd(); sxWatch(); }
+    catch (e) { const er = $('#ui-err'); if (t.isConnected) { if (!coded(e) && er) er.textContent = dot(cap(e && e.message)); t.disabled = false; } }
     SX.signing = false; };
   IN['k-email'] = IN['k-pw'] = () => { const e = $('#k-err'); if (e) e.textContent = ''; };
   const SX = { signing: false, joining: false };   // one sign-in and one join at a time. No secret is kept here.
