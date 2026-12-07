@@ -214,6 +214,9 @@ struct Inner {
 pub const ON_ITS_WAY_MAX: usize = 16;
 /// `pool.stats` lists this many miners at most (and always this wallet's own line).
 pub const POOL_LIST_MAX: usize = 200;
+/// `pool.science` hands on this many GPUs at most, each model name at most `POOL_GPU_CHARS` characters.
+pub const POOL_SCIENCE_MAX: usize = 100;
+pub const POOL_GPU_CHARS: usize = 64;
 /// `pool.team` hands on this many of the newest daily samples.
 pub const POOL_DAYS_MAX: usize = 60;
 /// `pool.stats` hands on this many hourly rows (newest last) and this many recent pool blocks (newest first).
@@ -291,6 +294,35 @@ fn pool_extras(p: &Value, mine: Option<&str>) -> Value {
         "luck_24h": luck.is_object().then(|| json!({"blocks": count(&luck["blocks"]), "expected": amount(&luck["expected"]).unwrap_or(0.0)})),
         "recent_blocks": pool_blocks(&p["recent_blocks"], mine),
         "paid_today": paid.is_object().then(|| json!({"blocks": count(&paid["blocks"]), "miners": count(&paid["miners"])}))})
+}
+
+/// One science GPU of the pool's list: numbers and a bounded model name, nothing else the pool says.
+fn pool_worker(w: &Value) -> Value {
+    // a model name is plain printable text, cut short; anything else reads null
+    let gpu: String = w["gpu"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(POOL_GPU_CHARS).collect();
+    let gpu = gpu.trim();
+    let speed = w["credit_hour"].as_f64().filter(|x| x.is_finite() && *x >= 0.0).map_or(0.0, |x| (x.min(1e12) * 10.0).round() / 10.0);
+    json!({"gpu": (!gpu.is_empty()).then_some(gpu), "credit": count(&w["credit"]), "credit_hour": speed,
+        "last_seen": w["last_seen"].as_u64().map(|_| count(&w["last_seen"]))})
+}
+
+#[cfg(test)]
+mod pool_science_tests {
+    use super::{pool_worker, POOL_GPU_CHARS};
+    use serde_json::json;
+
+    #[test]
+    fn a_science_gpu_is_numbers_and_a_short_name() {
+        let w = pool_worker(&json!({"gpu": "NVIDIA GeForce RTX 4070", "credit": 5120, "credit_hour": 812.349, "last_seen": 1796000000, "id": 7, "name": "x"}));
+        assert_eq!(w, json!({"gpu": "NVIDIA GeForce RTX 4070", "credit": 5120, "credit_hour": 812.3, "last_seen": 1796000000}));
+        let long = pool_worker(&json!({"gpu": format!("A\nB{}", "x".repeat(500)), "credit": -1, "credit_hour": -3, "last_seen": null}));
+        assert_eq!(long["gpu"].as_str().unwrap().chars().count(), POOL_GPU_CHARS);
+        assert!(!long["gpu"].as_str().unwrap().contains('\n'));
+        assert_eq!((long["credit"].clone(), long["credit_hour"].clone(), long["last_seen"].clone()), (json!(0), json!(0.0), json!(null)));
+        for bad in [json!({"gpu": null}), json!({"gpu": "  "}), json!({"gpu": 5})] {
+            assert!(pool_worker(&bad)["gpu"].is_null(), "{bad}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -666,6 +698,7 @@ impl Backend {
             "chain.tx" => self.chain_tx(args),
             "pool.stats" => self.pool_stats(),
             "pool.team" => self.pool_team(),
+            "pool.science" => self.pool_science(),
             "report.send" => self.report_send(args),
             "settings.get" => self.settings_get(),
             "settings.set" => self.settings_set(args),
@@ -1512,6 +1545,17 @@ impl Backend {
             "gap_ahead": o["gap_ahead"].as_u64().map(|_| count(&o["gap_ahead"])), "created": o["created"].as_u64().map(|_| count(&o["created"])),
             "updated": count(&o["updated"]),
             "first": day(&o["first"]), "history": history}))
+    }
+
+    /// `pool.science`: the pool's `GET /pool/science` (the GPUs on team 79 and their speed), numbers and a bounded
+    /// GPU model text only. A pool that has no such call yet, or has not read the numbers, reads `ready` false.
+    fn pool_science(&self) -> R {
+        let Some(o) = self.pool_page("/pool/science")?.filter(|o| o["ready"] == json!(true)) else {
+            return Ok(json!({"ready": false}));
+        };
+        let list: Vec<Value> = o["workers"].as_array().map(|a| a.iter().take(POOL_SCIENCE_MAX).map(pool_worker).collect()).unwrap_or_default();
+        Ok(json!({"ready": true, "team": crate::kessler::TEAM, "time": count(&o["time"]), "updated": count(&o["updated"]),
+            "count": count(&o["count"]).max(list.len() as u64), "workers": list}))
     }
 
     /// `report.send`: a bug report to this wallet's own goose pool (`POST /pool/report`, issue #107). The body holds
