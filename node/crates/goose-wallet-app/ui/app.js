@@ -725,7 +725,7 @@
     const ro = new ResizeObserver(mineLayout); [$('#stage'), $('#raidScene')].forEach(x => ro.observe(x));
     onLeave(() => { ro.disconnect(); sc.setShown(false); });
     pullMining(); pullScience(); if (!S.bal) pullWallet(); if (!S.settings) pullSettings();
-    every(mineUpd, 5000); every(() => { if (Date.now() - S.miningAt > 5000) pullMining(); }, 4000); every(pullScience, 15000);
+    every(mineUpd, 5000); every(() => { if (Date.now() - S.miningAt > 5000) pullMining(); if (!S.settings) pullSettings(); }, 4000); every(pullScience, 15000);
     if (!S.pAt || Date.now() - S.pAt > 30000) pullPoolStats(); every(pullPoolStats, 60000);
   };
 
@@ -934,7 +934,7 @@
   ACT['sci-pause'] = t => S.sci && sciSet({ pause_hours: t.dataset.h === 't' ? tomorrowHours() : +t.dataset.h }, t);
   CH['sci-bat'] = t => { if (S.sci) sciSet({ pause_on_battery: t.checked }); else t.checked = !t.checked; };
   const sendTemp = debounce(v => sciSet({ temp_limit_c: v }), 350);
-  function setGpu(v) { const s = S.sci; if (!s || s.client === 'none') return; v = Math.max(30, Math.min(100, v | 0)); RB.gAt = Date.now(); s.gpu_pct = v; sciUpd(); rbPaint(); sendWork(v); }
+  function setGpu(v) { const s = S.sci; if (!s || s.client === 'none') return; v = Math.max(30, Math.min(100, v | 0)); sciSeq++; RB.gAt = Date.now(); s.gpu_pct = v; sciUpd(); rbPaint(); sendWork(v); }
   IN['sx-gp'] = t => setGpu(+t.value);
   ACT['gp-dn'] = () => S.sci && setGpu(S.sci.gpu_pct - 5);
   ACT['gp-up'] = () => S.sci && setGpu(S.sci.gpu_pct + 5);
@@ -2014,7 +2014,7 @@
     $('.rb-pill', bar).hidden = !s || none || !!s.linked || !(son || held) || S.tab === 'science';
   }
   IN['rb-th'] = t => { rbFill(t); setThreads(+t.value); };
-  IN['rb-gpu'] = t => { if (!S.sci) return; const v = Math.max(30, Math.min(100, +t.value | 0)); RB.gAt = Date.now(); S.sci.gpu_pct = v; rbPaint(); sendWork(v); };
+  IN['rb-gpu'] = t => { if (!S.sci) return; const v = Math.max(30, Math.min(100, +t.value | 0)); sciSeq++; RB.gAt = Date.now(); S.sci.gpu_pct = v; rbPaint(); sciUpd(); sendWork(v); };
   // the bar's height, so the toasts, the phone's page and the Mine tab's scene leave room for it
   const rbH = () => { const b = $('#runbar'); return b ? b.offsetHeight : 0; };
   const tbH = () => { const b = $('#tabbar'); return b && b.offsetHeight ? b.offsetHeight : 70; };
