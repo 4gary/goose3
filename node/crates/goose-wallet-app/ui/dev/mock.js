@@ -22,7 +22,8 @@
    Kessler@Home account at load: none = signed out, in = signed in on team 79, nogroup = signed in but not on the team).
    science.sign_in {email, password} answers at once with account "working", then ends 2.5 s later: "signed in" and
    "joined" (the password "wrong" ends as "failed" with words); science.join_team joins the team; science.sign_out signs
-   out. They need &client=bundled. Nothing leaves the page.
+   out. They need &client=bundled. &installed=1: a BOINC on this PC has a Kessler account (science.status installed_account
+   while signed out; science.use_installed_account signs in like science.sign_in, with nothing typed). Nothing leaves the page.
    The burn and the pool address: gooseMock.burn and gooseMock.pool hold them. A send to either is warned about and
    goes out only with reserved_ok; the dev bar's two buttons open Send with one typed in.
    Signed messages: message.sign {text} gives a made-up proof in the real shape (the key and sig are noise, nothing is
@@ -51,7 +52,7 @@
   const O = { edition: pick('edition', ['mini', 'full'], 'full'), wallet: pick('wallet', ['none', 'locked', 'open'], 'open'), protected: q.get('protected') !== '0',
     mode: pick('mode', ['pool', 'alone'], 'pool'), gpu: pick('gpu', ['on', 'off', 'paused'], 'on'), battery: q.get('battery') === '1', linked: q.get('linked') === '1',
     mstate: q.get('mstate'), fast: q.get('fast') === '1', slow: q.get('slow') === '1', bar: q.get('bar') !== '0',
-    fee: pick('fee', ['high'], 'normal'), refuse: q.get('refuse') === '1', pending: q.get('pending') === '16', nodefail: q.get('nodefail') === '1', temp: q.get('temp'), boinc: pick('boinc', ['down'], 'ok'), client: pick('client', ['bundled', 'installed', 'none'], 'bundled'), kessler: pick('kessler', ['none', 'in', 'nogroup'], 'none'), link: pick('link', ['none', 'waiting', 'linked', 'move', 'switch'], q.get('linked') === '1' ? 'linked' : 'none'), fetchers: q.get('fetchers') !== '0',
+    fee: pick('fee', ['high'], 'normal'), refuse: q.get('refuse') === '1', pending: q.get('pending') === '16', nodefail: q.get('nodefail') === '1', temp: q.get('temp'), boinc: pick('boinc', ['down'], 'ok'), client: pick('client', ['bundled', 'installed', 'none'], 'bundled'), kessler: pick('kessler', ['none', 'in', 'nogroup'], 'none'), installed: q.get('installed') === '1', link: pick('link', ['none', 'waiting', 'linked', 'move', 'switch'], q.get('linked') === '1' ? 'linked' : 'none'), fetchers: q.get('fetchers') !== '0',
     update: pick('update', ['off', 'uptodate', 'waiting', 'keymove', 'installing', 'installed', 'offline', 'failed', 'refused', 'withdrawn'], 'uptodate'), withdrawn: q.get('withdrawn') === '1', tip: Math.max(0, Math.min(3600, parseInt(q.get('tip'), 10) || 0)) };
   const fullMode = O.mode, mini = () => O.edition === 'mini'; if (mini()) O.mode = 'pool';   // one app: the edition can flip while it runs
   const now = () => Math.floor(Date.now() / 1000);
@@ -146,7 +147,7 @@
       : s.gpu === 'off' ? 'You switched it off.' : s.gpu === 'paused' ? 'You paused it.' : deaf ? `GPU science runs through BOINC, and the wallet cannot reach it: ${boinc}.` : down ? 'BOINC is not running, so no science task can start. Open BOINC and it picks up again.' : battery ? 'The laptop is on battery, so the lab is resting.' : hot ? `The GPU is at ${temp_c} degrees, over your limit of ${s.temp_limit_c}. Science waits until it cools.` : '';
     const [link, user, code, link_note] = linkWords();
     return { gpu: s.gpu, paused_until: s.paused_until, pause_on_battery: s.pause_on_battery, temp_limit_c: s.temp_limit_c, gpu_pct: s.gpu_pct, gpu_pct_live: true, on_battery: s.on_battery, tasks_hour: 2, tasks_day: 31, temp_c, boinc, stop_unsure, running, progress: running ? Math.round(((Date.now() / 60000) % 1) * 1000) / 1000 : null, linked: link === 'linked' || link === 'move waiting', user, link, code, link_note, allow_move_to: s.allow || null, team: 79, note: why || link_note,
-      client: O.client, account: O.client === 'bundled' ? s.acct : 'none', account_name: O.client === 'bundled' ? s.acctName : null, team_state: O.client === 'bundled' && s.acct === 'signed in' ? s.team : 'unknown', setup_note: s.setup };
+      client: O.client, installed_account: O.client === 'bundled' && O.installed && s.acct === 'none', account: O.client === 'bundled' ? s.acct : 'none', account_name: O.client === 'bundled' ? s.acctName : null, team_state: O.client === 'bundled' && s.acct === 'signed in' ? s.team : 'unknown', setup_note: s.setup };
   }
   /* The link, in the wallet's own words (the same sentences as the backend's link_words). */
   const CODE = '[goose:tqcqociekjbhlbvd]';
@@ -332,6 +333,13 @@
       s.acct = 'working'; s.setup = 'Signing in to Kessler@Home...';
       setTimeout(() => { if (pw === 'wrong') { s.acct = 'failed'; s.setup = 'Kessler@Home says the email or the password is wrong.'; return; }
         s.acct = 'signed in'; s.acctName = email.split('@')[0].slice(0, 20) || 'goose-fan'; s.team = 'joined'; s.setup = ''; }, 2500);
+      return science(); },
+    'science.use_installed_account': () => { const s = st.sci;
+      if (O.client !== 'bundled') throw err('This wallet has no BOINC of its own on this PC.');
+      if (!O.installed) throw err('no Kessler@Home account in the BOINC on this PC could be read: sign in here instead');
+      if (s.acct === 'working') throw err('A sign-in is running. Wait for it to end.');
+      s.acct = 'working'; s.setup = 'Reading the account from your BOINC...';
+      setTimeout(() => { s.acct = 'signed in'; s.acctName = 'goose-fan'; s.team = 'joined'; s.setup = ''; }, 2500);
       return science(); },
     'science.join_team': () => { const s = st.sci; if (O.client !== 'bundled' || s.acct !== 'signed in') throw err('Sign in to Kessler@Home first.'); s.team = 'joined'; return science(); },
     'science.sign_out': () => { const s = st.sci; if (O.client !== 'bundled') throw err('This wallet has no BOINC of its own on this PC.'); s.acct = 'none'; s.acctName = null; s.team = 'not joined'; s.setup = ''; s.gpu = 'off'; s.paused_until = null; return science(); },

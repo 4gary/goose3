@@ -183,7 +183,7 @@
     progress: s.progress == null || !Number.isFinite(Number(s.progress)) ? null : Math.max(0, Math.min(1, Number(s.progress))),
     client: ['bundled', 'installed', 'none'].includes(s.client) ? s.client : 'installed', account: ['none', 'working', 'signed in', 'failed'].includes(s.account) ? s.account : 'none',
     account_name: typeof s.account_name === 'string' && s.account_name ? s.account_name.slice(0, 60) : null, team_state: ['joined', 'not joined', 'unknown'].includes(s.team_state) ? s.team_state : 'unknown',
-    setup_note: String(s.setup_note == null ? '' : s.setup_note).slice(0, 400) });
+    setup_note: String(s.setup_note == null ? '' : s.setup_note).slice(0, 400), installed_account: s.installed_account === true });
   const LINKS = ['none', 'waiting for the code', 'linked', 'move waiting'];
   async function pullChain() { try { const c = await call('chain.status'); c.height = int(c.height); c.block_seconds = int(c.block_seconds) || 30; S.chain = c; if (c.tip_time != null) S.tip = int(c.tip_time); noteBlock(c.height, S.tip); paintChain(); if (S.tab === 'mine') mineUpd(); else if (S.tab === 'settings') setUpd(); else if (S.tab === 'explorer') exTick(); } catch (e) {} }
   let wPulling = false, wSeq = 0;
@@ -735,6 +735,7 @@
       !bundled ? { name: 'Kessler@Home account', ok: null, txt: s.client === 'none' ? 'Needs the science client.' : 'Your own BOINC holds the account. The wallet does not sign in there.' }
         : acct === 'signed in' ? { name: 'Kessler@Home account', ok: true, txt: s.account_name || 'Signed in' }
         : acct === 'working' ? { name: 'Kessler@Home account', ok: null, txt: s.setup_note || 'Signing in…' }
+        : s.installed_account && acct !== 'failed' ? { name: 'Kessler@Home account', ok: false, txt: acct === 'failed' ? dot(s.setup_note || 'That did not work') : 'The BOINC on this PC already has a Kessler@Home account. The wallet can use it, with no password to type.', btn: ['Use my BOINC account', 'sx-useinstalled', ''] }
         : { name: 'Kessler@Home account', ok: false, txt: acct === 'failed' ? dot(s.setup_note || 'The sign-in did not work') : 'Not signed in yet.', btn: ['Sign in', 'sx-signin', ''] },
       !inn ? { name: teamWords(s), ok: null, txt: bundled ? 'Joined automatically after you sign in.' : 'Join it on the Kessler@Home site, so your credit counts with the team.', btn: bundled ? null : view, quiet: true }
         : s.team_state === 'joined' ? { name: teamWords(s), ok: true, txt: 'Joined', btn: view, quiet: true }
@@ -973,6 +974,15 @@
     <button class="btn go big" id="k-go">Sign in</button>
     <p class="hint" style="margin:0">Signing in does not turn science on. The wallet never makes or changes a Kessler account.</p></form>`,
     () => { $$('#k-email,#k-pw').forEach(i => { i.value = ''; }); }); };
+  /* The question about the Kessler account the person's own BOINC already has. Only a yes reads it: the wallet then
+     takes the account key from that BOINC's file for this one job and keeps no copy; that BOINC is not changed. */
+  ACT['sx-useinstalled'] = () => { if (SX.signing) return toast('Signing in to Kessler@Home', 'One moment. The wallet is still at it.', 4000, 'calm'); openSheet('Use the Kessler account from your BOINC?', `<p>The BOINC on this PC is signed in to Kessler@Home. The wallet can read that account's key once, give it to the science client that comes with the wallet, and join team 79. It keeps no copy, and your BOINC is not changed.</p>
+    <p class="err" id="ui-err" role="alert"></p>
+    <div class="btns"><button class="btn" data-act="sx-signin">No, I'll sign in</button><button class="btn ink big grow" id="ui-go" data-act="sx-useinstalled-now" data-focus>Yes, use it</button></div>`); };
+  ACT['sx-useinstalled-now'] = async t => { if (SX.signing) return; SX.signing = true; t.disabled = true;
+    try { setSci(await call('science.use_installed_account')); if (t.isConnected) closeSheet(); if (S.tab === 'science') sciUpd(); else if (S.tab === 'settings') setUpd(); sxWatch(); }
+    catch (e) { const er = $('#ui-err'); if (t.isConnected) { if (!coded(e) && er) er.textContent = dot(cap(e && e.message)); t.disabled = false; } }
+    SX.signing = false; };
   IN['k-email'] = IN['k-pw'] = () => { const e = $('#k-err'); if (e) e.textContent = ''; };
   const SX = { signing: false, joining: false };   // one sign-in and one join at a time. No secret is kept here.
   FORMS['sx-signin'] = async f => {
