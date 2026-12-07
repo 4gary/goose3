@@ -32,7 +32,7 @@ It starts in light mode (the goose pool tells it the chain); Settings has "Run m
 
 Check it before you run it
   1. SHA256SUMS.txt on the release page lists every file; SHA256SUMS.txt.sig is its signature by
-     the release key 94568413ce1bc71a8b8aea1915bbc121fc2cb896ce01145a915b13cbf2a6b7ec.
+     the release key whose SHA-256 is 4a49c3fa9db8dfaacc46506596176dbc1022569d529c0168fcdaf8c0a47d1db9.
   2. The release is a line of the public release log:
      https://github.com/4gary/goose3/blob/release-log/goosecoin-wallet.log
   3. The program is built twice from the tagged source and both builds must be equal
