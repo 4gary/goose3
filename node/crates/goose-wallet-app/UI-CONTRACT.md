@@ -277,7 +277,7 @@ wallet has no network listener for any of this.
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.
 - Never show a full secret anywhere but the words screen; never put a password or the words in a URL,
   `localStorage` or a log.
-- Every tab has a small bug button (issue #200), titled "Report a bug": at the foot of the rail on a wide window, in the top right corner on a phone (the tab's top row leaves room for it, and so does the update bar). It opens the same report sheet as Settings, which names the tab it came from. It never covers a control, is a real button (keyboard, focus ring) and has a border in Windows contrast themes.
+- Every tab has a small bug button (issue #200), a bug icon with the word "Report" and the tooltip "Report a bug": at the foot of the rail on a wide window, in the top right corner on a phone (the tab's top row leaves room for it, and so does the update bar). It opens the same report sheet as Settings, which names the tab it came from. It never covers a control, is a real button (keyboard, focus ring) and has a border in Windows contrast themes.
 - In light mode ("mini") every balance is labeled "reported by the pool". Settings has a plain "Run my own node" switch (`own_node`) that says what each side means: light and quick but trusting the goose pool, or checking everything itself with more disk and memory. The window title is "Goose3 wallet".
 - Settings order, top to bottom: Your wallet (Backup, Sign a message, Check a proof, three tiles), the Kessler@Home setup steps,
   Mining intensity, "Everything else looks after itself", Security with Updates, then Advanced. Only the order moved: each button keeps its command.

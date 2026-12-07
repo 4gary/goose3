@@ -120,7 +120,7 @@
 
   // the bug button (issue #200): on every tab, in a corner. On a wide window it sits at the foot of the rail; on a
   // phone it floats in the top right corner, beside the tab's name. Both open the same report sheet, which names this tab.
-  const bugBtn = w => `<button class="bug-${w}" type="button" data-act="report" data-from="tab" title="Report a bug" aria-label="Report a bug"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${A.ICON.bug}</svg></button>`;
+  const bugBtn = w => `<button class="bug-${w}" type="button" data-act="report" data-from="tab" title="Report a bug" aria-label="Report a bug"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${A.ICON.bug}</svg><span>Report</span></button>`;
   function shell() {
     document.body.classList.add('in-app');
     const nav = TABS.map(([t, n]) => `<a class="nav" href="#${t}" data-tab="${t}"><svg viewBox="0 0 24 24" aria-hidden="true">${A.ICON[t]}</svg><span>${n}</span></a>`).join('');
