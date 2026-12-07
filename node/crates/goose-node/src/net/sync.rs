@@ -612,7 +612,13 @@ fn catch_up(n: &Arc<Node>, url: &str) -> S<()> {
         if res.status == "accepted" {
             n.peers.with(url, |p| p.empty = 0);
         } else if res.status == "known" {
-            let pending = job(n, Class::Reads, |c| Ok(!c.missing.is_empty()))?;
+            // bodies are still to come for headers THIS peer gave: the work it states is real, not a claim
+            let (params, batch, who) = (n.params.clone(), hbs.clone(), peer.clone());
+            let pending = job(n, Class::Reads, move |c| {
+                Ok(batch.iter().any(|h| {
+                    c.missing.get(&goose_rules::codec::block_id(&params, h)).is_some_and(|m| m.from.contains_key(&who))
+                }))
+            })?;
             if !pending {
                 n.peers.with(url, |p| p.empty += 1);
                 return Ok(());
