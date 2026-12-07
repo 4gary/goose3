@@ -268,14 +268,20 @@ pub fn write_new(path: &Path, text: &str) -> Result<(), String> {
 pub fn replace(path: &Path, text: &str) -> Result<(), String> {
     let old = std::fs::read_to_string(path).map_err(|_| "there is no key file to seal again".to_string())?;
     let (old, new) = (read_head(&old)?, read_head(text)?);
-    if old.addr != new.addr || old.net != new.net {
+    if old.addr != new.addr || old.net != new.net || old.passphrase != new.passphrase {
         return Err("that key is not the key in this PC's key file: nothing changed".into());
     }
     let tmp = write_aside(path, text)?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("cannot write the key file: {e}")
-    })
+    })?;
+    // the rename itself reaches the disk, so a power cut cannot bring the old file back
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    Ok(())
 }
 
 impl std::fmt::Debug for Head {

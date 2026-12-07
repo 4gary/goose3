@@ -236,6 +236,7 @@
     'wallet.recover': a => { need('locked'); const w = String(a.words || '').trim().toLowerCase().split(/\s+/);
       if (w.length !== 24) throw err(`24 words are needed, not ${w.length}`); if (st.words && w.join(' ') !== st.words.join(' ')) throw err('these words open a different wallet, not the one on this PC: nothing changed');
       if (st.passphrase && !a.passphrase) throw err('this wallet has a passphrase: type it with the words');
+      if (!st.passphrase && a.passphrase) throw err('this wallet has no passphrase: leave it empty');
       const pw = secret(a.password, 'password'); st.wallet = 'open'; st.protected = pw != null; st.password = pw; return { address: st.address, warnings: [] }; },
     'wallet.password': a => { need('open'); if (st.protected && a.password !== st.password) throw err('wrong password, or the key file was changed');
       const n = secret(a.new_password, 'new password'); if (n == null) throw err('choose a new password'); st.protected = true; st.password = n; return { protected: true }; },

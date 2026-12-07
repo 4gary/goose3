@@ -1829,7 +1829,7 @@
     if (pp && !pp.value) return gateErr('Type this wallet’s passphrase too.');
     gateErr(''); const btn = $('#g-go'); $$('.gate-in button').forEach(x => { x.disabled = true; }); btn.textContent = 'Sealing the key file…';
     try { await call('wallet.recover', { words: GATE.rwords, password: a, passphrase: pp ? pp.value : null }); $('#g-pw').value = $('#g-pw2').value = ''; if (pp) pp.value = '';
-      gateWipe(); try { S.info = await call('app.info'); } catch (e) {} route(); if (S.mode === 'app') toast('New password set', 'Use it the next time you unlock.'); }
+      gateWipe(); try { S.info = await call('app.info'); } catch (e) { S.info = Object.assign({}, S.info, { wallet: 'open', protected: true }); } route(); if (S.mode === 'app') toast('New password set', 'Use it the next time you unlock.'); }
     catch (e) { $$('.gate-in button').forEach(x => { x.disabled = false; }); btn.textContent = 'Open my wallet'; gateErr(e.message); } };
   FORMS['g-check'] = () => { const ok = [['#g-c1', 0], ['#g-c2', 1]].every(([id, k]) => $(id).value.trim().toLowerCase() === GATE.words[GATE.ask[k]]);
     if (!ok) return gateErr('Those do not match your words. Look at the paper again, or show the words once more.');

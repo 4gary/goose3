@@ -179,7 +179,8 @@ fn a_key_file_is_sealed_again_only_for_its_own_key() {
     // nothing to seal again before there is a file
     assert!(keyfile::replace(&f, &keyfile::seal(&k, "goosecoin-3-test", None).unwrap()).is_err());
     keyfile::write_new(&f, &keyfile::seal(&k, "goosecoin-3-test", Some(b"old")).unwrap()).unwrap();
-    // a new password for the same key takes the old file's place
+    // a new password for the same key takes the old file's place, also over a side file left by a cut-short write
+    std::fs::write(f.with_extension("new"), "junk").unwrap();
     keyfile::replace(&f, &keyfile::seal(&k, "goosecoin-3-test", Some(b"new")).unwrap()).unwrap();
     let t = std::fs::read_to_string(&f).unwrap();
     assert!(keyfile::open(&t, Some(b"old")).is_err());
@@ -190,6 +191,9 @@ fn a_key_file_is_sealed_again_only_for_its_own_key() {
     let net = keyfile::seal(&k, "goosecoin-3-rehearsal", Some(b"x")).unwrap();
     assert!(keyfile::replace(&f, &net).is_err());
     assert!(keyfile::replace(&f, "not a key file").is_err());
+    // the same address with a passphrase flag that differs never replaces it (the words' bytes would be lost)
+    let flagged = keyfile::seal(&k, "goosecoin-3-test", Some(b"x")).unwrap().replace("\"protected\": true", "\"protected\": true,\n  \"passphrase\": true");
+    assert!(keyfile::replace(&f, &flagged).is_err());
     assert_eq!(std::fs::read_to_string(&f).unwrap(), t);
     // no side file is left behind
     assert!(!f.with_extension("new").exists());
