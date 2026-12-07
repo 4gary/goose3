@@ -174,7 +174,7 @@
   /* ---------- pulling data ---------- */
   // what comes from the wallet is made into plain numbers once, here, before any screen uses it
   const tidyMining = m => Object.assign({}, m, { on: !!m.on, threads: int(m.threads), max_threads: Math.max(1, int(m.max_threads)), hashrate: Number(m.hashrate) || 0, shares: int(m.shares), blocks: int(m.blocks), state: String(m.state || '') });
-  const tidySettings = s => Object.assign({}, s, { threads: int(s.threads), max_threads: Math.max(1, int(s.max_threads)), proxy: String(s.proxy || ''), start_mining: !!s.start_mining, mining_toasts: !!s.mining_toasts, own_node: !!s.own_node });
+  const tidySettings = s => Object.assign({}, s, { threads: int(s.threads), max_threads: Math.max(1, int(s.max_threads)), proxy: String(s.proxy || ''), start_mining: !!s.start_mining, mining_toasts: !!s.mining_toasts, idle_lock: !!s.idle_lock, idle_lock_minutes: Math.max(1, int(s.idle_lock_minutes) || 15), own_node: !!s.own_node });
   const tidyScience = s => Object.assign({}, s, { temp_limit_c: int(s.temp_limit_c) || 80, gpu_pct: Math.max(30, Math.min(100, int(s.gpu_pct) || 100)), team: s.team == null ? 79 : int(s.team), paused_until: s.paused_until == null ? null : int(s.paused_until),
     temp_c: s.temp_c == null || !Number.isFinite(Number(s.temp_c)) ? null : Math.round(Number(s.temp_c)), boinc: String(s.boinc == null ? 'connected' : s.boinc).slice(0, 90),
     link: LINKS.includes(s.link) ? s.link : s.linked ? 'linked' : 'none', user: s.user == null || s.user === '' ? null : String(s.user).slice(0, 20),
@@ -1309,7 +1309,7 @@
         <div class="st-ticks" id="st-${d.k}-ticks" aria-hidden="true"></div></div>
       <p class="st-dial-txt" id="st-${d.k}-txt"></p></div>`;
   V.settings = () => {
-    const i = S.info, s = S.settings || { threads: 1, max_threads: 1, proxy: '', start_mining: false, own_node: false }, sc = S.sci || { temp_limit_c: 80 };
+    const i = S.info, s = S.settings || { threads: 1, max_threads: 1, proxy: '', start_mining: false, idle_lock: false, idle_lock_minutes: 15, own_node: false }, sc = S.sci || { temp_limit_c: 80 };
     const sw = (id, label, on, end = '') => `<div class="kv"><label for="${id}">${label}</label><span class="st-row-end">${end}<input type="checkbox" class="sw" id="${id}"${on ? ' checked' : ''}></span></div>`;
     const kv = (k, b) => `<div class="kv"><span>${k}</span><span class="v" data-b="${b}">…</span></div>`;
     const facts = (name, dot, list) => `<div><p class="eyebrow"><i class="dot" style="background:var(--${dot})"></i>${name}</p><ul>${list.map(t => `<li>${t}</li>`).join('')}</ul></div>`;
@@ -1358,8 +1358,10 @@
         <section class="card key st-seccard" aria-labelledby="st-sec-h">
           <h3><span class="st-h3l" id="st-sec-h">Security <span class="st-h3s">${i.protected ? 'Unlocked' : 'Not protected'}</span></span><span class="st-padwrap">${A.padlock()}</span></h3>
           ${i.protected ? `<div class="st-box"><p class="eyebrow">Lock</p><p class="st-sub">The key file on this PC is sealed with your password. Lock the wallet when you step away: locking stops mining, and the wallet asks for the password again.</p>
-            <div class="btns"><button class="btn ink big" type="button" data-act="lock">Lock now</button></div></div>`
-          : `<div class="st-box"><p class="eyebrow">Wallet password</p><p class="st-sub">This wallet has no password, so anyone using this PC can send your GOOSE and read your recovery words. A password is chosen when a wallet is made, and this one was made without one.</p></div>`}
+            <div class="btns"><button class="btn ink big" type="button" data-act="lock">Lock now</button></div>
+            ${sw('st-idle', `Lock the wallet after ${s.idle_lock_minutes} minutes of no use`, s.idle_lock)}</div>`
+          : `<div class="st-box"><p class="eyebrow">Wallet password</p><p class="st-sub">This wallet has no password, so anyone using this PC can send your GOOSE and read your recovery words. A password is chosen when a wallet is made, and this one was made without one.</p>
+            ${s.idle_lock ? sw('st-idle', `Lock the wallet after ${s.idle_lock_minutes} minutes of no use`, true) : ''}</div>`}
           <div class="st-box"><p class="eyebrow">Quit</p><p class="st-sub">Quitting stops mining, GPU science in BOINC (for every project on this PC) and the wallet’s own node. Nothing keeps running behind your back.</p>
             <div class="btns"><button class="btn" type="button" data-act="quit">Quit wallet</button></div></div>
           <div class="st-box"><p class="eyebrow">Report a bug</p><p class="st-sub">Tell the team what went wrong. It goes to your goose pool.</p>
@@ -1513,7 +1515,7 @@
     paintChecks();
     if (sc) { setupPaint(sc); sxSheetPaint(); }
     if (!s) return;
-    $('#st-start').checked = !!s.start_mining; $('#st-mtoast').checked = !!s.mining_toasts;
+    $('#st-start').checked = !!s.start_mining; $('#st-mtoast').checked = !!s.mining_toasts; const idl = $('#st-idle'); if (idl) idl.checked = !!s.idle_lock;
     const px = $('#st-proxy'); if (document.activeElement !== px) px.value = s.proxy || '';
     put('st-px-n', s.proxy ? 'Proxy on' : 'No proxy'); $('#st-px-pill').style.setProperty('--d', s.proxy ? 'var(--mint-d)' : 'var(--faint)');
     const own = NODE.busy ? NODE.want : s.own_node, nc = $('#st-node-cell'), nb = $('#st-node');
@@ -1553,6 +1555,7 @@
   };
   CH['st-start'] = t => setSet({ start_mining: t.checked });
   CH['st-mtoast'] = t => setSet({ mining_toasts: t.checked });
+  CH['st-idle'] = t => setSet({ idle_lock: t.checked });
   FORMS.proxy = async () => { const m = $('#st-proxy-msg'), v = $('#st-proxy').value.trim(); m.className = 'mut'; m.textContent = 'Saving…';
     try { S.settings = tidySettings(await call('settings.set', { proxy: v })); setUpd(); m.textContent = S.settings.proxy ? 'Saved. Traffic goes through it.' : 'Saved. No proxy.'; }
     catch (e) { m.className = 'mut bad'; m.textContent = e.message; } };
@@ -1879,7 +1882,15 @@
       G.on('landed', l => { if (S.mode === 'app') onLanded(l); });
       G.on('refused', r => { if (S.mode === 'app') onRefused(r); });
       G.on('science_move', onMove);
+      // the idle lock locked the wallet: back to the unlock screen
+      G.on('locked', async () => { if (S.mode !== 'app') return; try { S.info = await call('app.info'); } catch (e) {} route(); });
     }
+    // with the idle lock on, the person's own clicks and keys tell the wallet it is in use (at most twice a minute)
+    let touchedAt = 0;
+    ['pointerdown', 'keydown', 'wheel'].forEach(ev => document.addEventListener(ev, () => {
+      if (S.mode !== 'app' || !S.settings || !S.settings.idle_lock || Date.now() - touchedAt < 30000) return;
+      touchedAt = Date.now(); call('app.touch').catch(() => {});
+    }, { passive: true, capture: true }));
     setInterval(() => { if (S.mode === 'app') pullChain(); }, 15000);
     setInterval(() => { if (S.mode === 'app') pullWallet(); }, 30000);
     setInterval(() => { if (S.mode === 'app' && S.tab !== 'mine' && Date.now() - S.miningAt > 12000) pullMining(); }, 12000);
