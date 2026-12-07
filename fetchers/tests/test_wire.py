@@ -235,3 +235,17 @@ def test_fetcher_c_front_door():
         assert post("/submit", b"{}", {}, length=wire.MAX_SUBMIT_BODY + 1)[0] is None
     finally:
         loop.call_soon_threadsafe(loop.stop)
+
+
+def test_hung_up_client_is_quiet(capsys):
+    server = wire.BoundedThreadingHTTPServer.__new__(wire.BoundedThreadingHTTPServer)
+    try:
+        raise BrokenPipeError(32, "Broken pipe")
+    except BrokenPipeError:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""
+    try:
+        raise ValueError("real bug")
+    except ValueError:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert "ValueError" in capsys.readouterr().err
