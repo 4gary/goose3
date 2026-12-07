@@ -10,23 +10,31 @@ from .codec import Body, Header, OracleSet, Send, Snapshot
 from .difficulty import HeaderChain
 from .errors import BlockError
 from .hashing import address_of
-from .params import POW_TEST, public_oracle_keys
+from .params import HEADER_XMRIG, POW_TEST, public_oracle_keys
 from .state import View, state_root
 
 
 def mine(params, header):
-    """Find a nonce so that H("pow-test", header) <= target. Only for POW_ALGO 2."""
+    """Find a nonce so that H("pow-test", header) meets the target (04 §1, in the network's header format).
+    Only for POW_ALGO 2."""
     if params.POW_ALGO != POW_TEST:
         raise ValueError("this helper only mines the cheap pow-test proof of work")
+    header = header.with_(fmt=params.HEADER_FORMAT)
     target = header.target_int
     prefix = params.prefix("pow-test")
     sha = hashlib.sha3_256
-    base = header.encode()[:186]
+    at, size = codec.nonce_span(params.HEADER_FORMAT)
+    enc = header.encode()
+    head, tail = enc[:at], enc[at + size:]
+    pack = struct.Struct("<I" if size == 4 else "<Q").pack
+    order = "little" if params.HEADER_FORMAT == HEADER_XMRIG else "big"
     nonce = header.nonce
     while True:
-        if int.from_bytes(sha(prefix + base + struct.pack("<Q", nonce)).digest(), "big") <= target:
+        if int.from_bytes(sha(prefix + head + pack(nonce) + tail).digest(), order) <= target:
             return header.with_(nonce=nonce)
         nonce += 1
+        if nonce >> (8 * size):
+            raise ValueError("no nonce meets the target; change the extranonce")
 
 
 class Wallet:
@@ -151,7 +159,8 @@ class Chain:
             version=p.version_at(h) if version is None else version, height=h, prev=self.headers.tip_id,
             time=self.headers.tip_time + p.BLOCK_TIME if time is None else time,
             target=(self.headers.next_target() if target is None else target).to_bytes(32, "big"),
-            miner=miner, body_root=codec.body_root(p, body), state_root=bytes(32), extranonce=extranonce)
+            miner=miner, body_root=codec.body_root(p, body), state_root=bytes(32), extranonce=extranonce,
+            fmt=p.HEADER_FORMAT)
         if state_root_ is None:
             try:
                 ns = compute_next_state(p, self.state, hdr, body, verify_sigs)

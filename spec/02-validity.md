@@ -12,8 +12,9 @@ parameters (06 §2).
 
 ## 1. Inputs and outcomes
 
-- `B`: the bytes received, `header || body`. The header is the first 194 bytes and the body is
-  every byte after them. (A block of exactly 194 bytes has an empty body, which cannot be framed.)
+- `B`: the bytes received, `header || body`. The header is the first `HL` bytes and the body is
+  every byte after them, where `HL` is 194 on a network with `HEADER_FORMAT` 1 and 190 with
+  `HEADER_FORMAT` 2 (01 §5). (A block of exactly `HL` bytes has an empty body, which cannot be framed.)
 - `P`: the parent, the block whose id equals `header.prev`.
 - `S`: the state after `P` (05).
 
@@ -47,7 +48,7 @@ and leave every node asking for "the real body" for ever.
 
 | # | check | code |
 |---|---|---|
-| 2.1 | `len(B) >= 194` | `E_SIZE` |
+| 2.1 | `len(B) >= HL` | `E_SIZE` |
 | 2.2 | `1 <= be(header.target) <= POW_LIMIT` | `E_TARGET` |
 | 2.3 | `header.miner` is not a reserved address (01 §3) | `E_MINER` |
 

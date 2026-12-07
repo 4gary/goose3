@@ -15,11 +15,12 @@ def check_header(params, block_bytes, parent, parent_invalid=False, pow=True, ig
     check 3.1 is left out (a node runs 02 §2 on a run of headers before any proof of work, 07 §2;
     check_pow then does 3.1 alone). ignore_version=True leaves out check 2.5 (E_VERSION) and nothing else: it exists for the alarm of 07 §5
     (headers that fail only 2.5 and would otherwise have more work) and a header checked this way is never accepted."""
-    # 02 §2.1
-    if len(block_bytes) < codec.HEADER_LEN:
+    # 02 §2.1 (the header is 194 bytes in format 1 and 190 in format 2, 01 §5)
+    n = params.HEADER_LEN
+    if len(block_bytes) < n:
         raise BlockError("E_SIZE", f"{len(block_bytes)} bytes")
-    hb = bytes(block_bytes[:codec.HEADER_LEN])
-    hdr = codec.decode_header(hb)
+    hb = bytes(block_bytes[:n])
+    hdr = codec.decode_header(hb, params.HEADER_FORMAT)
     # 02 §2.2
     t = hdr.target_int
     if not 1 <= t <= params.POW_LIMIT:
@@ -54,14 +55,16 @@ def check_header(params, block_bytes, parent, parent_invalid=False, pow=True, ig
 
 
 def check_pow(params, hdr, hb=None):
-    """02 §3.1 alone: be(pow_hash(header)) <= be(header.target). The hash is taken over the
-    194 bytes of `hdr` itself. `hb` may be given by a caller that has them; they must be exactly
+    """02 §3.1 alone: the work check of 04 §1 (be(pow_hash) <= be(target) in format 1, le(pow_hash) <=
+    be(target) in format 2). The hash is taken over the header bytes of `hdr` itself. `hb` may be given by a caller that has them; they must be exactly
     those bytes (a ValueError otherwise, which is the caller's fault and says nothing about the
     block), so that the work of one header can never be counted for another."""
+    if hdr.fmt != params.HEADER_FORMAT:
+        raise ValueError("check_pow: the header is not in this network's format")
     own = hdr.encode()
     if hb is not None and bytes(hb) != own:
         raise ValueError("check_pow: these are not the bytes of this header")
-    if not meets_target(pow_hash(params, own, hdr.height), hdr.target):
+    if not meets_target(pow_hash(params, own, hdr.height), hdr.target, params.HEADER_FORMAT):
         raise BlockError("E_POW")
 
 
@@ -71,7 +74,7 @@ def check_body(params, hdr, body_bytes):
     """02 §4. Returns the framed Body (content not yet checked, see check_canonical). Every failure
     here is 'wrong body': it says nothing about the block id (02 §1)."""
     # 02 §4.1
-    # 02 §1: the body is every byte after the 194 header bytes; a block of exactly 194 bytes has an
+    # 02 §1: the body is every byte after the header bytes; a block that is only a header has an
     # empty body, which cannot be framed (4.2).
     if len(body_bytes) > params.MAX_BODY_BYTES:
         raise BlockError("E_BODY_SIZE")

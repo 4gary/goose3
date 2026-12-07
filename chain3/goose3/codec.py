@@ -4,9 +4,11 @@ same bytes."""
 import struct
 
 from .errors import CodecError
-from .params import ORACLE_COUNT, ORACLE_SET_K
+from .params import HEADER_CLASSIC, HEADER_XMRIG, ORACLE_COUNT, ORACLE_SET_K
 
-HEADER_LEN = 194
+HEADER_LEN = 194          # format 1 (01 §5); a format-2 header is HEADER_LEN_XMRIG
+HEADER_LEN_XMRIG = 190
+XMRIG_NONCE_AT = 39       # 01 §5: where stock XMRig writes its 4-byte nonce
 PK_LEN, SIG_LEN = 1312, 2420
 TX_SEND, TX_ORACLE_SET = 0x01, 0x04          # 0x02 and 0x03 are not used (01 §7)
 SEND_CORE_LEN = 89
@@ -15,21 +17,37 @@ MAX_MILLI = (1 << 63) - 1
 
 
 _HDR = struct.Struct("<HQ32sQ32s32s32s32sQQ")
+# format 2: version, height, prev[0:29], nonce (u32), prev[29:32], time, target, miner, body_root, state_root,
+# extranonce
+_HDR2 = struct.Struct("<HQ29sI3sQ32s32s32s32sQ")
 _SEND_CORE = struct.Struct("<B32s32sQQQ")
-assert _HDR.size == HEADER_LEN and _SEND_CORE.size == SEND_CORE_LEN
+assert _HDR.size == HEADER_LEN and _HDR2.size == HEADER_LEN_XMRIG and _SEND_CORE.size == SEND_CORE_LEN
+assert struct.calcsize("<HQ29s") == XMRIG_NONCE_AT
+
+
+def header_len(fmt):
+    """01 §5: the length of a header of the given format."""
+    return HEADER_LEN_XMRIG if fmt == HEADER_XMRIG else HEADER_LEN
+
+
+def nonce_span(fmt):
+    """01 §5: (offset, size) of the nonce in a header of the given format."""
+    return (XMRIG_NONCE_AT, 4) if fmt == HEADER_XMRIG else (186, 8)
 
 
 # ---------------------------------------------------------------- header (01 §5)
 
 class Header:
+    """A header of either format (01 §5). `fmt` is the network's HEADER_FORMAT; it is not a field of the
+    bytes. In format 2 the nonce is a u32 and `prev` is written in two parts around it."""
     __slots__ = ("version", "height", "prev", "time", "target", "miner", "body_root", "state_root",
-                 "extranonce", "nonce")
+                 "extranonce", "nonce", "fmt")
 
     def __init__(self, version, height, prev, time, target, miner, body_root, state_root,
-                 extranonce=0, nonce=0):
+                 extranonce=0, nonce=0, fmt=HEADER_CLASSIC):
         self.version, self.height, self.prev, self.time = version, height, prev, time
         self.target, self.miner, self.body_root, self.state_root = target, miner, body_root, state_root
-        self.extranonce, self.nonce = extranonce, nonce
+        self.extranonce, self.nonce, self.fmt = extranonce, nonce, fmt
 
     @property
     def target_int(self):
@@ -37,6 +55,11 @@ class Header:
         return int.from_bytes(self.target, "big")
 
     def encode(self):
+        if self.fmt == HEADER_XMRIG:
+            if len(self.prev) != 32:
+                raise struct.error("prev is 32 bytes")
+            return _HDR2.pack(self.version, self.height, self.prev[:29], self.nonce, self.prev[29:], self.time,
+                              self.target, self.miner, self.body_root, self.state_root, self.extranonce)
         return _HDR.pack(self.version, self.height, self.prev, self.time, self.target, self.miner,
                          self.body_root, self.state_root, self.extranonce, self.nonce)
 
@@ -52,9 +75,16 @@ class Header:
         return f"Header(height={self.height}, time={self.time}, miner={self.miner.hex()[:8]}...)"
 
 
-def decode_header(b):
-    """The header is exactly 194 bytes; every value of every field is encodable (the checks on
-    the values are in 02 §2)."""
+def decode_header(b, fmt=HEADER_CLASSIC):
+    """A header is exactly 194 bytes in format 1 and 190 in format 2; every value of every field is
+    encodable (the checks on the values are in 02 §2)."""
+    if fmt == HEADER_XMRIG:
+        if len(b) != HEADER_LEN_XMRIG:
+            raise CodecError("a format-2 header is exactly 190 bytes")
+        (version, height, prev_a, nonce, prev_b, time, target, miner, body_root, state_root,
+         extranonce) = _HDR2.unpack(b)
+        return Header(version, height, prev_a + prev_b, time, target, miner, body_root, state_root,
+                      extranonce, nonce, fmt=HEADER_XMRIG)
     if len(b) != HEADER_LEN:
         raise CodecError("a header is exactly 194 bytes")
     return Header(*_HDR.unpack(b))

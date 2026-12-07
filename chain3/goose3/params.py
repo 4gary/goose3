@@ -35,6 +35,11 @@ HASHED_U64 = (
 
 POW_RANDOMX, POW_TEST = 1, 2
 
+# 01 §5 and 06 §1: the header layout of a network, fixed from its first block. Format 1 is the 194-byte
+# header; format 2 is the 190-byte layout that stock XMRig mines (a 4-byte nonce at byte 39) with the
+# Monero-style work check of 04 §1 (g, 2026-12-07). Only goosecoin-3-xmrig and test variants use format 2.
+HEADER_CLASSIC, HEADER_XMRIG = 1, 2
+
 # 06 §1 policy constants that a constraint refers to. Not chain rules and not hashed.
 REORG_LIMIT = 2_880                 # one day of 30-second blocks (g, 2026-12-02: doubled with the block time)
 
@@ -54,7 +59,7 @@ ORACLE_SECRETS = tuple(bytes(31) + bytes([i]) for i in (2, 3, 4))
 # goosecoin-3-rehearsal, and is refused on goosecoin-3.
 DEV_SECRET = bytes(24) + b"goosedev"
 
-NETWORKS = ("goosecoin-3", "goosecoin-3-test", "goosecoin-3-rehearsal")
+NETWORKS = ("goosecoin-3", "goosecoin-3-test", "goosecoin-3-rehearsal", "goosecoin-3-xmrig")
 
 
 @functools.lru_cache(maxsize=None)
@@ -130,6 +135,9 @@ class Params:
     GENESIS_HEIGHT: int
     ORACLE_K: int
     ORACLE_KEYS: tuple
+    # 01 §5, 06 §1: 1 (194-byte header) or 2 (190-byte XMRig layout, little-endian work check). Hashed into
+    # PARAMS_HASH only when it is not 1 (06 §3), so that no format-1 network changes.
+    HEADER_FORMAT: int = HEADER_CLASSIC
     # 01 §9: the one-time change to the state that a version may define, as pairs (version, f) with
     # f a function from a State to a State. It is carried here, is not hashed (like VERSION_SCHEDULE,
     # 06 §3) and is empty on every goosecoin-3 network. Tests give a second version one.
@@ -219,6 +227,8 @@ class Params:
         data += self.POW_LIMIT.to_bytes(32, "big")
         data += H(self.NET_ID, "admin-key", self.ADMIN_PK)
         data += self.DEV_ADDR
+        if self.HEADER_FORMAT != HEADER_CLASSIC:
+            data += bytes([self.HEADER_FORMAT])
         return H(self.NET_ID, "params", data)
 
     # ---- 06 §2 ----
@@ -243,17 +253,21 @@ class Params:
         from .state import state_root_naive
         return state_root_naive(self, self.genesis_state())
 
+    @property
+    def HEADER_LEN(self):
+        """01 §5: 194 bytes in format 1, 190 in format 2."""
+        return 190 if self.HEADER_FORMAT == HEADER_XMRIG else 194
+
     @functools.cached_property
     def genesis_header(self):
-        """The 194 bytes of the first block."""
-        return struct.pack(
-            "<HQ32sQ32s32s32s32sQQ",
-            1, self.GENESIS_HEIGHT, bytes(32), self.GENESIS_TIME, self.START_TARGET.to_bytes(32, "big"), BURN,
-            self.PARAMS_HASH, self.genesis_state_root, 0, 0)
+        """The header bytes of the first block (194 in format 1, 190 in format 2)."""
+        from .codec import Header
+        return Header(1, self.GENESIS_HEIGHT, bytes(32), self.GENESIS_TIME, self.START_TARGET.to_bytes(32, "big"), BURN,
+                      self.PARAMS_HASH, self.genesis_state_root, 0, 0, fmt=self.HEADER_FORMAT).encode()
 
     @functools.cached_property
     def CHAIN_ID(self):
-        """CHAIN_ID = block_id of the first block = H("block", those 194 bytes)."""
+        """CHAIN_ID = block_id of the first block = H("block", its header bytes)."""
         return H(self.NET_ID, "block", self.genesis_header)
 
 
@@ -317,6 +331,14 @@ def check_constraints(p):
         need(h1 > h0 and v1 > v0, "VERSION_SCHEDULE must be strictly ascending in both")
     need(all(fits(v, 16) for _, v in vs), "every version in VERSION_SCHEDULE must fit in 16 bits")
     need(REORG_LIMIT < p.EPOCH_BLOCKS, "REORG_LIMIT must be less than EPOCH_BLOCKS (07 §5)")
+    # 06 §1: HEADER_FORMAT is 1 or 2; goosecoin-3 and goosecoin-3-rehearsal keep format 1 and goosecoin-3-xmrig
+    # is format 2; a variant of goosecoin-3-test may have either.
+    need(p.HEADER_FORMAT in (HEADER_CLASSIC, HEADER_XMRIG) and not isinstance(p.HEADER_FORMAT, bool),
+         "HEADER_FORMAT must be 1 or 2")
+    if p.NET_ID in ("goosecoin-3", "goosecoin-3-rehearsal"):
+        need(p.HEADER_FORMAT == HEADER_CLASSIC, f"{p.NET_ID} has HEADER_FORMAT 1")
+    if p.NET_ID == "goosecoin-3-xmrig":
+        need(p.HEADER_FORMAT == HEADER_XMRIG, "goosecoin-3-xmrig has HEADER_FORMAT 2")
     if p.NET_ID == "goosecoin-3":
         # 06 §1 (the networks): a node refuses the public test keys on goosecoin-3, no option to override:
         # none of the five public keys or their addresses may appear in any role.
@@ -333,6 +355,9 @@ def check_constraints(p):
 
 # goosecoin-3's GENESIS_TIME (06 §1, set at launch); None until the launch pin (node/tools/pin_launch.py)
 LAUNCH_GENESIS_TIME = 1796376600
+
+# goosecoin-3-xmrig's GENESIS_TIME (06 §1), built in like the rehearsal's: 2026-12-07 00:00:00 UTC
+XMRIG_GENESIS_TIME = 1_796_601_600
 
 
 def launch_keys():
@@ -372,7 +397,8 @@ def get_params(net_id, *, admin_pk=None, genesis_time=None, start_target=None,
     public test keys are refused. goosecoin-3 starts with
     fresh balances, from the empty first state at height 0 (05 §5), so it takes no GENESIS_HEIGHT
     and no first state. goosecoin-3-test and goosecoin-3-rehearsal use the public test keys; any
-    other value may be overridden by keyword (tests do this)."""
+    other value may be overridden by keyword (tests do this). goosecoin-3-xmrig is the rehearsal's values
+    with HEADER_FORMAT 2 and its own built-in GENESIS_TIME."""
     # SPEC-Q2: 06 §1 gives no value for ADMIN_PK, GENESIS_TIME and ORACLE_KEYS of goosecoin-3
     # ("set at launch"). Reading: goosecoin-3 must be given all three. The rehearsal
     # network has a GENESIS_TIME and a GENESIS_HEIGHT "chosen for each rehearsal"; it takes the test
@@ -389,6 +415,10 @@ def get_params(net_id, *, admin_pk=None, genesis_time=None, start_target=None,
         v["POW_ALGO"] = POW_RANDOMX
         v["START_TARGET"] = MAX // 60_000        # about 2,000 hashes a second for one block in 30 s
         v["GENESIS_TIME"] = 1_800_000_000 if net_id == "goosecoin-3-rehearsal" else None
+    if net_id == "goosecoin-3-xmrig":
+        # 06 §1: the goosecoin-3 values with the public test keys, the XMRig header and a built-in time
+        v["GENESIS_TIME"] = XMRIG_GENESIS_TIME
+        v["HEADER_FORMAT"] = HEADER_XMRIG
     v["GENESIS_HEIGHT"] = 0
     if net_id == "goosecoin-3":
         # the launch keys are built in (spec/launch-keys.json); GENESIS_TIME is set at launch

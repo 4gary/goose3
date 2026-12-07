@@ -8,9 +8,16 @@ The proof of work is **RandomX**, unmodified, as in `tevador/RandomX` tag `v1.2.
 ```
 EPOCH       = header.height // EPOCH_BLOCKS
 key         = H("randomx-key", u64(EPOCH))                      (32 bytes, 01 §2)
-pow_hash    = RandomX(key, header bytes)                        (32 bytes; the input is the 194 header bytes)
-valid work  : be(pow_hash) <= be(header.target)
+pow_hash    = RandomX(key, header bytes)                        (32 bytes; the input is the header bytes, 01 §5)
+valid work  : be(pow_hash) <= be(header.target)                 (HEADER_FORMAT 1)
+valid work  : le(pow_hash) <= be(header.target)                 (HEADER_FORMAT 2)
 ```
+
+- With `HEADER_FORMAT` 2 the work check is Monero's (g, 2026-12-07): the 32 bytes of `pow_hash` are
+  read as one little-endian number, so its last 8 bytes are its top 64 bits. A miner such as XMRig
+  that tests only those 8 bytes against the top 64 bits of a target finds every hash that meets
+  the target, and a few that the full comparison then refuses. The target, the work of §4, the
+  retarget of §2 and `POW_LIMIT` are the same in both formats.
 
 - The key depends only on the network and the epoch number, so it is known in advance. A miner
   can prepare the next epoch's data before the epoch starts.

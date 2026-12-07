@@ -63,6 +63,7 @@ file and no other `GENESIS_HEIGHT`.
 | `START_TARGET` | `MAX // 60,000` | `MAX >> 11` | to be chosen | target of the first block and of the two blocks after it |
 | `POW_LIMIT` | `MAX >> 8` | `MAX >> 8` | to be chosen | easiest target allowed |
 | `VERSION_SCHEDULE` | `[(GENESIS_HEIGHT, 1)]` | same | same | 01 §9 |
+| `HEADER_FORMAT` | 1 | 1 (a variant may use 2) | 1 | the header layout and work check of the whole chain: 1 is the 194-byte header, 2 the 190-byte layout that stock XMRig mines with the Monero-style work check (01 §5, 04 §1; g, 2026-12-07). Only goosecoin-3-xmrig (below) and test variants use 2 |
 | `ADMIN_PK` | set at launch: `admin_pk` of [launch-keys.json](launch-keys.json) | fixed test key | open (ISSUES A1) | admin public key, 1,312 bytes; its only power is the oracle set (01 §7.4), a temporary stopgap (g, 2026-12-02, 08 §3.3) |
 | `DEV_ADDR` | set at launch: `dev_addr_hex` of [launch-keys.json](launch-keys.json) | fixed test address | open | the dev wallet, 32 bytes: 1% of every block reward and 30% of every fee (03 §3.1, §4.1; g, 2026-12-02) |
 | `ORACLE_K` | 2 | same | 2 under the current rules; open (ISSUES O1) | how many oracle keys must sign a snapshot; fixed in the rules at 2 (01 §7.4) |
@@ -115,6 +116,8 @@ cannot itself overflow.
   block (01 §7.4, g 2026-12-03). For a variant with a first state file the set in the file is
   the one checked (05 §5, 03 §5 item 14).
 - `POW_ALGO` is 1 or 2.
+- `HEADER_FORMAT` is 1 or 2. It is 1 on goosecoin-3 and goosecoin-3-rehearsal and 2 on
+  goosecoin-3-xmrig.
 - `NET_ID` is not empty, every byte of it is between `0x21` and `0x7E`, and every hash tag
   (01 §2) is shorter than 256 bytes.
 - `ADMIN_PK` is 1,312 bytes.
@@ -192,12 +195,19 @@ The smallest transaction that can be framed is an oracle set with no keys, 2,431
   any of the five public test keys above (the test `ADMIN_PK`, the dev key of the `goosedev` secret and the three
   test `ORACLE_KEYS`) or their addresses appears in any role: `ADMIN_PK` or any of `ORACLE_KEYS` is one of
   the five keys, or `DEV_ADDR` is the address of one of them. There is no option to override.
+- A private test of the XMRig header (01 §5) runs on its own network, `NET_ID =
+  goosecoin-3-xmrig` (g, 2026-12-07): the goosecoin-3 values with the public test keys, like a
+  rehearsal, and `HEADER_FORMAT` 2, `GENESIS_TIME` 1,796,601,600 (2026-12-07 00:00:00 UTC),
+  `GENESIS_HEIGHT` 0 and the empty first state. Its time is built in, as a rehearsal's is. It
+  takes no state file and no start option that changes a value. goosecoin-3 and its test chain
+  are not affected by it.
 - Wallets warn before sending to the address of the public test key (secret `00...01`), on
   every network.
 
 ## 2. The first block
 
-The first block is not mined and has no body. It is the 194 header bytes:
+The first block is not mined and has no body. It is a header in the network's format (01 §5),
+194 bytes in format 1 and 190 in format 2:
 
 | field | value |
 |---|---|
@@ -213,7 +223,7 @@ The first block is not mined and has no body. It is the 194 header bytes:
 | `nonce` | 0 |
 
 ```
-CHAIN_ID = block_id of the first block = H("block", those 194 bytes)
+CHAIN_ID = block_id of the first block = H("block", those header bytes)
 ```
 
 - It pays no reward. The first reward is in the block after it, at height
@@ -268,6 +278,10 @@ and `CHAIN_ID`:
 | root of the first state | `08502cd14bd95f6a7b1ccc76d7e18bc7a7a9f62f3e8b09d7eb86164141af402b` |
 | `CHAIN_ID` | `ec6848b87248d236d1925837850fc9305dfcf9175134bfdf7544a01a86946370` |
 
+goosecoin-3-xmrig's constants, for the values a program has built in for it (§1), are in
+`spec/vectors-xmrig/nets/xmrig.json` (`params_hash`, `first_state_root`, `chain_id`). They move into a
+table here once the Rust program pins them (issue 159, part 2).
+
 <!-- launch pin: node/tools/pin_launch.py writes goosecoin-3's constants here -->
 The constants of goosecoin-3, for its launch values: those of §1 with the launch keys of
 [launch-keys.json](launch-keys.json), `GENESIS_TIME` 1,796,376,600 (2026-12-04 09:30:00 UTC), `GENESIS_HEIGHT` 0 and
@@ -294,8 +308,12 @@ PARAMS_HASH = H("params",
     || START_TARGET  (32 bytes, big-endian)
     || POW_LIMIT     (32 bytes, big-endian)
     || H("admin-key", ADMIN_PK)
-    || DEV_ADDR      (32 bytes) )
+    || DEV_ADDR      (32 bytes)
+    || u8(HEADER_FORMAT), only when HEADER_FORMAT is not 1 )
 ```
+
+`HEADER_FORMAT` is appended only when it is 2, so the hash of every format-1 network is the one it
+had before the parameter existed (g, 2026-12-07).
 
 These are the launch values, 27 numbers and five further items (`MAX_BLACKLIST` and `MAX_NOTE` went with the blacklist, and `DEV_ADDR` came, on 2026-12-02). `GENESIS_HEIGHT` and
 `GENESIS_TIME` are not in this hash because the first block carries them in its own fields, and
