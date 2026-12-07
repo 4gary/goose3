@@ -243,7 +243,7 @@
       const id = 'tx-mock-' + (st.nextTx++), total = toBase(qv.total_goose); st.balance -= total; st.nonce++;
       st.items.unshift({ kind: 'sent', amount_goose: qv.amount_goose, other: check(a.to), id, height: null, time: now(), status: 'on its way', _at: Date.now(), _total: total, _refuse: st.refuseNext });
       st.refuseNext = false;
-      emit('balance', balance()); return Object.assign({ id, status: 'on its way' }, qv); },
+      emit('balance', balance()); return Object.assign({ id, status: 'on its way', warnings: [] }, qv); },
     'wallet.activity': () => { need('open'); return { items: st.items.map(({ _at, _total, _refuse, _stuck, ...x }) => x) }; },
     'message.sign': a => { need('open'); const text = msgText(a.text); return { address: st.address, message: text, proof: armor(text, st.address) }; },
     'report.send': a => { const t = String(a.text || '').replace(/\t/g, ' ').replace(/\u00ad/g, '').trim(), n = [...t].length; if (n < 5 || n > 1000) throw err('Write between 5 and 1,000 characters.');

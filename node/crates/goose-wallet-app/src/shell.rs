@@ -227,7 +227,13 @@ pub fn main() -> i32 {
     };
     test_net_defaults(&mut cfg);
     launch_defaults(&mut cfg);
-    let backend = match Backend::open(cfg) {
+    // --check writes no setting (Backend::open_to_look)
+    let opened = if start == Start::Check {
+        Backend::open_to_look(cfg)
+    } else {
+        Backend::open(cfg)
+    };
+    let backend = match opened {
         Ok(b) => b,
         Err(e) => {
             eprintln!("the wallet cannot start: {e}");
@@ -242,7 +248,7 @@ pub fn main() -> i32 {
             json!({"app": info, "chain": chain, "ui_files": crate::assets::FILES.len(),
                    "updates": if crate::update::enabled() { "on" } else { "off" }})
         );
-        // a look changes nothing: no science stop, no settings written
+        // a look changes no setting: no science stop, settings.json not written
         backend.stop_engines();
         return 0;
     }

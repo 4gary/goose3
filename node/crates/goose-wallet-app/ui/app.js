@@ -455,7 +455,7 @@
     if (SEND.quote && SEND.quote.reserved) { const ok = $('#s-res-ok'); if (!ok || !ok.checked) return; args.reserved_ok = true; }
     t.disabled = true; if (lab) lab.textContent = 'Signing…';
     try { const r = await call('wallet.send', args); if (r.id) S.pend.add(r.id);
-      sheetBody(`<svg class="done" viewBox="0 0 84 84" aria-hidden="true"><circle class="d-sh" cx="46" cy="46" r="36"/><circle class="d-fc" cx="42" cy="42" r="36"/><path d="M27 43l10.5 10.5L58 31"/></svg><h2 class="center sent">Sent</h2><p class="center donetxt"><b>${esc(fmt(r.amount_goose || SEND.amt, 0, 8))} GOOSE</b> is ${esc(r.status || 'on its way')}. It lands in the next block. The goose honks when it does, and Activity shows the block.</p><div class="btns" style="justify-content:center"><button class="btn go big" data-act="close" data-focus>Done</button></div>${dots(3)}`);
+      sheetBody(`<svg class="done" viewBox="0 0 84 84" aria-hidden="true"><circle class="d-sh" cx="46" cy="46" r="36"/><circle class="d-fc" cx="42" cy="42" r="36"/><path d="M27 43l10.5 10.5L58 31"/></svg><h2 class="center sent">Sent</h2><p class="center donetxt"><b>${esc(fmt(r.amount_goose || SEND.amt, 0, 8))} GOOSE</b> is ${esc(r.status || 'on its way')}. It lands in the next block. The goose honks when it does, and Activity shows the block.</p>${warnUL(r.warnings)}<div class="btns" style="justify-content:center"><button class="btn go big" data-act="close" data-focus>Done</button></div>${dots(3)}`);
       const d = $('.sheet [data-focus]'); if (d) d.focus();
       pullWallet(); }
     catch (e) { const m = $('#s-err'); if (m) m.textContent = e.message; if (t.isConnected) { t.disabled = false; if (lab) lab.textContent = 'Hold to send'; } }

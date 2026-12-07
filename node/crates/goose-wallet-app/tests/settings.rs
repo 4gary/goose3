@@ -919,3 +919,92 @@ fn a_bug_report_without_a_goose_pool_says_so() {
     assert_eq!(b.call("report.send", &json!({"text": "something broke"}))["error"], "Reports go through your goose pool.");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A fee given as a number is refused in words, not quietly replaced by the smallest fee.
+#[test]
+fn a_fee_that_is_not_text_is_refused() {
+    let dir = std::env::temp_dir().join(format!("goose-app-fee-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    assert_eq!(
+        b.call("wallet.create", &json!({"password": null, "passphrase": null}))["ok"],
+        Value::Bool(true)
+    );
+    let to = goose_wallet::addr::encode(&[7u8; 32]);
+    for call in ["wallet.quote", "wallet.send"] {
+        let r = b.call(call, &json!({"to": to, "amount": "0.5", "fee": 0.05}));
+        assert_eq!(r["ok"], Value::Bool(false), "{call}: {r}");
+        assert!(r["error"].as_str().unwrap_or("").contains("fee is text"), "{call}: {r}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// settings.set checks every argument before it changes anything.
+#[test]
+fn a_wrong_setting_changes_nothing() {
+    let dir = std::env::temp_dir().join(format!("goose-app-setall-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    let before = b.call("settings.get", &json!({}));
+    for bad in [
+        json!({"proxy": "socks5://127.0.0.1:9050", "start_mining": true, "threads": 0}),
+        json!({"proxy": "not a proxy", "start_mining": true}),
+        json!({"start_mining": true, "mining_toasts": "yes"}),
+        json!({"start_mining": true, "own_node": 1}),
+        json!({"start_mining": true, "pool_url": "https://pool.example.org"}), // light mode keeps its pool
+    ] {
+        let r = b.call("settings.set", &bad);
+        assert_eq!(r["ok"], Value::Bool(false), "{bad}: {r}");
+        let after = b.call("settings.get", &json!({}));
+        for k in ["proxy", "start_mining", "mining_toasts", "threads", "own_node"] {
+            assert_eq!(after[k], before[k], "{bad}: {k} changed: {after}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `--check` (Backend::open_to_look) writes no setting, and a folder that was there keeps its permissions.
+#[cfg(unix)]
+#[test]
+fn a_look_with_check_writes_no_setting() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("goose-app-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    drop(b);
+    let saved = std::fs::read(dir.join("settings.json")).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cfg = |pool: &str| Config {
+        edition: Some(Edition::Mini),
+        data: dir.clone(),
+        net: "goosecoin-3-test".into(),
+        test_params: vec![],
+        genesis_time: None,
+        peers: vec![],
+        pool_url: Some(pool.into()),
+        allow_private_peers: false,
+    };
+    let look = Backend::open_to_look(cfg("http://127.0.0.1:8")).unwrap();
+    assert_eq!(look.call("app.info", &json!({}))["ok"], Value::Bool(true));
+    look.stop_engines();
+    assert_eq!(
+        std::fs::read(dir.join("settings.json")).unwrap(),
+        saved,
+        "--check wrote the settings"
+    );
+    assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o755);
+    // an ordinary start on a folder that was there does not change its permissions either
+    let b = Backend::open(cfg("http://127.0.0.1:9")).unwrap();
+    b.stop_engines();
+    assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o755);
+    // a folder the wallet makes is owner-only
+    let fresh = dir.join("made");
+    let b = Backend::open(Config {
+        data: fresh.clone(),
+        ..cfg("http://127.0.0.1:9")
+    })
+    .unwrap();
+    b.stop_engines();
+    assert_eq!(std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777, 0o700);
+    let _ = std::fs::remove_dir_all(&dir);
+}
