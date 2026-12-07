@@ -772,6 +772,7 @@ impl Backend {
             "science.sign_in" => self.science_sign_in(args),
             "science.sign_out" => self.science_sign_out(),
             "science.join_team" => self.science_join_team(),
+            "science.use_installed_account" => self.science_use_installed_account(),
             "app.quit" => {
                 self.close();
                 Ok(json!({}))
@@ -2047,6 +2048,14 @@ impl Backend {
         let (link, user, code, link_note) = self.link_words();
         let note = if note.is_empty() { link_note.clone() } else { note };
         let acct = self.account_view();
+        // looked up before the science lock is held again: nothing that touches the disk waits inside it
+        let installed_account = {
+            let (offer, dirs) = {
+                let sc = lock(&self.science);
+                (sc.client == "bundled" && !self.signed_in_locked(&sc), sc.installed_dirs.clone())
+            };
+            offer && crate::science::installed_account_file(dirs.as_deref()).is_some()
+        };
         let sc = lock(&self.science);
         Ok(
             json!({"gpu": gpu, "paused_until": if paused_until > t { json!(paused_until) } else { Value::Null },
@@ -2056,7 +2065,9 @@ impl Backend {
                   "running": sc.running, "progress": sc.progress.map(|p| (p * 1000.0).round() / 1000.0), "linked": link == "linked" || link == "move waiting", "user": user,
                   "link": link, "code": code, "link_note": link_note, "allow_move_to": self.allowed_move(),
                   "team": 79, "note": note, "client": sc.client, "account": acct.0, "account_name": acct.1,
-                  "team_state": acct.2, "setup_note": acct.3}),
+                  "team_state": acct.2, "setup_note": acct.3,
+                  // a BOINC the person installed has a Kessler account this wallet could use (asked about first)
+                  "installed_account": installed_account}),
         )
     }
 
@@ -2129,6 +2140,25 @@ impl Backend {
         let off = self.science_set(&json!({"gpu": "off"}));
         job?;
         off
+    }
+
+    /// `science.use_installed_account`: the person said yes to "use the Kessler account from your BOINC?". The
+    /// wallet reads the key from that BOINC's account file for this one job (it keeps no copy), gives it to the
+    /// wallet's own client, joins team 79 and links as a sign-in does. A missing or unreadable file changes
+    /// nothing: the person signs in as before.
+    fn science_use_installed_account(&self) -> R {
+        if self.signed_in() {
+            return Err("this wallet is signed in to Kessler@Home already: sign out first to use another account".into());
+        }
+        let dirs = lock(&self.science).installed_dirs.clone();
+        let file = crate::science::installed_account_file(dirs.as_deref())
+            .ok_or("no Kessler@Home account in the BOINC on this PC could be read: sign in here instead")?;
+        let unlinked = lock(&self.inner).settings.sci_user == 0 && {
+            let l = lock(&self.link);
+            l.viewed && l.seen.as_ref().is_none_or(|s| s["user_id"].is_null())
+        };
+        let link = self.keys().ok().filter(|_| unlinked).map(|k| goose_wallet::link::code(&k));
+        self.start_account_job(crate::account::Job::UseInstalled { file, link })
     }
 
     fn science_join_team(&self) -> R {
@@ -2319,6 +2349,10 @@ impl Backend {
     /// Whether the bundled client has a Kessler@Home account (its own account file is there).
     fn signed_in(&self) -> bool {
         let sc = lock(&self.science);
+        self.signed_in_locked(&sc)
+    }
+
+    fn signed_in_locked(&self, sc: &crate::science::Watch) -> bool {
         sc.client == "bundled"
             && sc.bundle.as_ref().is_some_and(|b| b.data.join(format!("account_{}.xml", crate::kessler::HOST)).exists())
     }
@@ -3018,6 +3052,12 @@ impl Backend {
     /// How long the bundled client may stay silent before the wallet ends it (tests: less than a minute).
     pub fn set_science_start_wait(&self, t: std::time::Duration) {
         lock(&self.science).start_wait = Some(t);
+    }
+
+    /// Looks for an installed BOINC's Kessler account file in these folders only. For tests: a test run must
+    /// never read the account of a real BOINC on the PC that runs it.
+    pub fn set_installed_dirs(&self, dirs: Vec<std::path::PathBuf>) {
+        lock(&self.science).installed_dirs = Some(dirs);
     }
 
     /// Uses a stand-in for the bundled BOINC (tests): the stand-in programs are not checked against the pinned hashes.

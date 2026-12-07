@@ -42,6 +42,26 @@ pub struct State {
     pub link_note: String,
 }
 
+/// The account key in a BOINC account file (`account_kesslerathome.org.xml`), read for one job and kept nowhere.
+/// Errs with words for a file that is not there, cannot be read or is not one the wallet understands.
+pub fn key_from_account_file(path: &std::path::Path, missing: &str) -> Result<Zeroizing<String>, String> {
+    use std::io::Read;
+    // a plain file of a sensible size only: never a link (it could lead anywhere), a pipe or a device
+    let plain = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file());
+    let mut text = Zeroizing::new(String::new());
+    if !plain || std::fs::File::open(path).and_then(|f| f.take(64 * 1024).read_to_string(&mut text)).is_err() || text.len() >= 64 * 1024 {
+        return Err(missing.to_string());
+    }
+    let i = text.find("<authenticator>").ok_or(missing)? + "<authenticator>".len();
+    let j = text[i..].find("</authenticator>").ok_or("the account file is not one the wallet understands")? + i;
+    let key = text[i..j].trim().to_string();
+    if kessler::is_key(&key) {
+        Ok(Zeroizing::new(key))
+    } else {
+        Err("the account file is not one the wallet understands".into())
+    }
+}
+
 /// Puts this wallet's code (`[goose:...]`, brackets included) in the account's Kessler name, or finds it
 /// there. Ok: the user ID to link.
 pub fn auto_link(web: &dyn Web, key: &str, code: &str) -> Result<u32, String> {
@@ -57,6 +77,9 @@ pub fn auto_link(web: &dyn Web, key: &str, code: &str) -> Result<u32, String> {
 pub enum Job {
     /// `link`: this wallet's code, for linking by itself after the sign-in.
     SignIn { email: String, password: Zeroizing<String>, link: Option<String> },
+    /// Use the Kessler@Home account that a BOINC installed on this PC already has (`file`: its account file,
+    /// from `science::installed_account_file`), after the person said yes. `link`: as for `SignIn`.
+    UseInstalled { file: std::path::PathBuf, link: Option<String> },
     SignOut,
     JoinTeam,
 }
@@ -198,42 +221,13 @@ impl Account {
                 let key = Zeroizing::new(kessler::lookup(&*web, &email, &hash)?);
                 drop(hash);
                 drop(email);
-                self.say("Starting the science client...");
-                let rpc = self.client(watch)?;
-                if !lock(watch).owns_client() {
-                    return Err("the science client's port is used by another program: close it and try again".into());
-                }
-                self.say("Handing the account to BOINC...");
-                self.detach_all(&rpc)?;
-                rpc.attach(kessler::URL, &key)
-                    .map_err(|_| "BOINC did not take the account".to_string())?;
-                self.wait_for(
-                    || {
-                        rpc.projects().ok().is_some_and(|p| {
-                            p.iter()
-                                .any(|p| p.url.contains(kessler::HOST) && !p.user_name.is_empty())
-                        })
-                    },
-                    60,
-                )
-                .then_some(())
-                .ok_or("BOINC took the account but Kessler@Home has not answered yet: wait a minute and look again")?;
-                self.say("Joining team 79...");
-                self.join(&*web, &key, &rpc);
-                if let Some(code) = link {
-                    self.say("Linking your Kessler@Home account to this wallet...");
-                    let r = auto_link(&*web, &key, &code);
-                    let mut s = lock(&self.state);
-                    match r {
-                        Ok(id) => {
-                            self.found_user(id);
-                            s.link_note.clear();
-                        }
-                        // a failure here does not undo the sign-in: the link card says why, and typing the ID still works
-                        Err(e) => s.link_note = e,
-                    }
-                }
-                Ok(())
+                self.finish_sign_in(watch, &*web, &key, link)
+            }
+            Job::UseInstalled { file, link } => {
+                self.say("Reading the account from your BOINC...");
+                let key = key_from_account_file(&file, "the Kessler@Home account in your BOINC could not be read")?;
+                let web = lock(&self.web).clone();
+                self.finish_sign_in(watch, &*web, &key, link)
             }
             Job::JoinTeam => {
                 self.say("Joining team 79...");
@@ -255,6 +249,47 @@ impl Account {
                 Ok(())
             }
         }
+    }
+
+    /// The part of a sign-in after the account key is known: the bundled client takes the account, the team is
+    /// joined, and this wallet is linked to it (if `link`). The key is kept nowhere.
+    fn finish_sign_in(&self, watch: &Arc<Mutex<Watch>>, web: &dyn Web, key: &str, link: Option<String>) -> Result<(), String> {
+        self.say("Starting the science client...");
+        let rpc = self.client(watch)?;
+        if !lock(watch).owns_client() {
+            return Err("the science client's port is used by another program: close it and try again".into());
+        }
+        self.say("Handing the account to BOINC...");
+        self.detach_all(&rpc)?;
+        rpc.attach(kessler::URL, key)
+            .map_err(|_| "BOINC did not take the account".to_string())?;
+        self.wait_for(
+            || {
+                rpc.projects().ok().is_some_and(|p| {
+                    p.iter()
+                        .any(|p| p.url.contains(kessler::HOST) && !p.user_name.is_empty())
+                })
+            },
+            60,
+        )
+        .then_some(())
+        .ok_or("BOINC took the account but Kessler@Home has not answered yet: wait a minute and look again")?;
+        self.say("Joining team 79...");
+        self.join(web, key, &rpc);
+        if let Some(code) = link {
+            self.say("Linking your Kessler@Home account to this wallet...");
+            let r = auto_link(web, key, &code);
+            let mut s = lock(&self.state);
+            match r {
+                Ok(id) => {
+                    self.found_user(id);
+                    s.link_note.clear();
+                }
+                // a failure here does not undo the sign-in: the link card says why, and typing the ID still works
+                Err(e) => s.link_note = e,
+            }
+        }
+        Ok(())
     }
 
     /// The team join, and what it says. A failure here does not undo the sign-in.
@@ -282,24 +317,7 @@ impl Account {
             .as_ref()
             .map(|b| b.data.clone())
             .ok_or("this wallet has no BOINC of its own on this PC")?;
-        let text = Zeroizing::new(
-            std::fs::read_to_string(data.join(format!("account_{}.xml", kessler::HOST)))
-                .map_err(|_| "this wallet is not signed in to Kessler@Home".to_string())?,
-        );
-        let i = text
-            .find("<authenticator>")
-            .ok_or("this wallet is not signed in to Kessler@Home")?
-            + "<authenticator>".len();
-        let j = text[i..]
-            .find("</authenticator>")
-            .ok_or("the account file is not one the wallet understands")?
-            + i;
-        let key = text[i..j].trim().to_string();
-        if kessler::is_key(&key) {
-            Ok(Zeroizing::new(key))
-        } else {
-            Err("the account file is not one the wallet understands".into())
-        }
+        key_from_account_file(&data.join(format!("account_{}.xml", kessler::HOST)), "this wallet is not signed in to Kessler@Home")
     }
 
     /// The bundled client, up and answering (started if needed).
