@@ -2214,8 +2214,7 @@ impl Backend {
         let move_to = seen.and_then(|s| s["move_to"].as_str()).map(str::to_ascii_lowercase);
         let moving = seen.is_some_and(|s| !s["move_to"].is_null());
         let code_v = code.clone().map(Value::from).unwrap_or(Value::Null);
-        let switching = want != 0 && seen_user.is_some_and(|u| u != want);
-        if let Some(u) = seen_user.filter(|_| !switching) {
+        if let Some(u) = seen_user {
             if moving && !allowed.is_empty() && move_to.as_deref() == Some(allowed.as_str()) {
                 return ("linked", json!(u.to_string()), code_v,
                     format!("Kessler@Home user {u} is moving to your other wallet, as you allowed. \
@@ -2225,6 +2224,12 @@ impl Backend {
                 return ("move waiting", json!(u.to_string()), code_v,
                     "Someone who knows your Kessler@Home password asked to move your science pay to another wallet. \
                      This wallet cancels it. Change your Kessler password.".into());
+            }
+            if want != 0 && want != u {
+                // asked for before a wallet refused it: nothing is sent for it
+                return ("linked", json!(u.to_string()), code_v,
+                    format!("Kessler@Home user {u} pays this wallet. A wallet is paid by one Kessler user at most, so \
+                             user {want} cannot be linked here: link it to another wallet."));
             }
             return ("linked", json!(u.to_string()), code_v,
                 format!("Kessler@Home user {u} pays this wallet. Leave the code in your Kessler name: it tells your other \
@@ -2241,12 +2246,8 @@ impl Backend {
             }
             return ("none", Value::Null, code_v, n);
         }
-        let mut n = match seen_user.filter(|_| switching) {
-            Some(u) => format!("Kessler@Home user {u} pays this wallet now; you asked to link user {want} instead. "),
-            None => String::new(),
-        };
         let c = code.as_deref().unwrap_or("the code");
-        n += &if auto_note.is_empty() && self.account.signed_in_as() == Some(want) {
+        let mut n = if auto_note.is_empty() && self.account.signed_in_as() == Some(want) {
             format!("The wallet put {c} in your Kessler@Home user name and is linking it by itself.")
         } else {
             format!("Put {c} anywhere in your Kessler@Home user name.")
@@ -2281,6 +2282,21 @@ impl Backend {
                 .filter(|&u| u >= 1)
                 .ok_or("a Kessler user ID is a whole number, 1 or more (it is on your Kessler account page)")?,
         };
+        // an address is paid by one Kessler user at most (08 §2): a request for another user while one pays this
+        // wallet could never be confirmed, and would be sent for ever. Not while the paying user is moving to the
+        // person's other wallet, as allowed: this wallet is free for another user once that is done.
+        let (paying, leaving) = {
+            let allowed = lock(&self.inner).settings.allow_move_to.clone();
+            let l = lock(&self.link);
+            let (p, moving) = link_view(l.seen.as_ref(), &allowed);
+            (p, link_leaves(l.seen.as_ref(), p, moving))
+        };
+        if let Some(p) = paying.filter(|&p| u != 0 && u != p && !leaving) {
+            return Err(format!(
+                "Kessler@Home user {p} pays this wallet, and a wallet is paid by one Kessler user at most: link user \
+                 {u} to another wallet"
+            ));
+        }
         self.set_sci_user(u)?;
         // the person's own choice: a user ID that linking by itself found earlier never replaces it
         let _ = self.account.take_found();
@@ -2378,6 +2394,23 @@ impl Backend {
         lock(&self.link).viewed = true;
         self.auto_link_step(paid_by);
         let want = if want == 0 { lock(&self.inner).settings.sci_user } else { want };
+        // A wanted user that is never to be sent: another user pays this wallet and stays (an older wallet asked for
+        // it), or the paying user is the wanted one and moves to the person's other wallet, as allowed. Forgotten, so
+        // nothing is sent for it later.
+        let leaving = link_leaves(seen.as_ref(), paid_by, moving);
+        let want = if want != 0 && paid_by.is_some_and(|p| (p != want) != leaving) {
+            let mut i = lock(&self.inner);
+            i.settings.sci_user = 0;
+            let _ = i.settings.save(&self.cfg.data);
+            drop(i);
+            let mut l = lock(&self.link);
+            l.request = None;
+            l.sent_at = 0;
+            l.heard.clear();
+            0
+        } else {
+            want
+        };
         let mut out: Vec<(&'static str, Vec<u8>)> = vec![];
         let mut warn = None;
         {
@@ -2401,7 +2434,8 @@ impl Backend {
                 _ => l.warned = false,
             }
             // the request, every 5 minutes until the chain shows the asked-for user paying this wallet
-            if want != 0 && paid_by != Some(want) && !fetchers.is_empty() && t >= l.sent_at + link::SEND_SECONDS {
+            // (not while another user pays this wallet: an address is paid by one user at most)
+            if want != 0 && paid_by.is_none() && !fetchers.is_empty() && t >= l.sent_at + link::SEND_SECONDS {
                 l.sent_at = t;
                 let fresh = matches!(&l.request, Some((u, made, _)) if *u == want && made + link::RESIGN_BLOCKS > h && *made <= h);
                 if !fresh {
@@ -2512,6 +2546,21 @@ impl Backend {
     /// Makes the last use `secs` ago. For tests.
     pub fn set_idle_for(&self, secs: u64) {
         self.last_touch.store(now().saturating_sub(secs), Ordering::SeqCst);
+    }
+
+    /// What the chain's science entry for this wallet says, taken as the tick takes it: with an open wallet the
+    /// link step runs on it (at height 1). For tests.
+    pub fn set_science_seen(&self, science: Value) {
+        match self.keys() {
+            Ok(k) => {
+                let mut raw = serde_json::Map::new();
+                if !science.is_null() {
+                    raw.insert("science".into(), science);
+                }
+                self.link_step(&k, Some(1), &goose_wallet::node::Account { balance: 0, nonce: 0, raw });
+            }
+            Err(_) => lock(&self.link).seen = (!science.is_null()).then_some(science),
+        }
     }
 
     /// Looks at science more often than `science::EVERY`. For tests.
@@ -3064,6 +3113,12 @@ pub fn link_view(science: Option<&Value>, allowed: &str) -> (Option<u32>, bool) 
     let moving = science.is_some_and(|s| !s["move_to"].is_null())
         && (allowed.is_empty() || move_to.as_deref() != Some(allowed));
     (paid_by, moving)
+}
+
+/// The paying user is moving to the person's own other wallet, as allowed: once the move is done, this wallet is
+/// free for another user.
+fn link_leaves(science: Option<&Value>, paid_by: Option<u32>, moving: bool) -> bool {
+    paid_by.is_some() && !moving && science.is_some_and(|s| !s["move_to"].is_null())
 }
 
 pub const PASSPHRASE_WARNING: &str = "With a passphrase, the 24 words restore this wallet only together with the same \
