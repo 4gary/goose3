@@ -103,7 +103,7 @@
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; }
     catch (e) { try { const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.append(ta); ta.select(); ok = document.execCommand('copy'); ta.remove(); } catch (e2) {} }
-    if (btn) { const was = btn.textContent; btn.textContent = ok ? 'Copied' : 'Select it and copy'; setTimeout(() => { btn.textContent = was; }, 1600); }
+    if (btn) { const was = btn.textContent; btn.textContent = ok ? 'Copied' : 'Select it, then press ' + (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘C' : 'Ctrl+C'); setTimeout(() => { btn.textContent = was; }, 1600); }
   }
 
   /* ---------- shell: the rail of tabs and the stage. Every tab starts with the same slim top, one row: its name,
@@ -377,7 +377,9 @@
   ACT.activity = () => { const b = S.bal || {}; S.actF = 'all'; openSheet('Activity', `<p>Everything that reached or left your wallet, newest first.</p>${actFilterHTML()}<div class="rows" id="act-rows">${actRows()}</div>
     <p class="eyebrow">Not spendable yet${srcWords() ? ' · ' + esc(srcWords()) : ''}</p><div class="rows"><div class="row"><i class="dot" style="--c:var(--yolk)"></i><div class="l"><b>In the science vault</b><span>released after its hold</span></div><div class="r" data-b="held">${esc(fmt(b.held_goose))}</div></div><div class="row"><i class="dot" style="--c:var(--mint)"></i><div class="l"><b>Unlocking for you</b><span>a little more in every block</span></div><div class="r" data-b="drip">${esc(fmt(b.dripping_goose))}</div></div></div>${link('explorer') ? `<p>Every block and every send is public. ${linkBtn('explorer', 'Open the chain explorer', 'link')}</p>` : ''}`); };
   ACT['copy-addr'] = t => copyText(S.info.address || '', t);
-  ACT.receive = () => openSheet('Receive', `<p>Anyone can send GOOSE to this address. Give it to them as it is.</p><span class="lab">Your address</span><div class="addr">${esc(S.info.address)}</div><div class="btns"><button class="btn go big grow" data-act="copy-addr" data-focus>Copy address</button></div><p>It shows up under Activity as soon as it is in a block.</p>`);
+  // the QR code is the plain address, drawn by the wallet itself (qr.js): no network, nothing leaves the page
+  const qrPic = a => { const q = window.GOOSE_QR && window.GOOSE_QR.svg(a, 'QR code of your address'); return q ? `<div class="qrbox">${q}</div>` : ''; };
+  ACT.receive = () => openSheet('Receive', `<p>Anyone can send GOOSE to this address. Give it to them as it is, or let a phone scan the code.</p>${qrPic(S.info.address || '')}<span class="lab">Your address</span><div class="addr">${esc(S.info.address)}</div><div class="btns"><button class="btn go big grow" data-act="copy-addr" data-focus>Copy address</button></div><p>It shows up under Activity as soon as it is in a block.</p>`);
 
   /* ---- send, in three steps: the amount and the address, one more look, done. The wallet checks the address and
      gives the quote; the last step waits for a held button, and for a switch when the address is the burn address
@@ -543,8 +545,9 @@
   V.mine = () => {
     const m = S.mining || { threads: 1, max_threads: 1 };
     const tile = (k, key) => `<div class="mt"><p class="eyebrow" data-b="${key}-k">${k}</p><div class="mt-v" data-b="${key}">…</div><p class="mt-d" data-b="${key}-d"></p></div>`;
-    return head('Mine', 'He is raiding the campus. You get paid.') + `<div class="mineview" id="v-mine">
+    return head('Mine', 'He is raiding the campus. You get paid.') + `<div class="page mineview" id="v-mine">
     <div class="mv-top">
+      <section class="card sx-hero mv-hero" id="mv-hero" aria-labelledby="mv-head">
       <div class="raid" id="raid">
         <div class="raid-scene" id="raidScene">
           <div class="raid-key">
@@ -559,6 +562,12 @@
           <div id="mCallouts" aria-live="polite"></div>
         </div>
       </div>
+        <div class="sx-now">
+          <p class="eyebrow sx-eye"><i class="sx-live"></i>Right now on this PC's CPU</p>
+          <h2 class="sx-head" id="mv-head" data-b="mv-head">Asking the miner</h2>
+          <p class="sx-lede" data-b="mv-lede"></p>
+        </div>
+      </section>
       <section class="card mv-tiles" aria-label="Mining on this PC">
         <div class="mt mt-speed"><p class="eyebrow">Your speed</p><div class="mt-big" id="mRate"></div>
           <svg class="spark" id="mRateSpark" viewBox="0 0 300 46" preserveAspectRatio="none" aria-hidden="true"></svg><p class="mt-d" data-b="m-rl"></p></div>
@@ -567,6 +576,11 @@
           <div class="stepper"><button class="btn sm" data-act="th-dn" aria-label="One thread fewer">−</button>${rng('acc', 'th', `min="1" max="${Math.max(1, m.max_threads)}" step="1" value="${m.threads}" aria-label="CPU threads for mining"`)}<button class="btn sm" data-act="th-up" aria-label="One more thread">+</button></div></div>
       </section>
     </div>
+    <section class="card sx-gpu" id="mv-ctl" aria-label="Mining controls">
+      <div class="sx-rule sx-sw"><p class="eyebrow">Mining</p><h3 data-b="mv-st">…</h3><button class="btn big go" id="mv-btn" data-act="mine-toggle" disabled>Start mining</button><p class="mut" data-b="mv-sts"></p></div>
+      <div class="sx-rule"><p class="eyebrow">Start with the wallet</p><label class="sw-t"><input type="checkbox" id="mv-start" disabled><span>Start mining when the wallet opens</span></label><p class="mut" data-b="mv-starts"></p></div>
+      <div class="sx-rule span2"><p class="eyebrow">Where it mines</p><h3 data-b="mv-where">…</h3><span class="pill mv-url" data-b="mv-url" hidden></span><p class="mut"><span data-b="mv-wheres"></span> <button class="link" type="button" data-act="mv-pool-go">Goose pool card</button></p></div>
+    </section>
     <section class="card mv-net" aria-label="The chain">
       <div class="mv-stats">${tile('Block height', 'n-h')}${tile('Newest block', 'n-new')}${tile('Block time', 'n-bt')}${tile('Your part of the goose pool', 'n-you')}</div>
       <div class="tape" id="mTape" aria-label="Newest blocks"></div>
@@ -693,10 +707,11 @@
     const m = S.mining, live = !!m && m.on && m.state === 'mining', [v, u] = hashParts(m && m.on ? m.hashrate : 0);
     mineAddr(); mineFeed();
     swap($('#mRate'), live ? `${esc(v)}<small>${u}</small>` : `<span class="word${m && m.on ? '' : ' nil'}">${!m ? '–' : m.on ? 'Waiting' : 'Stopped'}</span>`);
-    put('m-rl', !m ? 'Asking the miner…' : live ? `${m.threads} of ${m.max_threads} CPU threads · last 10 minutes` : !m.on ? 'Mining is off. The Mining switch below turns it on.'
+    put('m-rl', !m ? 'Asking the miner…' : live ? `${m.threads} of ${m.max_threads} CPU threads · last 10 minutes` : !m.on ? 'Mining is off. Start mining turns it on.'
       : m.state === 'pool not answering' ? 'The goose pool is not answering. Mining keeps trying.' : m.state === 'waiting for the chain' ? 'Waiting for the chain to catch up. Mining starts by itself.' : cap(m.state) + '.');
     spark($('#mRateSpark'), MINE.rates, 'var(--clay)');
     const alone = !!m && m.mode === 'alone';
+    mineCtl(m, live, alone);
     put('m-sh', !m ? '…' : alone ? '–' : num(m.shares)); put('m-sh-d', !m ? '' : alone ? 'mining alone: no shares' : 'accepted by the goose pool');
     put('m-bl', !m ? '…' : num(m.blocks)); put('m-bl-d', alone ? 'found alone, this session' : 'alone only: the pool finds its own');
     put('m-earn', g4(SES.earned)); put('m-earn-d', SES.paid === 1 ? '1 payout reached you' : `${SES.paid} payouts reached you`);
@@ -712,6 +727,24 @@
     put('n-you', live && !alone && ph > 0 ? Math.min(100, m.hashrate / ph * 100).toFixed(1) + '%' : '–'); put('n-you-d', alone ? 'not used: mining alone' : !live ? 'while this PC mines' : ph > 0 ? 'of the pool\'s speed' : 'asking the goose pool…');
     minePool(); mineTape();
   }
+  // the hero's caption and the controls band: the big Start / Stop (mining.set, as the bar's switch), start with the wallet, where it mines
+  function mineCtl(m, live, alone) {
+    const hero = $('#mv-hero'); if (!hero) return;
+    const wait = !!m && m.on && !live, why = !m ? '' : m.state === 'pool not answering' ? 'The goose pool is not answering. Mining keeps trying.' : m.state === 'waiting for the chain' ? 'Waiting for the chain to catch up. Mining starts by itself.' : cap(m.state || 'starting') + '.';
+    hero.classList.toggle('running', live); hero.classList.toggle('warn', wait);
+    put('mv-head', !m ? 'Asking the miner' : live ? (alone ? 'Mining alone' : 'Mining for the goose pool') : m.on ? 'Mining, not hashing yet' : 'Mining is off');
+    put('mv-lede', !m ? '' : live ? `Your CPU is hashing ${alone ? 'alone for the next block' : 'for the goose pool'}, and the goose is raiding the campus.` : m.on ? why : 'Press Start mining and the goose starts running laps.');
+    const b = $('#mv-btn'); b.disabled = !m || S.mBusy; b.textContent = m && m.on ? 'Stop mining' : 'Start mining'; b.classList.toggle('ink', !!m && m.on); b.classList.toggle('go', !m || !m.on);
+    put('mv-st', !m ? '…' : live ? 'On, mining now' : m.on ? 'On, waiting' : 'Off');
+    put('mv-sts', !m ? 'Asking the miner…' : m.on ? `${m.threads} of ${m.max_threads} CPU threads. The bar below has the same switch.` : 'The bar below has the same switch.');
+    const s = S.settings, sw = $('#mv-start'); sw.disabled = !s; if (s) sw.checked = !!s.start_mining;
+    put('mv-starts', !s ? '' : s.start_mining ? 'Mining starts by itself when the wallet opens.' : 'When the wallet opens, mining waits for you.');
+    const url = s ? s.pool_url || '' : '', solo = alone || (!!s && !url), own = !!S.info && !mini(), u = $('[data-b="mv-url"]');
+    put('mv-where', !s && !m ? '…' : solo ? 'Solo, on its own' : 'Goose pool'); u.hidden = solo || !url; put('mv-url', url.replace(/^https?:\/\//, '').replace(/\/$/, ''));
+    put('mv-wheres', !S.info ? '' : own ? 'Change it, or mine solo, in the' : 'Light mode always mines for a goose pool. See the');
+  }
+  ACT['mv-pool-go'] = () => { const c = $('.mv-pool'); if (c) c.scrollIntoView({ block: 'start', behavior: RM ? 'auto' : 'smooth' }); };
+  CH['mv-start'] = async t => { if (!S.settings) { t.checked = !t.checked; return; } await setSet({ start_mining: t.checked }); mineUpd(); };
   // the chain found a block: he stops and honks. Mining alone, ask at once whether it was this wallet's.
   function mineBlock() {
     if (MINE.scene) { mineFeed(); MINE.scene.block(); }
@@ -736,8 +769,8 @@
     mineUpd(); sc.setShown(true); mineLayout(); requestAnimationFrame(mineLayout);
     const ro = new ResizeObserver(mineLayout); [$('#stage'), $('#raidScene')].forEach(x => ro.observe(x));
     onLeave(() => { ro.disconnect(); sc.setShown(false); });
-    pullMining(); pullScience(); if (!S.bal) pullWallet();
-    every(mineUpd, 5000); every(() => { if (Date.now() - S.miningAt > 5000) pullMining(); }, 4000); every(pullScience, 15000);
+    pullMining(); pullScience(); if (!S.bal) pullWallet(); if (!S.settings) pullSettings();
+    every(mineUpd, 5000); every(() => { if (Date.now() - S.miningAt > 5000) pullMining(); if (!S.settings) pullSettings(); }, 4000); every(pullScience, 15000);
     if (!S.pAt || Date.now() - S.pAt > 30000) pullPoolStats(); every(pullPoolStats, 60000);
   };
 
@@ -831,15 +864,22 @@
         <section class="card mv-tiles sx-tiles" aria-label="Science numbers">
           <div class="mt"><p class="eyebrow">This task</p><div class="mt-big"><span data-b="sx-pn"></span><small data-b="sx-pu"></small></div>
             <div class="sx-eat" id="sx-eatbar" role="progressbar" aria-label="Share of this task done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="sx-eat"></i></div></div>
-          <div class="mt-grid">${tile('GPU temperature', 'sx-temp')}${tile('Tasks finished an hour', 'sx-rate')}${tile('Team 79 place', 'sx-rank')}${tile('Team credit a day', 'sx-tc')}${tile('Science vault for you', 'held')}${tile('Unlocking for you', 'drip')}</div>
+          <div class="mt-grid">${tile('GPU temperature', 'sx-temp')}${tile('Tasks finished an hour', 'sx-rate')}${tile('Science vault for you', 'held')}${tile('Unlocking for you', 'drip')}</div>
+          <div class="mt-th"><label class="lvr-lbl" for="sx-gp"><span>GPU effort</span><b data-b="sx-gpk"></b></label>
+            <div class="stepper"><button class="btn sm" data-act="gp-dn" aria-label="5 percent less" disabled>−</button>${rng('', 'sx-gp', `min="30" max="100" step="5" value="${s.gpu_pct || 100}" aria-label="GPU effort for science, in percent of the time" disabled`)}<button class="btn sm" data-act="gp-up" aria-label="5 percent more" disabled>+</button></div>
+            <p class="mt-d" data-b="sx-gpn"></p></div>
         </section>
       </div>
       <p class="sx-nolink" id="sx-nolink" hidden>Your Kessler account is not linked to this wallet, so this work may not be paid. <button class="link" type="button" data-act="sx-finish">Finish setup</button></p>
       <section class="card sx-gpu" id="sx-gpu" aria-label="GPU science controls">
-        <div class="sx-rule sx-sw"><p class="eyebrow">GPU science</p><h3 data-b="sciv">…</h3><button class="btn" id="sci-btn" data-act="sci-toggle" disabled>…</button></div>
+        <div class="sx-rule sx-sw"><p class="eyebrow">GPU science</p><h3 data-b="sciv">…</h3><button class="btn big" id="sci-btn" data-act="sci-toggle" disabled>…</button><p class="mut" data-b="scis"></p></div>
         <div class="sx-rule"><p class="eyebrow">Pause it for</p><div class="btns" id="sci-pause"></div><p class="mut" data-b="pauses"></p></div>
         <div class="sx-rule"><p class="eyebrow">When on battery</p><label class="sw-t"><input type="checkbox" id="sci-bat" aria-label="Pause science when on battery"><span>Pause science</span></label><p class="mut" data-b="bats"></p></div>
         <div class="sx-rule"><p class="eyebrow">Heat limit <b data-b="tempk"></b></p><input type="range" id="sci-temp" min="60" max="95" step="1" value="${s.temp_limit_c || 80}" aria-label="GPU temperature limit in degrees Celsius" style="--c:var(--mint-d)"><p class="mut" data-b="temps">Pauses above this.</p></div>
+      </section>
+      <section class="card mv-net sx-team" aria-label="Team ${s.team == null ? 79 : s.team}">
+        <p class="eyebrow">Team ${s.team == null ? 79 : s.team}</p>
+        <div class="mv-stats">${tile('Place', 'sx-rank')}${tile('Place by recent credit', 'sx-rr')}${tile('Team credit a day', 'sx-tc')}${tile('Credit to the next place', 'sx-gap')}</div>
       </section>
       <section class="card sx-proj" aria-labelledby="sx-proj-h">
         <div class="sx-ch">
@@ -892,16 +932,24 @@
     const t = S.team && S.team.ready ? S.team : null;
     put('sx-rank', t ? '#' + num(t.rank) : '–'); put('sx-rank-d', t ? `of ${num(t.teams)} teams, by total credit` : S.teamErr ? 'the goose pool is not answering' : 'the goose pool has not read it yet');
     put('sx-tc', t ? num(Math.round(t.recent_credit)) : '–'); put('sx-tc-d', t ? 'recent average, the whole team' : '');
+    put('sx-rr', t && t.rank_recent != null ? '#' + num(t.rank_recent) : '–'); put('sx-rr-d', t ? 'by recent average credit' : '');
+    put('sx-gap', t && t.gap_ahead != null ? num(Math.round(t.gap_ahead)) : '–'); put('sx-gap-d', !t ? '' : t.gap_ahead == null ? (t.rank === 1 ? 'first place: no team ahead' : 'not known yet') : 'total credit the team one place up has more');
+    // the GPU effort slider (science.set gpu_pct): never turns science on, never ends a pause
+    const gr = $('#sx-gp'), none = s.client === 'none';
+    if (document.activeElement !== gr || Date.now() - RB.gAt > 2500) gr.value = s.gpu_pct; paintRng(gr); put('sx-gpk', `${+gr.value}%`); gr.setAttribute('aria-valuetext', `${+gr.value} percent of the time`);
+    gr.disabled = none; $$('[data-act="gp-dn"],[data-act="gp-up"]').forEach(x => { x.disabled = none; });
+    put('sx-gpn', none ? 'No BOINC was found on this PC, so there is nothing to turn up or down.' : s.gpu_pct_live === false ? 'Kept, but only the wallet\'s own science client on Windows applies it. Science runs at full speed here.' : 'How much of the time the GPU task runs. 100 is all of it. Never turns science on.');
     put('held', S.bal ? fmt(bal.held_goose) : '…'); put('held-d', 'GOOSE, released after its hold' + (srcWords() ? ' · ' + srcWords() : ''));
     put('drip', S.bal ? fmt(bal.dripping_goose) : '–'); put('drip-d', 'GOOSE, a little more every block');
     // the switch, the pause, battery and heat
     put('sciv', { run: 'On, running now', idle: 'On, no task right now', paused: ('Paused ' + sciUntil(s)).trim(), off: 'Off' }[st]);
     put('scis', { run: 'A science task is on the GPU.', idle: down ? dot(cap(s.boinc)) : 'No science task is on the GPU now.', paused: unsure(s, 'After the pause it stays off until you turn it on.'), off: unsure(s, 'Nothing starts it but you.') }[st]);
     const b = $('#sci-btn'); if (!b.dataset.ready) { b.dataset.ready = '1'; b.disabled = false; }   // the switch wakes up with the first answer
-    b.textContent = st === 'off' ? 'Turn science on' : 'Turn science off'; b.classList.toggle('ink', st !== 'off'); b.classList.toggle('go', st === 'off');
+    b.textContent = st === 'off' ? 'Turn science on' : st === 'paused' ? 'Resume now' : 'Turn science off'; b.classList.toggle('ink', st !== 'off' && st !== 'paused'); b.classList.toggle('go', st === 'off' || st === 'paused');
+    if (st === 'paused') { b.dataset.act = 'sci-pause'; b.dataset.h = '0'; } else { b.dataset.act = 'sci-toggle'; delete b.dataset.h; }
     const pz = $('#sci-pause'), key = st === 'paused' ? 'p' : st === 'off' ? 'o' : 'n';
-    if (pz.dataset.k !== key) { pz.dataset.k = key; pz.innerHTML = key === 'p' ? '<button class="btn sm go" data-act="sci-pause" data-h="0">Resume now</button>' : [['1', '1 h'], ['4', '4 h'], ['t', 'Until tomorrow']].map(([h, t]) => `<button class="btn sm" data-act="sci-pause" data-h="${h}"${key === 'o' ? ' disabled' : ''}>${t}</button>`).join(''); }
-    put('pauses', st === 'paused' ? (sciHeld(s) ? '' : 'When the time is up, science stays off until you turn it on.') : st === 'off' ? 'Science is off. Nothing to pause.' : 'After a pause, science stays off until you turn it on.');
+    if (pz.dataset.k !== key) { pz.dataset.k = key; pz.innerHTML = key === 'p' ? '<button class="btn sm" data-act="sci-toggle">Turn science off</button>' : [['1', '1 h'], ['4', '4 h'], ['t', 'Until tomorrow']].map(([h, t]) => `<button class="btn sm" data-act="sci-pause" data-h="${h}"${key === 'o' ? ' disabled' : ''}>${t}</button>`).join(''); }
+    put('pauses', st === 'paused' ? (sciHeld(s) ? '' : 'When the time is up, science stays off until you turn it on. Resume now starts it again.') : st === 'off' ? 'Science is off. Nothing to pause.' : 'After a pause, science stays off until you turn it on.');
     $('#sci-bat').checked = !!s.pause_on_battery; put('bats', s.on_battery == null ? 'Power state unknown.' : s.on_battery ? 'On battery now.' : 'Plugged in now.');
     const tr = $('#sci-temp'); if (document.activeElement !== tr) tr.value = s.temp_limit_c; const tv = +tr.value; tr.style.setProperty('--p', ((tv - 60) / 35 * 100) + '%'); put('tempk', tv + ' °C');
     const hot = s.temp_c != null && s.temp_c > tv;
@@ -931,6 +979,10 @@
   ACT['sci-pause'] = t => S.sci && sciSet({ pause_hours: t.dataset.h === 't' ? tomorrowHours() : +t.dataset.h }, t);
   CH['sci-bat'] = t => { if (S.sci) sciSet({ pause_on_battery: t.checked }); else t.checked = !t.checked; };
   const sendTemp = debounce(v => sciSet({ temp_limit_c: v }), 350);
+  function setGpu(v) { const s = S.sci; if (!s || s.client === 'none') return; v = Math.max(30, Math.min(100, v | 0)); sciSeq++; RB.gAt = Date.now(); s.gpu_pct = v; sciUpd(); rbPaint(); sendWork(v); }
+  IN['sx-gp'] = t => setGpu(+t.value);
+  ACT['gp-dn'] = () => S.sci && setGpu(S.sci.gpu_pct - 5);
+  ACT['gp-up'] = () => S.sci && setGpu(S.sci.gpu_pct + 5);
   IN['sci-temp'] = t => { if (!S.sci) return; t.style.setProperty('--p', ((+t.value - 60) / 35 * 100) + '%'); put('tempk', t.value + ' °C'); sendTemp(+t.value); S.sci.temp_limit_c = +t.value; sciUpd(); };
   /* the sky watch (sky.js): real are the task's progress (pieces left), whether a task runs, a pause, a finished task */
   const SKY = { canvas: null, scene: null, last: null };
@@ -958,7 +1010,7 @@
   async function pullTeam() {
     const [t, g] = await Promise.allSettled([call('pool.team'), call('pool.science')]);   // neither waits for the other
     if (t.status === 'fulfilled') { S.team = t.value; S.teamErr = false; } else S.teamErr = true;
-    if (g.status === 'fulfilled') { S.gpus = g.value; S.gpusErr = false; } else { S.gpus = null; S.gpusErr = true; }
+    if (g.status === 'fulfilled') { S.gpus = g.value; S.gpusErr = false; } else S.gpusErr = true;   // keep the last good list: a failed refresh does not wipe it
     S.teamAt = Date.now(); sciUpd();
   }
   // "GPUs on team 79" (pool.science): the top 8 by credit an hour, all of them (100 at most) after "See all"
@@ -971,10 +1023,14 @@
       const p = S.gpus, txt = S.gpusErr ? 'The goose pool is not answering.' : !p ? 'The goose pool has not read the numbers yet.' : g ? `No GPUs on team ${S.sci ? S.sci.team : 79} yet.` : p.missing ? 'This goose pool does not list them.' : 'The goose pool has not read the numbers yet.';
       swap(box, `<p class="mut">${txt}</p>`); return;
     }
-    const day = Math.floor(Date.now() / 86400000), seen = t => { if (t == null) return '–'; const d = day - Math.floor(int(t) / 86400); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' d ago'; };
+    const day = Math.floor(Date.now() / 86400000), seen = t => { if (t == null || int(t) <= 0) return '–';   // 0 is the pool's "no time"
+      const d = day - Math.floor(int(t) / 86400); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' d ago'; };
     const all = !!SX.glAll, rows = w.slice(0, all ? w.length : GPU_ROWS), n = Math.max(int(g.count), w.length);
+    const h = $('#sx-gl-h'); if (h) h.textContent = `GPUs on team ${int(g.team) || 79}`;
+    // the list holds 100 at most: say so when the pool counts more
+    const allText = n > w.length ? `See the top ${num(w.length)} of ${num(n)}` : `See all ${num(w.length)}`;
     swap(box, `<div class="sx-gl-h" aria-hidden="true"><span>Credit an hour</span><span>GPU</span><span>Seen</span></div><ol class="sx-gl-l">${rows.map(r => `<li><b>${r.credit_hour == null ? '–' : r.credit_hour >= 100 ? num(r.credit_hour) : (Math.round(r.credit_hour * 10) / 10).toFixed(1)}<span class="vh"> credit an hour</span></b><span class="sx-gl-g">${r.gpu ? esc(r.gpu) : '–'}</span><span class="sx-gl-s">${seen(r.last_seen)}</span></li>`).join('')}</ol>`
-      + (w.length > GPU_ROWS ? `<button class="link sx-gl-more" type="button" data-act="sx-gl-all" aria-expanded="${all}">${all ? 'Show the top ' + GPU_ROWS : 'See all ' + num(n)}</button>` : ''));
+      + (w.length > GPU_ROWS ? `<button class="link sx-gl-more" type="button" data-act="sx-gl-all" aria-expanded="${all}">${all ? 'Show the top ' + GPU_ROWS : allText}</button>` : ''));
   }
   // "Finish setup": the setup steps live in Settings
   ACT['sx-finish'] = () => { SX.goSetup = true; location.hash = 'settings'; };
@@ -1449,12 +1505,12 @@
           <h3><span class="st-h3l" id="st-sec-h">Security <span class="st-h3s">${i.protected ? 'Unlocked' : 'Not protected'}</span></span><span class="st-padwrap">${A.padlock()}</span></h3>
           ${i.protected ? `<div class="st-box"><p class="eyebrow">Lock</p><p class="st-sub">The key file on this PC is sealed with your password. Lock the wallet when you step away: locking stops mining, and the wallet asks for the password again.</p>
             <div class="btns"><button class="btn ink big" type="button" data-act="lock">Lock now</button></div>
-            ${sw('st-idle', `Lock the wallet after ${s.idle_lock_minutes} minutes of no use`, s.idle_lock)}</div>
+            ${sw('st-idle', `Lock the wallet after ${s.idle_lock_minutes} minutes without use`, s.idle_lock)}</div>
             <div class="st-box"><p class="eyebrow">Password</p><p class="st-sub">Change the password that seals the key file on this PC. Your 24 words stay the same.</p>
             <div class="btns"><button class="btn" type="button" data-act="pw-change">Change password</button></div></div>`
           : `<div class="st-box"><p class="eyebrow">Wallet password</p><p class="st-sub">This wallet has no password, so anyone using this PC can send your GOOSE and read your recovery words. Add one to seal the key file.</p>
             <div class="btns"><button class="btn ink" type="button" data-act="pw-change">Add a password</button></div>
-            ${s.idle_lock ? sw('st-idle', `Lock the wallet after ${s.idle_lock_minutes} minutes of no use`, true) : ''}</div>`}
+            ${s.idle_lock ? sw('st-idle', `Lock the wallet after ${s.idle_lock_minutes} minutes without use`, true) : ''}</div>`}
           <div class="st-box"><p class="eyebrow">Quit</p><p class="st-sub">Quitting stops mining, GPU science in BOINC (for every project on this PC) and the wallet’s own node. Nothing keeps running behind your back.</p>
             <div class="btns"><button class="btn" type="button" data-act="quit">Quit wallet</button></div></div>
           <div class="st-box"><p class="eyebrow">Report a bug</p><p class="st-sub">Tell the team what went wrong. It goes to your goose pool.</p>
@@ -1472,7 +1528,7 @@
           <div class="st-cols">
             <section class="st-blk" aria-labelledby="st-fx-h"><h3 id="st-fx-h">Start-up</h3>
               ${sw('st-start', 'Start mining when the wallet opens', s.start_mining)}
-              ${sw('st-mtoast', 'Show a pop-up for each mining payout', s.mining_toasts)}
+              ${sw('st-mtoast', 'Show a message for each payout from mining or the goose pool', s.mining_toasts)}
               ${sw('st-tray', 'Keep running in the tray when I close the window', s.keep_in_tray !== false)}
               ${RM ? '<p class="st-note">This PC asks apps to reduce motion, so the wallet stays still.</p>' : ''}
             </section>
@@ -1654,7 +1710,7 @@
   CH['st-idle'] = t => setSet({ idle_lock: t.checked });
   CH['st-tray'] = t => setSet({ keep_in_tray: t.checked });
   FORMS.proxy = async () => { const m = $('#st-proxy-msg'), v = $('#st-proxy').value.trim(); m.className = 'mut'; m.textContent = 'Saving…';
-    try { S.settings = tidySettings(await call('settings.set', { proxy: v })); setUpd(); m.textContent = S.settings.proxy ? 'Saved. Traffic goes through it.' : 'Saved. No proxy.'; }
+    try { S.settings = tidySettings(await call('settings.set', { proxy: v })); setUpd(); m.textContent = S.settings.proxy ? 'Saved. Traffic goes through it.' : 'Saved. Traffic goes direct.'; }
     catch (e) { m.className = 'mut bad'; m.textContent = e.message; } };
   // update.check is asked once each time Settings opens (the wallet itself allows one look at the log a minute)
   WIRE.settings = came => { if (SX.goSetup) { SX.goSetup = false; requestAnimationFrame(() => { const h = $('#sx-setup-title'); if (h) h.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); }); } if (!NODE.busy && Date.now() - (NODE.at || 0) > 60000) NODE.err = ''; setUpd(); pullSettings(); pullScience();
@@ -2007,7 +2063,7 @@
     $('.rb-pill', bar).hidden = !s || none || !!s.linked || !(son || held) || S.tab === 'science';
   }
   IN['rb-th'] = t => { rbFill(t); setThreads(+t.value); };
-  IN['rb-gpu'] = t => { if (!S.sci) return; const v = Math.max(30, Math.min(100, +t.value | 0)); RB.gAt = Date.now(); S.sci.gpu_pct = v; rbPaint(); sendWork(v); };
+  IN['rb-gpu'] = t => { if (!S.sci) return; const v = Math.max(30, Math.min(100, +t.value | 0)); sciSeq++; RB.gAt = Date.now(); S.sci.gpu_pct = v; rbPaint(); sciUpd(); sendWork(v); };
   // the bar's height, so the toasts, the phone's page and the Mine tab's scene leave room for it
   const rbH = () => { const b = $('#runbar'); return b ? b.offsetHeight : 0; };
   const tbH = () => { const b = $('#tabbar'); return b && b.offsetHeight ? b.offsetHeight : 70; };
@@ -2031,8 +2087,8 @@
       G.on('landed', l => { if (S.mode === 'app') onLanded(l); });
       G.on('refused', r => { if (S.mode === 'app') onRefused(r); });
       G.on('science_move', onMove);
-      // the idle lock locked the wallet: back to the unlock screen
-      G.on('locked', async () => { if (S.mode !== 'app') return; try { S.info = await call('app.info'); } catch (e) {} route(); });
+      // the idle lock locked the wallet: back to the unlock screen, with a toast that says why
+      G.on('locked', async () => { if (S.mode !== 'app') return; try { S.info = await call('app.info'); } catch (e) {} route(); toast('The wallet is locked', `Locked after ${(S.settings && S.settings.idle_lock_minutes) || 15} minutes without use.`, 8000, 'calm', 'idle-locked'); });
     }
     // with the idle lock on, the person's own clicks and keys tell the wallet it is in use (at most twice a minute)
     let touchedAt = 0;
@@ -2060,7 +2116,7 @@
     if (G && G.on) G.on('tray', () => toast('Still running in the tray', 'Mining and science carry on. To stop everything, choose Quit from the goose icon’s menu.', 5000, 'calm', 'tray'));
     if (!G || !G.call) { root.innerHTML = `<div class="gate"><div class="gate-wrap"><div class="gate-art">${A.gateArt()}</div><main class="gate-in"><h1>The wallet is not here.</h1><p class="why">These screens only work inside the Goose3 wallet app. To try them in a browser, open ui/dev/index.html.</p></main></div></div>`; return; }
     try { S.info = await call('app.info'); route(); }
-    catch (e) { root.innerHTML = `<div class="gate"><div class="gate-wrap"><div class="gate-art">${A.gateArt()}</div><main class="gate-in"><h1>The wallet did not answer.</h1><p class="why">${esc(e.message)}</p><div><button class="btn go" data-act="reload">Try again</button></div></main></div></div>`; }
+    catch (e) { root.innerHTML = `<div class="gate"><div class="gate-wrap"><div class="gate-art">${A.gateArt()}</div><main class="gate-in"><h1>The wallet did not answer.</h1><p class="why">${esc(dot(e.message))}</p><div><button class="btn go" data-act="reload">Try again</button></div></main></div></div>`; }
   }
   ACT.reload = () => location.reload();
   boot();

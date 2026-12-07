@@ -13,7 +13,9 @@ checks a snapshot: the bytes of 08 sections 9 and 10 stay each program's own cod
 import hashlib
 import ipaddress
 import json
+import logging
 import os
+import sys
 import threading
 import zlib
 from http.server import ThreadingHTTPServer
@@ -146,6 +148,14 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+    def handle_error(self, request, client_address):
+        """A client that hangs up mid-reply is routine: one debug line, no stack trace. Anything else is unchanged."""
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            logging.getLogger("goose.fetcher").debug("client %s hung up: %s", client_address[0], type(exc).__name__)
+            return
+        super().handle_error(request, client_address)
 
 
 # ------------------------------------------------------------------------------- the sender of a record
