@@ -25,6 +25,12 @@ use goose_rules::params::Params;
 const ANSWER: usize = 16_384;
 const WORK_EVERY: Duration = Duration::from_secs(3);
 const MAX_MINERS: u32 = 64;
+const LOGIN_BY: Duration = Duration::from_secs(30);
+const IDLE_MAX: Duration = Duration::from_secs(600);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 struct Up {
     url: (String, String, u16),
@@ -35,15 +41,25 @@ struct Up {
     lim: NetLimits,
 }
 
+fn call_pool(
+    url: &(String, String, u16),
+    lim: &NetLimits,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let (s, h, p) = url;
+    let (_, r, _) = fetch(s, h, *p, method, path, body.as_ref(), ANSWER, false, lim).map_err(|e| e.to_string())?;
+    if r.get("ok") == Some(&Value::Bool(true)) {
+        Ok(r)
+    } else {
+        Err(r.get("error").and_then(Value::as_str).unwrap_or("no answer").to_string())
+    }
+}
+
 impl Up {
     fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<serde_json::Map<String, Value>, String> {
-        let (s, h, p) = &self.url;
-        let (_, r, _) = fetch(s, h, *p, method, path, body.as_ref(), ANSWER, false, &self.lim).map_err(|e| e.to_string())?;
-        if r.get("ok") == Some(&Value::Bool(true)) {
-            Ok(r)
-        } else {
-            Err(r.get("error").and_then(Value::as_str).unwrap_or("no answer").to_string())
-        }
+        call_pool(&self.url, &self.lim, method, path, body)
     }
 
     fn hello(&mut self) -> Result<String, String> {
@@ -71,8 +87,12 @@ impl Up {
         if self.job.as_ref().is_some_and(|(_, j)| j.job == job) {
             return Ok(());
         }
-        let header = (0..text("header")?.len() / 2)
-            .map(|i| u8::from_str_radix(&text("header").unwrap()[2 * i..2 * i + 2], 16).map_err(|_| "bad header".to_string()))
+        let hx = text("header")?;
+        if !hx.is_ascii() || hx.len() % 2 != 0 {
+            return Err("bad header".into());
+        }
+        let header = (0..hx.len() / 2)
+            .map(|i| u8::from_str_radix(&hx[2 * i..2 * i + 2], 16).map_err(|_| "bad header".to_string()))
             .collect::<Result<Vec<u8>, _>>()?;
         let share_target = id32(r.get("share_target").ok_or("no share_target")?, "share_target").map_err(|e| e.detail)?;
         let height = text("height")?.parse().map_err(|_| "bad height".to_string())?;
@@ -88,11 +108,12 @@ fn serve(mut s: TcpStream, up: Arc<Mutex<Up>>, params: Arc<Params>, k: u32) {
     let mut sent_gen = 0u64;
     let mut logged_in = false;
     let mut chunk = [0u8; 2048];
+    let (born, mut heard) = (Instant::now(), Instant::now());
     let send = |s: &mut TcpStream, line: String| s.write_all(format!("{line}\n").as_bytes()).is_ok();
     loop {
         // a new job for a logged-in miner
         if logged_in {
-            let j = up.lock().unwrap().job.clone();
+            let j = lock(&up).job.clone();
             if let Some((g, j)) = j {
                 if g != sent_gen {
                     match job_object(&params, &j, k) {
@@ -109,9 +130,15 @@ fn serve(mut s: TcpStream, up: Arc<Mutex<Up>>, params: Arc<Params>, k: u32) {
         }
         match s.read(&mut chunk) {
             Ok(0) => return,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Ok(n) => {
+                heard = Instant::now();
+                buf.extend_from_slice(&chunk[..n])
+            }
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
             Err(_) => return,
+        }
+        if (!logged_in && born.elapsed() > LOGIN_BY) || heard.elapsed() > IDLE_MAX {
+            return;
         }
         if buf.len() > LINE_MAX && !buf.contains(&b'\n') {
             return;
@@ -126,8 +153,8 @@ fn serve(mut s: TcpStream, up: Arc<Mutex<Up>>, params: Arc<Params>, k: u32) {
                 Err(m) => error_reply(Value::Null, &m),
                 Ok((id, Request::Keepalived)) => ok_reply(id, "KEEPALIVED"),
                 Ok((id, Request::Login)) => {
-                    let mut u = up.lock().unwrap();
-                    let _ = u.refresh();
+                    let mut u = lock(&up);
+                    let why = u.refresh().err();
                     match (u.session.clone(), u.job.clone()) {
                         (Some(sess), Some((g, j))) => match job_object(&params, &j, k) {
                             Ok(o) => {
@@ -137,19 +164,24 @@ fn serve(mut s: TcpStream, up: Arc<Mutex<Up>>, params: Arc<Params>, k: u32) {
                             }
                             Err(m) => error_reply(id, &m),
                         },
-                        _ => error_reply(id, "the pool has no work now"),
+                        _ => error_reply(id, &why.unwrap_or_else(|| "the pool has no work now".into())),
                     }
                 }
                 Ok((id, Request::Submit { job_id, nonce })) => {
-                    let u = up.lock().unwrap();
-                    let Some(sess) = u.session.clone() else {
-                        let _ = send(&mut s, error_reply(id, "not signed in to the pool"));
-                        continue;
+                    // the pool is called without the lock, so a slow share holds up no other miner
+                    let (sess, url, lim) = {
+                        let u = lock(&up);
+                        (u.session.clone(), u.url.clone(), u.lim.clone())
                     };
-                    let body = json!({"session": sess, "job": job_id, "nonce": pool_nonce(k, nonce).to_string()});
-                    match u.call("POST", "/pool/share", Some(body)) {
-                        Ok(_) => ok_reply(id, "OK"),
-                        Err(e) => error_reply(id, &e),
+                    match sess {
+                        None => error_reply(id, "not signed in to the pool"),
+                        Some(sess) => {
+                            let body = json!({"session": sess, "job": job_id, "nonce": pool_nonce(k, nonce).to_string()});
+                            match call_pool(&url, &lim, "POST", "/pool/share", Some(body)) {
+                                Ok(_) => ok_reply(id, "OK"),
+                                Err(e) => error_reply(id, &e),
+                            }
+                        }
                     }
                 }
             };
@@ -196,8 +228,8 @@ fn run() -> Result<(), String> {
         let up = up.clone();
         std::thread::spawn(move || loop {
             let t = Instant::now();
-            if let Err(e) = up.lock().unwrap().refresh() {
-                eprintln!("goosestratum: the pool gave no work: {e}");
+            if let Err(e) = lock(&up).refresh() {
+eprintln!("goosestratum: the pool gave no work: {e} (if the sign-in has expired, make a new one with the wallet and restart)");
             }
             std::thread::sleep(WORK_EVERY.saturating_sub(t.elapsed()));
         });
@@ -207,13 +239,13 @@ fn run() -> Result<(), String> {
     let live: Arc<Mutex<HashMap<u32, ()>>> = Arc::default();
     for c in l.incoming().flatten() {
         let k = next.fetch_add(1, Ordering::Relaxed) % MAX_MINERS;
-        if live.lock().unwrap().insert(k, ()).is_some() {
+        if lock(&live).insert(k, ()).is_some() {
             continue; // all numbers are in use: refuse this miner
         }
         let (up, params, live) = (up.clone(), params.clone(), live.clone());
         std::thread::spawn(move || {
             serve(c, up, params, k);
-            live.lock().unwrap().remove(&k);
+            lock(&live).remove(&k);
         });
     }
     Ok(())
