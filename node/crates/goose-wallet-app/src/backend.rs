@@ -361,7 +361,7 @@ mod pool_miner_tests {
                               {"height": 9, "time": "x", "addr": a, "effort": -3, "reward": 1.5}]});
         let r = super::pool_extras(&o, None);
         assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null() && r["vault"].is_null());
-        for bad in [json!("<b>v</b>"), json!([1]), json!({"height": 1, "time": 2, "set_aside": -4}), json!({"height": 1, "time": 2, "set_aside": "<i>"}), json!({"height": 1, "time": 2})] {
+        for bad in [json!("<b>v</b>"), json!([1]), json!({"height": 1, "time": 2, "set_aside": -4}), json!({"height": 1, "time": 2, "set_aside": "<i>"}), json!({"height": 1, "time": 2}), json!({"height": 1, "set_aside": 5}), json!({"height": 1, "time": 2, "set_aside": 1.5})] {
             assert!(super::pool_extras(&json!({"vault": bad}), None)["vault"].is_null());
         }
         assert_eq!(r["hours"], json!([{"t": 5, "seconds": 60, "work": 7.0, "blocks": 0, "expected": 0.0}]));
