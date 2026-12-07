@@ -668,31 +668,85 @@ pub fn pool_stats(n: &Arc<Node>) -> W<(u16, Value)> {
     let s = reader
         .read(now, crate::mine::pool::STATS_MINERS)
         .map_err(|e| Refused::new("busy", format!("the pool cannot read its numbers now: {}", e.0), 503))?;
-    let today = now % crate::mine::poolstore::DAY;
+    let v = stats_json(now, &name, &st, &s);
+    if let Some(pool) = n.mining().pool.as_mut() {
+        pool.stats_cache = Some((now, v.clone()));
+    }
+    Ok((200, v))
+}
+
+/// The answer of `GET /pool/stats` from the pool's numbers in memory and in its file.
+///
+/// History (Rust node addition, issue 130): `pool.reward` (the next block, base units) and `pool.miners_part` (the
+/// miners' total in spec 4.1, (r - r/100)/5); `pool.hours` (UTC hours of the last day with shares, oldest first:
+/// `t` the hour's start, `seconds` 3600 or the time so far for the current hour, `work` in hashes, `blocks`,
+/// `expected` the blocks the shares were worth); `pool.luck_24h` (their sums); `pool.recent_blocks` (the newest 10,
+/// `effort` the blocks worth of shares since the block before, so 1.0 is average luck); `pool.paid_today`
+/// (blocks found today and the miners' part of them, base units). Each listed miner has `cut`: the fraction of
+/// `miners_part` it would get if a block were found now. That is an ESTIMATE from the pay window's share counts
+/// (the pool has no core here): it ignores which addresses are new to the chain, and the template in work may
+/// differ. It is null for a miner outside the top MAX_SPLIT of the window.
+pub fn stats_json(
+    now: u64,
+    name: &str,
+    st: &crate::mine::pool::Status,
+    s: &crate::mine::poolstore::StatsRead,
+) -> Value {
+    use crate::mine::poolstore::{DAY, HOUR};
+    let today = now % DAY;
     let day_span = today.max(1) as f64;
-    let week_span = (6 * crate::mine::poolstore::DAY + today).max(1) as f64;
+    let week_span = (6 * DAY + today).max(1) as f64;
     let part = |a: u64, span: f64| ((a as f64 / span).min(1.0) * 10_000.0).round() / 10_000.0;
+    let r4 = |x: f64| (x * 10_000.0).round() / 10_000.0;
     let three = |x: [u64; 3]| json!({"day": x[0], "week": x[1], "all": x[2]});
+    let pay_sum: u64 = st.pay.iter().map(|p| p.1).sum();
     let miners: Vec<Value> = s
         .miners
         .iter()
         .map(|m| {
             let rate = st.rates.binary_search_by(|r| r.0.cmp(&m.addr)).map_or(0, |i| st.rates[i].1.round() as u64);
+            let cut = st
+                .pay
+                .iter()
+                .find(|p| p.0 == m.addr)
+                .map(|p| r4(p.1 as f64 / pay_sum.max(1) as f64));
             json!({"addr": crate::hex(&m.addr), "hashrate": rate, "shares": three(m.shares), "blocks": three(m.blocks),
                    "active_seconds": three(m.active),
                    "uptime": {"day": part(m.active[0], day_span), "week": part(m.active[1], week_span)},
-                   "last_share": m.last})
+                   "last_share": m.last, "cut": cut})
         })
         .collect();
-    let v = json!({"ok": true, "coin": "GOOSE", "name": name, "time": now,
-                   "pool": {"hashrate": st.hashrate.round() as u64, "miners": st.members, "sessions": st.sessions,
-                            "miners_all_time": s.miners_all, "window_shares": st.shares,
-                            "shares": three(s.shares), "blocks": three(s.blocks), "blocks_found": st.blocks_found},
-                   "miners": miners});
-    if let Some(pool) = n.mining().pool.as_mut() {
-        pool.stats_cache = Some((now, v.clone()));
-    }
-    Ok((200, v))
+    let hours: Vec<Value> = s
+        .hours
+        .iter()
+        .map(|h| {
+            let t = h.hour * HOUR;
+            let seconds = if now >= t && now - t < HOUR {
+                (now - t).max(1)
+            } else {
+                HOUR
+            };
+            json!({"t": t, "seconds": seconds, "work": h.work.round(), "blocks": h.blocks, "expected": r4(h.expected)})
+        })
+        .collect();
+    let (lb, le) = s
+        .hours
+        .iter()
+        .fold((0u64, 0.0f64), |a, h| (a.0 + h.blocks, a.1 + h.expected));
+    let recent: Vec<Value> = s
+        .recent
+        .iter()
+        .map(|b| json!({"height": b.height, "time": b.t, "addr": crate::hex(&b.addr), "effort": r4(b.effort), "reward": b.reward}))
+        .collect();
+    let miners_part = (st.reward - st.reward / 100) / 5;
+    json!({"ok": true, "coin": "GOOSE", "name": name, "time": now,
+           "pool": {"hashrate": st.hashrate.round() as u64, "miners": st.members, "sessions": st.sessions,
+                    "miners_all_time": s.miners_all, "window_shares": st.shares,
+                    "shares": three(s.shares), "blocks": three(s.blocks), "blocks_found": st.blocks_found,
+                    "reward": st.reward, "miners_part": miners_part, "hours": hours,
+                    "luck_24h": {"blocks": lb, "expected": r4(le)}, "recent_blocks": recent,
+                    "paid_today": {"blocks": s.today.0, "miners": s.today.2}},
+           "miners": miners})
 }
 
 /// `GET /pool/team` (Rust node addition, read-only): where Kessler@Home team 79 stands (mine/team.rs). The
