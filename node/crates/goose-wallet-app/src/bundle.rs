@@ -140,18 +140,33 @@ fn sha_hex(path: &Path) -> Option<String> {
 /// A program the wallet may run from a system folder: a regular file that `owner` (root: 0) owns and that nobody
 /// else can write (neither group nor others). Whoever could replace such a file could do anything on the PC
 /// already, so running it adds no risk. The owner is a parameter only so that a test can stand in for root.
-/// Symbolic links are followed (a link is judged by what it leads to).
+/// Symbolic links are followed: the file judged, and every folder above it, are the real ones the link leads to.
 #[cfg(unix)]
 fn trusted_as(path: &Path, owner: u32) -> Result<(), String> {
+    trusted_in(path, owner, Path::new("/"))
+}
+
+/// `trusted_as`, with the folders above the file checked up to `top` (a test stands in for `/` with its own folder).
+/// Whoever can write any folder on the way can swap the file (or a link in the way) between the check and the start.
+#[cfg(unix)]
+fn trusted_in(path: &Path, owner: u32, top: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
-    let m = std::fs::metadata(path).map_err(|_| format!("{} cannot be read", path.display()))?;
-    // the folder too: whoever can change it can swap the file (a test stands in for root only by `owner`)
-    let parent_ok = path.parent().and_then(|d| std::fs::metadata(d).ok()).is_some_and(|d| d.uid() == owner && d.mode() & 0o022 == 0);
-    if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 || !parent_ok {
-        return Err(format!(
+    let refuse = || {
+        format!(
             "{} is not a program this wallet will run (it must be a plain file owned by root that nobody else can change)",
             path.display()
-        ));
+        )
+    };
+    let real = std::fs::canonicalize(path).map_err(|_| format!("{} cannot be read", path.display()))?;
+    let m = std::fs::metadata(&real).map_err(|_| format!("{} cannot be read", path.display()))?;
+    if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 {
+        return Err(refuse());
+    }
+    for d in real.ancestors().skip(1).take_while(|d| d.starts_with(top)) {
+        match std::fs::metadata(d) {
+            Ok(d) if d.uid() == owner && d.mode() & 0o022 == 0 => {}
+            _ => return Err(refuse()),
+        }
     }
     Ok(())
 }
@@ -181,6 +196,18 @@ const DISTRO_CLIENTS: [&str; 2] = ["/usr/bin/boinc", "/usr/bin/boinc_client"];
 /// util-linux's `setpriv` (in `/usr/bin` or `/usr/sbin`, merged `/usr` or not).
 #[cfg(target_os = "linux")]
 const SETPRIV: [&str; 4] = ["/usr/bin/setpriv", "/usr/sbin/setpriv", "/bin/setpriv", "/sbin/setpriv"];
+
+/// Whether this `setpriv` can set the parent-death signal (util-linux before 2.33 cannot: the client would end at
+/// once and the screen would blame its port). Without it the wallet has no client of its own and falls back.
+#[cfg(target_os = "linux")]
+fn has_pdeathsig(setpriv: &Path) -> bool {
+    Command::new(setpriv)
+        .arg("--help")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--pdeathsig"))
+}
 
 /// Under WSL the Windows driver's CUDA library lives here. It is in the loader's cache under `libcuda.so.1`, but
 /// BOINC looks its GPUs up by opening `libcuda.so`, which the cache does not list: with the folder in the client's
@@ -230,10 +257,13 @@ impl Bundle {
 
     #[cfg(target_os = "linux")]
     fn find_here() -> Option<Bundle> {
-        let guard = first_trusted(&SETPRIV)?;
+        let guard = first_trusted(&SETPRIV).filter(|g| has_pdeathsig(g))?;
         // a client that is there but not trusted is still the client (its start refuses it with words)
         let boinc = first_trusted(&DISTRO_CLIENTS)?;
         let boinccmd = boinc.with_file_name("boinccmd");
+        // run (and check) the real files, not links to them: nothing in between can be swapped after the check
+        let real = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
+        let (guard, boinc) = (real(guard), real(boinc));
         Some(Bundle { boinc, boinccmd, data: data_dir()?, check: true, guard: Some(guard) })
     }
 
@@ -320,6 +350,8 @@ impl Bundle {
             .stderr(Stdio::null());
         #[cfg(target_os = "linux")]
         if self.guard.is_some() {
+            // its own process group, so that a kill reaches the science apps it started too (see `Proc::kill`)
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
             if let Some(v) = with_wsl_libs(std::env::var_os("LD_LIBRARY_PATH"), Path::new(WSL_LIBS).join("libcuda.so").is_file()) {
                 cmd.env("LD_LIBRARY_PATH", v);
             }
@@ -392,7 +424,23 @@ impl Proc {
         self.running().then(|| self.child.id())
     }
 
+    /// Ends the client at once. Linux: its whole process group goes with it (its science apps too), through the
+    /// system's `kill` when that is a trusted program; if it is not, the client alone ends and its apps follow
+    /// when they find it gone (BOINC's apps stop within about 30 seconds of losing their client, as they do after
+    /// a `kill -9` of the wallet, which no code of the wallet's can catch).
     pub fn kill(&mut self) {
+        #[cfg(target_os = "linux")]
+        if self.tied && self.child.id() > 1 {
+            if let Some(k) = first_trusted(&["/usr/bin/kill", "/bin/kill"]).filter(|k| trusted(k).is_ok()) {
+                let _ = Command::new(k)
+                    .args(["-KILL", "--"])
+                    .arg(format!("-{}", self.child.id()))
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -590,25 +638,40 @@ mod tests {
         let me = std::fs::metadata(&f).unwrap().uid();
         let mode = |m: u32| std::fs::set_permissions(&f, std::fs::Permissions::from_mode(m)).unwrap();
         mode(0o755);
-        assert!(trusted_as(&f, me).is_ok());
+        assert!(trusted_in(&f, me, &dir).is_ok());
         mode(0o700);
-        assert!(trusted_as(&f, me).is_ok());
-        assert!(trusted_as(&f, me + 1).unwrap_err().contains("owned by root"), "another owner");
+        assert!(trusted_in(&f, me, &dir).is_ok());
+        assert!(trusted_in(&f, me + 1, &dir).unwrap_err().contains("owned by root"), "another owner");
         for bad in [0o775, 0o757, 0o777, 0o666, 0o620] {
             mode(bad);
-            assert!(trusted_as(&f, me).is_err(), "mode {bad:o}");
+            assert!(trusted_in(&f, me, &dir).is_err(), "mode {bad:o}");
         }
         mode(0o755);
         let link = dir.join("link");
         std::os::unix::fs::symlink(&f, &link).unwrap();
-        assert!(trusted_as(&link, me).is_ok(), "a link is judged by its target");
+        assert!(trusted_in(&link, me, &dir).is_ok(), "a link is judged by its target");
         mode(0o777);
-        assert!(trusted_as(&link, me).is_err(), "also through a link");
-        assert!(trusted_as(&dir, me).is_err(), "a folder is not a program");
-        assert!(trusted_as(&dir.join("none"), me).unwrap_err().contains("cannot be read"));
+        assert!(trusted_in(&link, me, &dir).is_err(), "also through a link");
+        assert!(trusted_in(&dir, me, &dir).is_err(), "a folder is not a program");
+        assert!(trusted_in(&dir.join("none"), me, &dir).unwrap_err().contains("cannot be read"));
+        // a link to a file in a folder others can write is refused, though the link's own folder is fine
+        mode(0o755);
+        let open = dir.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let inner = open.join("boinc");
+        std::fs::write(&inner, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let via = dir.join("via");
+        std::os::unix::fs::symlink(&inner, &via).unwrap();
+        assert!(trusted_in(&inner, me, &dir).is_err(), "a folder others can write");
+        assert!(trusted_in(&via, me, &dir).is_err(), "also through a link");
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(trusted_in(&via, me, &dir).is_ok());
         // this test is not root: the real check refuses a file of its own
         mode(0o755);
-        assert_eq!(trusted(&f).is_ok(), me == 0);
+        assert_eq!(trusted_in(&f, 0, &dir).is_ok(), me == 0);
+        assert!(trusted(&f).is_err(), "no file of a test folder is run: a folder above it is writable by others");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
