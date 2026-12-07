@@ -921,6 +921,80 @@ fn a_bug_report_without_a_goose_pool_says_so() {
 }
 
 #[test]
+fn a_key_file_copy_is_saved_and_opens_a_wallet_on_another_pc() {
+    let root = std::env::temp_dir().join(format!("goose-app-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (here, there, copies) = (root.join("here"), root.join("there"), root.join("docs"));
+    std::fs::create_dir_all(&copies).unwrap();
+    let err = |r: Value| r["error"].as_str().unwrap_or("").to_string();
+    let a = mini(&here);
+    a.set_copy_dir(copies.clone());
+    assert!(err(a.call("wallet.backup", &json!({}))).contains("no wallet"));
+    // a wallet without a password is never copied
+    let made = a.call("wallet.create", &json!({"password": null}));
+    assert!(err(a.call("wallet.backup", &json!({}))).contains("password first"));
+    a.close();
+    drop(a);
+    let _ = std::fs::remove_dir_all(&here);
+    let a = mini(&here);
+    a.set_copy_dir(copies.clone());
+    let made2 = a.call("wallet.create", &json!({"password": "copy pw"}));
+    assert_ne!(made["address"], made2["address"]);
+    let c1 = a.call("wallet.backup", &json!({}));
+    let c2 = a.call("wallet.backup", &json!({}));
+    let (p1, p2) = (c1["path"].as_str().unwrap().to_string(), c2["path"].as_str().unwrap().to_string());
+    assert!(p1.starts_with(copies.to_str().unwrap()) && p1 != p2, "{c1} {c2}");
+    // the copy is the sealed file as it is: no secret in it, and the same bytes as the wallet's own
+    let copy = std::fs::read_to_string(&p1).unwrap();
+    assert_eq!(copy, std::fs::read_to_string(here.join("wallet.key")).unwrap());
+    assert!(!copy.contains(&made2["words"].as_str().unwrap()[..10]));
+    a.call("wallet.lock", &json!({}));
+    assert!(err(a.call("wallet.backup", &json!({}))).contains("locked"));
+    a.close();
+
+    // on another PC: the copy opens with its password and is for this network
+    let b = mini(&there);
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": "wrong"}))).contains("wrong password"));
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": null}))).contains("copy's password"));
+    assert!(err(b.call("wallet.import", &json!({"text": "{}", "password": "copy pw"}))).contains("key file"));
+    let rehearsal = goose_wallet::keyfile::seal(&goose_wallet::keys::Keys::from_secret(&[5u8; 32]), "goosecoin-3-rehearsal", Some(b"copy pw")).unwrap();
+    assert!(err(b.call("wallet.import", &json!({"text": rehearsal, "password": "copy pw"}))).contains("this wallet runs"));
+    // a copy without a password is never kept, typed password or not
+    let open_copy = goose_wallet::keyfile::seal(&goose_wallet::keys::Keys::from_secret(&[5u8; 32]), "goosecoin-3-test", None).unwrap();
+    for pw in [json!(null), json!("typed anyway")] {
+        assert!(err(b.call("wallet.import", &json!({"text": open_copy, "password": pw}))).contains("24 words"));
+    }
+    assert!(err(b.call("wallet.import", &json!({"text": " ".repeat(65 * 1024), "password": "copy pw"}))).contains("too big"));
+    assert!(!there.join("wallet.key").exists(), "a refused copy leaves no key file");
+    let r = b.call("wallet.import", &json!({"text": copy, "password": "copy pw"}));
+    assert_eq!(r["address"], made2["address"], "{r}");
+    assert_eq!(b.call("app.info", &json!({}))["wallet"], "open");
+    assert_eq!(b.call("wallet.words", &json!({"password": "copy pw"}))["words"], made2["words"]);
+    // the kept file is sealed afresh: the same key, not the copy's bytes
+    let kept = std::fs::read_to_string(there.join("wallet.key")).unwrap();
+    assert_ne!(kept, copy);
+    assert_eq!(goose_wallet::keyfile::read_head(&kept).unwrap().addr, made2["address"].as_str().unwrap());
+    // never over a wallet that is there
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": "copy pw"}))).contains("already"));
+    b.close();
+
+    // a wallet with a passphrase: the copy keeps the words' bytes, and the words come back the same
+    let (p3, q3) = (root.join("pp-here"), root.join("pp-there"));
+    let c = mini(&p3);
+    c.set_copy_dir(copies.clone());
+    let made3 = c.call("wallet.create", &json!({"password": "pp pw", "passphrase": "extra words"}));
+    let saved = std::fs::read_to_string(c.call("wallet.backup", &json!({}))["path"].as_str().unwrap()).unwrap();
+    c.close();
+    let d = mini(&q3);
+    let r = d.call("wallet.import", &json!({"text": saved, "password": "pp pw"}));
+    assert_eq!(r["address"], made3["address"], "{r}");
+    let shown = d.call("wallet.words", &json!({"password": "pp pw"}));
+    assert_eq!((shown["passphrase"].as_bool(), &shown["words"]), (Some(true), &made3["words"]));
+    d.close();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_forgotten_password_comes_back_with_the_words_and_a_password_can_change() {
     let dir = std::env::temp_dir().join(format!("goose-app-rekey-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
