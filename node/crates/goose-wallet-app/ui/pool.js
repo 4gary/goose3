@@ -60,7 +60,7 @@ const GOOSE_POOL = (() => {
     const on = sci && sci.gpu === 'on', gpuWord = !sci ? '–' : sci.gpu === 'on' ? 'On' : sci.gpu === 'paused' ? 'Paused' : 'Off';
     set('#pSciStrip', (t && t.ready ? st('TEAM PLACE', '#' + x.num(t.rank), `of ${x.num(t.teams)} teams`) + st('TEAM CREDIT', big(t.credit), 'all time') + st('LATELY', big(t.recent_credit), `credit a day · #${x.num(t.rank_recent)} by pace`)
       : st('TEAM PLACE', '–', 'not read yet') + st('TEAM CREDIT', '–', 'all time') + st('LATELY', '–', 'credit a day')) + soon('TASKS / HOUR', 'whole team')
-      + st('YOUR GPU', prog != null ? pct(prog) : '–', run ? 'task done' : 'no task now', 'sci') + st('SCIENCE', gpuWord, on ? `GPU ${x.num(sci.gpu_pct)}%` : 'on this PC', 'sci') + soon('GPU WORKERS', 'online now') + soon('VAULT PAID', 'GOOSE today'));
+      + st('YOUR GPU', prog != null ? pct(prog) : '–', run ? 'task done' : 'no task now', 'sci') + st('SCIENCE', gpuWord, on ? `GPU ${x.num(sci.gpu_pct)}%` : 'on this PC', 'sci') + soon('GPU WORKERS', 'online now') + vault(s));
     set('#pTeam', teamCard(t));
     set('#pGpu', `<div class="k">YOUR GPU NOW</div><div class="gn"><div><b>${run ? 'A Kessler task is running' : gpuWord === 'On' ? 'Waiting for a Kessler task' : 'GPU science is ' + gpuWord.toLowerCase() + ' on this PC'}</b><span class="sd">${sci && sci.temp_c != null ? x.num(sci.temp_c) + ' °C · ' : ''}${x.esc(sci && sci.note && sci.note !== sci.link_note ? sci.note : 'Science runs only while you keep it on.')}</span></div>${prog != null ? `<div class="pm g"><i style="width:${pct(prog)}"></i></div>` : ''}<div class="sd"><a class="link" href="#science">Science tab</a>: the switch, the pause and the GPU dial live there.</div></div>`);
     const bl = s && Array.isArray(s.recent_blocks) ? s.recent_blocks.slice(0, 10) : [];
@@ -74,6 +74,8 @@ const GOOSE_POOL = (() => {
   function luck(s) { const l = s.luck_24h; return l && typeof l.expected === 'number' && l.expected >= 0.5 ? Math.round(l.blocks / l.expected * 100) + '%' : '–'; }
   // PAID TODAY: what the pool's blocks of this UTC day paid to miners; "0" when it answers and none were found
   function paid(s) { const p = s.paid_today, x = P.x; return st('PAID TODAY', p ? (p.miners > 0 ? x.goose(p.miners) : '0') : '–', 'GOOSE to miners' + (p && p.blocks > 0 ? ` · ${x.num(p.blocks)} block${p.blocks === 1 ? '' : 's'}` : '')); }
+  // VAULT PAID: what the pool's last payout day set aside for the science vault; a dash when the pool does not say
+  function vault(s) { const v = s && s.vault; return st('VAULT PAID', v ? (v.set_aside > 0 ? P.x.goose(v.set_aside) : '0') : '–', v && v.set_aside === 0 ? 'nothing set aside at the last payout day' : 'GOOSE set aside at the last payout day', 'sci'); }
   // one pool block: its height, who found it, its effort (1 is the work expected: under 100% is lucky) and when
   function blockRow(b) {
     const x = P.x, e = typeof b.effort === 'number' ? Math.round(b.effort * 100) : null, a = String(b.address || '');
