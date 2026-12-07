@@ -211,6 +211,9 @@ pub const ON_ITS_WAY_MAX: usize = 16;
 pub const POOL_LIST_MAX: usize = 200;
 /// `pool.team` hands on this many of the newest daily samples.
 pub const POOL_DAYS_MAX: usize = 60;
+/// `pool.stats` hands on this many hourly rows (newest last) and this many recent pool blocks (newest first).
+pub const POOL_HOURS_MAX: usize = 25;
+pub const POOL_BLOCKS_MAX: usize = 10;
 /// A whole number from a pool's answer, no larger than a screen can show exactly; anything else reads 0.
 fn count(v: &Value) -> u64 {
     v.as_u64().unwrap_or(0).min((1 << 53) - 1)
@@ -231,7 +234,58 @@ fn pool_miner(m: &Value, mine: Option<&str>) -> Option<Value> {
         "blocks": three(&m["blocks"]), "uptime": {"day": part(&m["uptime"]["day"]), "week": part(&m["uptime"]["week"])},
         "last_share": count(&m["last_share"]),
         // hashes a second over the last minutes; null when an older pool does not send it
-        "hashrate": m["hashrate"].as_f64().filter(|x| x.is_finite() && *x >= 0.0)}))
+        "hashrate": m["hashrate"].as_f64().filter(|x| x.is_finite() && *x >= 0.0),
+        // the part of the next block this miner would get, 0 to 1 (an estimate); null when not sent or out of range
+        "cut": m["cut"].as_f64().filter(|x| (0.0..=1.0).contains(x))}))
+}
+
+/// A finite, not negative, believable number from a pool's answer (a count of hashes or blocks that may be a fraction).
+fn amount(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|x| x.is_finite() && (0.0..=9.0e15).contains(x))
+}
+
+/// A whole number that is really there (not 0 for missing).
+fn whole(v: &Value) -> Option<u64> {
+    v.as_u64().map(|n| n.min((1 << 53) - 1))
+}
+
+/// The pool's hour-by-hour history, newest last: rows with no hour, no span or no work are left out.
+fn pool_hours(v: &Value) -> Vec<Value> {
+    let rows: Vec<Value> = v
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|h| {
+                    let (t, seconds) = (whole(&h["t"]).filter(|t| *t > 0)?, whole(&h["seconds"]).filter(|s| (1..=3600).contains(s))?);
+                    Some(json!({"t": t, "seconds": seconds, "work": amount(&h["work"])?, "blocks": count(&h["blocks"]), "expected": amount(&h["expected"]).unwrap_or(0.0)}))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    rows[rows.len().saturating_sub(POOL_HOURS_MAX)..].to_vec()
+}
+
+/// The newest blocks of the pool, newest first: a block with no address that reads or no height is left out.
+fn pool_blocks(v: &Value, mine: Option<&str>) -> Vec<Value> {
+    let one = |b: &Value| {
+        let a: goose_rules::hash::Addr = goose_rules::codec::from_hex(b["addr"].as_str()?).ok()?.try_into().ok()?;
+        let address = goose_wallet::addr::encode(&a);
+        let height = whole(&b["height"]).filter(|h| *h > 0)?;
+        Some(json!({"height": height, "time": count(&b["time"]), "you": mine == Some(address.as_str()), "address": address,
+            "effort": amount(&b["effort"]), "reward": whole(&b["reward"])}))
+    };
+    v.as_array().map(|a| a.iter().filter_map(one).take(POOL_BLOCKS_MAX).collect()).unwrap_or_default()
+}
+
+/// What the pool says about the next block, its luck and what it paid today, as numbers only; every part is
+/// null (or empty) when an older pool does not send it.
+fn pool_extras(p: &Value, mine: Option<&str>) -> Value {
+    let luck = &p["luck_24h"];
+    let paid = &p["paid_today"];
+    json!({"reward": whole(&p["reward"]), "miners_part": whole(&p["miners_part"]), "hours": pool_hours(&p["hours"]),
+        "luck_24h": luck.is_object().then(|| json!({"blocks": count(&luck["blocks"]), "expected": amount(&luck["expected"]).unwrap_or(0.0)})),
+        "recent_blocks": pool_blocks(&p["recent_blocks"], mine),
+        "paid_today": paid.is_object().then(|| json!({"blocks": count(&paid["blocks"]), "miners": count(&paid["miners"])}))})
 }
 
 #[cfg(test)]
@@ -247,6 +301,64 @@ mod pool_miner_tests {
         for bad in [json!({"addr": addr}), json!({"addr": addr, "hashrate": null}), json!({"addr": addr, "hashrate": "fast"}), json!({"addr": addr, "hashrate": -1})] {
             assert!(pool_miner(&bad, None).unwrap()["hashrate"].is_null(), "{bad}");
         }
+    }
+
+    fn addr() -> String {
+        "00".repeat(std::mem::size_of::<goose_rules::hash::Addr>())
+    }
+
+    #[test]
+    fn a_miners_cut_is_a_fraction_or_null() {
+        let a = addr();
+        assert_eq!(pool_miner(&json!({"addr": a, "cut": 0.25}), None).unwrap()["cut"], json!(0.25));
+        for bad in [json!({"addr": a}), json!({"addr": a, "cut": null}), json!({"addr": a, "cut": "half"}), json!({"addr": a, "cut": -0.1}), json!({"addr": a, "cut": 1.5})] {
+            assert!(pool_miner(&bad, None).unwrap()["cut"].is_null(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_pools_history_passes_through_as_numbers() {
+        let a = addr();
+        let hours: Vec<_> = (0..30).map(|i| json!({"t": 1_700_000_000u64 + i * 3600, "seconds": 3600, "work": 5.0e6, "blocks": 1, "expected": 0.5})).collect();
+        let blocks: Vec<_> = (1..=12).map(|h| json!({"height": h, "time": 1_700_000_000u64, "addr": a, "effort": 0.8, "reward": 220_000_000u64})).collect();
+        let o = json!({"reward": 220_000_000u64, "miners_part": 43_560_000u64, "hours": hours, "luck_24h": {"blocks": 3, "expected": 2.5},
+            "recent_blocks": blocks, "paid_today": {"blocks": 2, "miners": 87_120_000u64}});
+        let me = goose_wallet::addr::encode(&goose_rules::codec::from_hex(&a).unwrap().try_into().unwrap());
+        let r = super::pool_extras(&o, Some(me.as_str()));
+        assert_eq!((r["reward"].clone(), r["miners_part"].clone()), (json!(220_000_000u64), json!(43_560_000u64)));
+        assert_eq!(r["hours"].as_array().unwrap().len(), 25);
+        assert_eq!(r["hours"][24]["t"], json!(1_700_000_000u64 + 29 * 3600), "the newest 25 stay, newest last");
+        assert_eq!(r["luck_24h"], json!({"blocks": 3, "expected": 2.5}));
+        assert_eq!(r["recent_blocks"].as_array().unwrap().len(), 10);
+        assert_eq!(r["recent_blocks"][0]["height"], json!(1));
+        assert_eq!(r["recent_blocks"][0]["you"], json!(true));
+        assert!(r["recent_blocks"][0]["address"].as_str().unwrap().starts_with("goose1"));
+        assert_eq!(r["paid_today"], json!({"blocks": 2, "miners": 87_120_000u64}));
+    }
+
+    #[test]
+    fn an_older_pool_gives_nulls_and_empty_lists() {
+        let r = super::pool_extras(&json!({"hashrate": 5}), None);
+        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null());
+        assert_eq!((r["hours"].clone(), r["recent_blocks"].clone()), (json!([]), json!([])));
+    }
+
+    #[test]
+    fn hostile_history_is_dropped_never_passed_on() {
+        let a = addr();
+        let o = json!({"reward": "lots", "miners_part": -5, "luck_24h": "<b>luck</b>", "paid_today": [1],
+            "hours": [{"t": "now", "seconds": 3600, "work": 1.0}, {"t": 5, "seconds": 0, "work": 1.0}, {"t": 5, "seconds": 99999, "work": 1.0},
+                      {"t": 5, "seconds": 60, "work": -1.0}, {"t": 5, "seconds": 60, "work": 1.0e300}, "x", null,
+                      {"t": 5, "seconds": 60, "work": 7.0, "blocks": "many", "expected": "<i>"}],
+            "recent_blocks": [{"height": 1, "addr": "<script>", "effort": 1.0}, {"height": 0, "addr": a}, {"addr": a}, 7,
+                              {"height": 9, "time": "x", "addr": a, "effort": -3, "reward": 1.5}]});
+        let r = super::pool_extras(&o, None);
+        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null());
+        assert_eq!(r["hours"], json!([{"t": 5, "seconds": 60, "work": 7.0, "blocks": 0, "expected": 0.0}]));
+        assert_eq!(r["recent_blocks"].as_array().unwrap().len(), 1);
+        let b = &r["recent_blocks"][0];
+        assert_eq!((b["height"].clone(), b["time"].clone(), b["effort"].clone(), b["reward"].clone()), (json!(9), json!(0), json!(null), json!(null)));
+        assert!(!r.to_string().contains('<'));
     }
 }
 
@@ -1332,10 +1444,14 @@ impl Backend {
             .map(|a| a.filter(|(i, m)| *i < POOL_LIST_MAX || m["you"] == json!(true)).map(|(_, m)| m).collect())
             .unwrap_or_default();
         let p = &o["pool"];
-        Ok(json!({"time": count(&o["time"]), "hashrate": count(&p["hashrate"]), "miners": count(&p["miners"]),
+        let mut out = json!({"time": count(&o["time"]), "hashrate": count(&p["hashrate"]), "miners": count(&p["miners"]),
             "sessions": count(&p["sessions"]), "miners_all_time": count(&p["miners_all_time"]),
             "window_shares": count(&p["window_shares"]), "blocks_found": count(&p["blocks_found"]),
-            "shares": three(&p["shares"]), "blocks": three(&p["blocks"]), "list": list}))
+            "shares": three(&p["shares"]), "blocks": three(&p["blocks"]), "list": list});
+        if let (Some(out), Some(extra)) = (out.as_object_mut(), pool_extras(p, mine.as_deref()).as_object()) {
+            out.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        Ok(out)
     }
 
     /// `pool.team`: the pool's `GET /pool/team` (where Kessler@Home team 79 stands), as numbers only. A pool
