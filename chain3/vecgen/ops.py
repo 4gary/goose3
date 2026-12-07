@@ -80,7 +80,7 @@ def op_pow(c, i):
     p = c.params(i["net"])
     hb = b(i["header"])
     h = pow_hash(p, hb, int(i["height"]) if "height" in i else None)
-    return {"pow_hash": hx(h), "meets": meets_target(h, b(i["target"]))}
+    return {"pow_hash": hx(h), "meets": meets_target(h, b(i["target"]), p.HEADER_FORMAT)}
 
 
 def op_next_target(c, i):
@@ -118,12 +118,18 @@ HEADER_FIELDS = ("version", "height", "prev", "time", "target", "miner", "body_r
 
 
 def op_header(c, i):
+    """`net_id` reads the bytes as a format-1 header; `net` (a network name) in the format of that network."""
     raw = b(i["bytes"])
+    if "net" in i:
+        p = c.params(i["net"])
+        net_id, fmt_ = p.NET_ID, p.HEADER_FORMAT
+    else:
+        net_id, fmt_ = i["net_id"], 1
     try:
-        h = codec.decode_header(raw)
+        h = codec.decode_header(raw, fmt_)
     except CodecError:
         return {"ok": False}
-    out = {"ok": True, "block_id": hx(H(i["net_id"], "block", raw))}
+    out = {"ok": True, "block_id": hx(H(net_id, "block", raw))}
     for f in HEADER_FIELDS:
         v = getattr(h, f)
         out[f] = hx(v) if isinstance(v, bytes) else n(v)
@@ -255,7 +261,8 @@ def op_user_hash(c, i):
 
 def offer(p, state, headers, blk, parent="known"):
     """The verdict on one offered block, as the "out" of a block vector."""
-    bid = hx(p.H("block", blk[:194])) if len(blk) >= 194 else None
+    hl = p.HEADER_LEN
+    bid = hx(p.H("block", blk[:hl])) if len(blk) >= hl else None
     try:
         ns, hdr, _ = apply_block_ex(p, None if parent == "pending" else state, headers, blk,
                                     parent_invalid=(parent == "invalid"))
@@ -264,8 +271,8 @@ def offer(p, state, headers, blk, parent="known"):
         if e.code == "E_STATE_ROOT":
             # the root the header should have carried: the state root after the block's own transition
             from goose3.chain import compute_next_state
-            hdr = codec.decode_header(blk[:194])
-            body = codec.frame_body(p, hdr.version, blk[194:])
+            hdr = codec.decode_header(blk[:hl], p.HEADER_FORMAT)
+            body = codec.frame_body(p, hdr.version, blk[hl:])
             out["expected_root"] = hx(state_root_naive(p, compute_next_state(p, state, hdr, body)))
     except UnknownParent:
         out = {"verdict": "unknown_parent"}

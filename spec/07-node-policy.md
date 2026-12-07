@@ -253,7 +253,8 @@ A block producer (a solo node or the pool) MUST build blocks that every node acc
 ## 6. Pool mode
 
 - A pool gives each miner its own `extranonce`, so that one miner's work cannot be handed in by
-  another. Miners change only `nonce`.
+  another. Miners change only `nonce` (8 bytes at byte 186 in header format 1, 4 bytes at byte 39 in
+  format 2, 01 §5).
 - The pool's choice of split members and weights is pool policy. The chain only limits their
   number and form (01 §6.1).
 - A pool no longer reports credit or labels for its members; the chain takes both from

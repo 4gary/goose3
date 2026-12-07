@@ -111,32 +111,39 @@ def forge(S, body=None, patch=None, raw_body=None, remine=True, root=None, at=No
     else:
         hdr = Header(version=S.p.version_at(h + 1), height=h + 1, prev=hd.tip_id, time=hd.tip_time + S.p.BLOCK_TIME,
                      target=hd.next_target().to_bytes(32, "big"), miner=miner,
-                     body_root=bytes(32) if root is None else root, state_root=bytes(32))
+                     body_root=bytes(32) if root is None else root, state_root=bytes(32), fmt=S.p.HEADER_FORMAT)
         blk = mine(S.p, hdr).encode() + raw_body
     if patch:
-        hdr = codec.decode_header(blk[:194]).with_(**patch)
+        hl = S.p.HEADER_LEN
+        hdr = codec.decode_header(blk[:hl], S.p.HEADER_FORMAT).with_(**patch)
         if remine and S.p.START_TARGET >> 6 <= hdr.target_int <= S.p.POW_LIMIT:
             hdr = mine(S.p, hdr)
-        blk = hdr.encode() + blk[194:]
+        blk = hdr.encode() + blk[hl:]
     return blk
 
 
 def unmined(S, blk, nonce=None):
     """The same block with a nonce for which the work check fails (E_POW)."""
-    hdr = codec.decode_header(blk[:194])
+    hl, f = S.p.HEADER_LEN, S.p.HEADER_FORMAT
+    hdr = codec.decode_header(blk[:hl], f)
     t = hdr.target_int
     pre = S.p.prefix("pow-test")
-    base = hdr.encode()[:186]
+    at, size = codec.nonce_span(f)
+    enc = hdr.encode()
+    head, tail = enc[:at], enc[at + size:]
     import struct
+    pack = struct.Struct("<I" if size == 4 else "<Q").pack
+    order = "little" if f == 2 else "big"
     nn = hdr.nonce if nonce is None else nonce
-    while int.from_bytes(hashlib.sha3_256(pre + base + struct.pack("<Q", nn)).digest(), "big") <= t:
+    while int.from_bytes(hashlib.sha3_256(pre + head + pack(nn) + tail).digest(), order) <= t:
         nn += 1
-    return hdr.with_(nonce=nn).encode() + blk[194:]
+    return hdr.with_(nonce=nn).encode() + blk[hl:]
 
 
 def reseal(S, blk, at=None, **patch):
     """`blk` with its header fields patched and mined again."""
-    hdr = codec.decode_header(blk[:194]).with_(**patch)
+    hl = S.p.HEADER_LEN
+    hdr = codec.decode_header(blk[:hl], S.p.HEADER_FORMAT).with_(**patch)
     if S.p.START_TARGET >> 6 <= hdr.target_int <= S.p.POW_LIMIT:
         hdr = mine(S.p, hdr)
-    return hdr.encode() + blk[194:]
+    return hdr.encode() + blk[hl:]

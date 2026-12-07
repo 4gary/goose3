@@ -8,7 +8,7 @@ import os
 import struct
 import threading
 
-from .params import POW_RANDOMX, POW_TEST
+from .params import HEADER_XMRIG, POW_RANDOMX, POW_TEST
 
 
 def epoch_key(params, height):
@@ -17,7 +17,8 @@ def epoch_key(params, height):
 
 
 def pow_hash(params, header_bytes, height=None):
-    """The 32-byte proof-of-work hash of a header (194 bytes). `height` is only needed for
+    """The 32-byte proof-of-work hash of a header (194 or 190 bytes; the height is at byte 2 in both
+    formats). `height` is only needed for
     RandomX when it should not be read from the header."""
     if params.POW_ALGO == POW_TEST:
         return params.H("pow-test", header_bytes)
@@ -28,9 +29,11 @@ def pow_hash(params, header_bytes, height=None):
     raise ValueError("unknown POW_ALGO")
 
 
-def meets_target(hash32, target32):
-    """be(pow_hash) <= be(target)"""
-    return int.from_bytes(hash32, "big") <= int.from_bytes(target32, "big")
+def meets_target(hash32, target32, fmt=1):
+    """04 §1: be(pow_hash) <= be(target) in header format 1; le(pow_hash) <= be(target) in format 2 (the
+    Monero rule: the hash is a little-endian number, so its last 8 bytes are its top 64 bits)."""
+    order = "little" if fmt == HEADER_XMRIG else "big"
+    return int.from_bytes(hash32, order) <= int.from_bytes(target32, "big")
 
 
 def work_of_target(target_int):

@@ -126,7 +126,8 @@ address  = A(pk)
 
 ## 5. Header
 
-Exactly 194 bytes.
+A network's `HEADER_FORMAT` (06 §1) fixes the layout of every header on it, from the first block.
+Format 1 is exactly 194 bytes:
 
 | offset | size | field | type | meaning |
 |---:|---:|---|---|---|
@@ -140,6 +141,28 @@ Exactly 194 bytes.
 | 146 | 32 | `state_root` | bytes[32] | fingerprint of the state after this block (05 §4) |
 | 178 | 8 | `extranonce` | u64 | free for the block producer (a pool gives each miner its own) |
 | 186 | 8 | `nonce` | u64 | free for the miner |
+
+Format 2 is exactly 190 bytes. It is the layout that stock XMRig mines: XMRig writes a 4-byte nonce
+at byte 39 of the work it is given and changes nothing else (g, 2026-12-07). The fields and their
+meanings are those of format 1, except that `nonce` is a u32 and `prev` is written in two parts
+around it:
+
+| offset | size | field | type | meaning |
+|---:|---:|---|---|---|
+| 0 | 2 | `version` | u16 | as in format 1 |
+| 2 | 8 | `height` | u64 | as in format 1 |
+| 10 | 29 | `prev` bytes 0 to 28 | bytes[29] | the first 29 bytes of the parent's block id |
+| 39 | 4 | `nonce` | u32 | free for the miner; little-endian like every integer (§1), as XMRig writes it |
+| 43 | 3 | `prev` bytes 29 to 31 | bytes[3] | the last 3 bytes of the parent's block id |
+| 46 | 8 | `time` | u64 | as in format 1 |
+| 54 | 32 | `target` | bytes[32] | as in format 1, **big-endian** |
+| 86 | 32 | `miner` | bytes[32] | as in format 1 |
+| 118 | 32 | `body_root` | bytes[32] | as in format 1 |
+| 150 | 32 | `state_root` | bytes[32] | as in format 1 |
+| 182 | 8 | `extranonce` | u64 | as in format 1 (a pool gives each miner its own) |
+
+Wherever these rules say `header.prev` they mean the 32 bytes put back together, in order. A
+rule that names "the header bytes" means the 194 or 190 bytes of the network's format.
 
 ```
 block_id = H("block", header bytes)

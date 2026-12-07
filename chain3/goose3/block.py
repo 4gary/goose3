@@ -8,8 +8,9 @@ from .state import View
 
 def decode_block(params, block_bytes):
     """Header and body of a block that is known to be well-formed (no checks of 02 are made)."""
-    hdr = codec.decode_header(bytes(block_bytes[:codec.HEADER_LEN]))
-    body = codec.decode_body(params, hdr.version, bytes(block_bytes[codec.HEADER_LEN:]))
+    n = params.HEADER_LEN
+    hdr = codec.decode_header(bytes(block_bytes[:n]), params.HEADER_FORMAT)
+    body = codec.decode_body(params, hdr.version, bytes(block_bytes[n:]))
     return hdr, body
 
 
@@ -25,12 +26,12 @@ def apply_block_ex(params, state, parent, block_bytes, *, verify_sigs=True, pare
 
     pow_checked=True leaves out check 3.1 and nothing else. It is for a node that keeps its verdicts
     (07 §5: the proof of work of a block is computed once): the caller answers for having run
-    check_pow on exactly the 194 header bytes at the start of `block_bytes`, with a pass. Bytes
+    check_pow on exactly the header bytes at the start of `block_bytes`, with a pass. Bytes
     that come from outside and whose work was never checked must not be given this way."""
     # 02 §2 and §3
     hdr, bid, hb = validity.check_header(params, block_bytes, parent, parent_invalid, pow=not pow_checked)
     # 02 §4
-    body = validity.check_body(params, hdr, block_bytes[codec.HEADER_LEN:])
+    body = validity.check_body(params, hdr, block_bytes[params.HEADER_LEN:])
     # 02 §5 (5.0 first)
     validity.check_stateless(params, hdr, body)
     if state is None:
@@ -69,6 +70,8 @@ def template_state(params, state, parent, hdr, body):
     object may have kept from an earlier call: a producer that changed the lists after it took
     the body root gets E_BODY_ROOT, not a state for a body it did not mean. The producer puts
     those same bytes into the block (write them the same way, after the last change)."""
+    if hdr.fmt != params.HEADER_FORMAT:
+        raise ValueError("template_state: the header is not in this network's format (01 §5)")
     validity.check_header(params, hdr.encode(), parent, pow=False)
     fresh = codec.Body(body.split, body.snapshots, body.txs, body.sci_version)
     body = validity.check_body(params, hdr, fresh.encode())
