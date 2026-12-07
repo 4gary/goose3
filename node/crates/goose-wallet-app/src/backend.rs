@@ -409,13 +409,28 @@ fn secret_arg(a: &Value, k: &str, what: &str) -> Result<Option<Zeroizing<String>
 
 impl Backend {
     pub fn open(cfg: Config) -> Result<Arc<Backend>, String> {
+        Self::open_with(cfg, true)
+    }
+
+    /// For `--check`: the wallet as `open` makes it, but no setting is written (`settings.json` stays as it is,
+    /// also when the flags given differ from it).
+    pub fn open_to_look(cfg: Config) -> Result<Arc<Backend>, String> {
+        Self::open_with(cfg, false)
+    }
+
+    fn open_with(cfg: Config, save: bool) -> Result<Arc<Backend>, String> {
         let p = Arc::new(goose_wallet::params_for(&cfg.net, &cfg.test_params, cfg.genesis_time)?);
+        let made = !cfg.data.exists();
         std::fs::create_dir_all(&cfg.data).map_err(|e| format!("cannot make the data folder: {e}"))?;
+        // owner only, on a folder the wallet made: a folder the person named (--data) that was there before keeps
+        // its own permissions (the key file in it is owner-only either way)
         #[cfg(unix)]
-        {
+        if made {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&cfg.data, std::fs::Permissions::from_mode(0o700));
         }
+        #[cfg(not(unix))]
+        let _ = made;
         let mut settings = Settings::load(&cfg.data);
         if let Some(u) = &cfg.pool_url {
             settings.pool_url = u.clone();
@@ -441,7 +456,9 @@ impl Backend {
             return Err("without its own node the wallet needs a goose pool: start it with --pool URL".into());
         }
         settings.threads = settings.threads.clamp(1, max_threads());
-        settings.save(&cfg.data)?;
+        if save {
+            settings.save(&cfg.data)?;
+        }
         crate::proxy::set(&settings.proxy)?;
         let engine = start_engine(&cfg, &p, edition, &settings.pool_url)?;
         let update = crate::update::Updater::new(
@@ -601,12 +618,21 @@ impl Backend {
             return Err("light mode needs a goose pool: type its address in the Mine tab first".into());
         }
         let new = start_engine(&self.cfg, &self.p, ed, &pool)?;
+        // saved before the switch: a save that fails leaves the old engine running and the setting as it was
+        {
+            let mut i = lock(&self.inner);
+            i.settings.own_node = own_node;
+            if let Err(e) = i.settings.save(&self.cfg.data) {
+                i.settings.own_node = !own_node;
+                drop(i);
+                stop_engine(&new);
+                return Err(e);
+            }
+        }
         let old = std::mem::replace(&mut *lock(&self.engine), new);
         stop_engine(&old);
         let on = {
             let mut i = lock(&self.inner);
-            i.settings.own_node = own_node;
-            i.settings.save(&self.cfg.data)?;
             i.last = None; // the other source's balance is not a change to report
             i.height = None;
             i.mining_on
@@ -868,9 +894,12 @@ impl Backend {
         let to = addr::decode(checked["address"].as_str().unwrap()).unwrap();
         let coin = self.p.coin;
         let amount = send::parse_amount(arg_str(a, "amount")?, coin)?;
-        let fee = match a.get("fee").and_then(Value::as_str) {
-            None | Some("") => self.p.min_fee,
-            Some(f) => send::parse_amount(f, coin)?,
+        let fee = match a.get("fee") {
+            None | Some(Value::Null) => self.p.min_fee,
+            Some(Value::String(f)) if f.is_empty() => self.p.min_fee,
+            Some(Value::String(f)) => send::parse_amount(f, coin)?,
+            // a number is not taken: it would lose digits, and a fee nobody sees is no fee to guess at
+            Some(_) => return Err("fee is text, like \"0.01\"".into()),
         };
         let keys = self.keys()?;
         let q = self.client()?.quote(&keys.addr, amount, fee)?;
@@ -1405,25 +1434,66 @@ impl Backend {
         )
     }
 
+    /// Every argument is checked before anything changes: a wrong one changes nothing. Then the switch to or
+    /// from the wallet's own node (it can fail: nothing else has changed then), then the rest.
     fn settings_set(&self, a: &Value) -> R {
-        if let Some(p) = a.get("proxy") {
-            let p = p
-                .as_str()
-                .ok_or("the proxy is text: socks5://host:port, http://host:port, or empty")?;
-            crate::proxy::set(p)?;
-            lock(&self.inner).settings.proxy = p.trim().to_string();
+        let proxy = match a.get("proxy") {
+            None => None,
+            Some(p) => {
+                let p = p
+                    .as_str()
+                    .ok_or("the proxy is text: socks5://host:port, http://host:port, or empty")?;
+                crate::proxy::parse(p)?;
+                Some(p.trim().to_string())
+            }
+        };
+        let flag = |k: &str| {
+            a.get(k)
+                .map(|v| v.as_bool().ok_or(format!("{k} is true or false")))
+                .transpose()
+        };
+        let start_mining = flag("start_mining")?;
+        let mining_toasts = flag("mining_toasts")?;
+        let own_node = flag("own_node")?;
+        let threads = a
+            .get("threads")
+            .map(|t| {
+                t.as_u64()
+                    .filter(|&t| t >= 1)
+                    .ok_or("threads is a whole number, at least 1")
+            })
+            .transpose()?
+            .map(|t| t as usize);
+        let pool = match a.get("pool_url") {
+            None => None,
+            Some(u) => {
+                let u = u
+                    .as_str()
+                    .ok_or("the goose pool's address is text, or empty to mine solo")?;
+                let u = u.trim().trim_end_matches('/');
+                if own_node.map(|o| !o).unwrap_or(self.edition() == Edition::Mini) {
+                    return Err(
+                        "light mode always uses a goose pool. Turn on Run my own node in Settings to change it.".into(),
+                    );
+                }
+                self.pool_text_ok(u)?;
+                Some(u.to_string())
+            }
+        };
+        if let Some(o) = own_node {
+            self.switch(o)?;
         }
-        if let Some(s) = a.get("start_mining") {
-            lock(&self.inner).settings.start_mining = s.as_bool().ok_or("start_mining is true or false")?;
+        if let Some(p) = proxy {
+            crate::proxy::set(&p)?;
+            lock(&self.inner).settings.proxy = p;
         }
-        if let Some(s) = a.get("mining_toasts") {
-            lock(&self.inner).settings.mining_toasts = s.as_bool().ok_or("mining_toasts is true or false")?;
+        if let Some(s) = start_mining {
+            lock(&self.inner).settings.start_mining = s;
         }
-        if let Some(t) = a.get("threads") {
-            let t = t
-                .as_u64()
-                .filter(|&t| t >= 1)
-                .ok_or("threads is a whole number, at least 1")? as usize;
+        if let Some(s) = mining_toasts {
+            lock(&self.inner).settings.mining_toasts = s;
+        }
+        if let Some(t) = threads {
             let on = lock(&self.inner).mining_on;
             if on && self.keys().is_ok() {
                 self.apply_mining(true, Some(t))?;
@@ -1432,13 +1502,21 @@ impl Backend {
             }
         }
         lock(&self.inner).settings.save(&self.cfg.data)?;
-        if let Some(o) = a.get("own_node") {
-            self.switch(o.as_bool().ok_or("own_node is true or false")?)?;
-        }
-        if let Some(u) = a.get("pool_url") {
-            self.set_pool(u.as_str().ok_or("the goose pool's address is text, or empty to mine solo")?)?;
+        if let Some(u) = pool {
+            self.set_pool(&u)?;
         }
         self.settings_get()
+    }
+
+    /// A pool address as the wallet takes it (empty is fine: solo): the same check wherever it is used.
+    fn pool_text_ok(&self, url: &str) -> Result<(), String> {
+        if !url.is_empty() {
+            if goose_node::net::wire::peer_address(url).is_none() {
+                return Err("a goose pool's address looks like https://pool.example.org (no path, no user name, lowercase)".into());
+            }
+            self.pool_url_ok(url)?;
+        }
+        Ok(())
     }
 
     /// Which goose pool the wallet mines for. Empty means mining solo, and only the wallet's own node can do
@@ -1446,14 +1524,11 @@ impl Backend {
     fn set_pool(&self, url: &str) -> Result<(), String> {
         let url = url.trim().trim_end_matches('/');
         if self.edition() == Edition::Mini {
-            return Err("light mode always uses a goose pool. Turn on Run my own node in Settings to change it.".into());
+            return Err(
+                "light mode always uses a goose pool. Turn on Run my own node in Settings to change it.".into(),
+            );
         }
-        if !url.is_empty() {
-            if goose_node::net::wire::peer_address(url).is_none() {
-                return Err("a goose pool's address looks like https://pool.example.org (no path, no user name, lowercase)".into());
-            }
-            self.pool_url_ok(url)?;
-        }
+        self.pool_text_ok(url)?;
         let old = {
             let mut i = lock(&self.inner);
             let old = (i.settings.pool_url.clone(), i.settings.solo, i.pool_name.take());

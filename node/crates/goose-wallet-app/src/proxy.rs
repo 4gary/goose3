@@ -3,12 +3,16 @@
 //! works) or `http://host:port` (CONNECT).
 
 pub fn set(text: &str) -> Result<(), String> {
-    let t = text.trim();
-    let p = if t.is_empty() {
-        None
-    } else {
-        Some(goose_node::net::client::Proxy::parse(t)?)
-    };
-    goose_node::net::client::set_proxy(p);
+    goose_node::net::client::set_proxy(parse(text)?);
     Ok(())
+}
+
+/// Checks the setting without using it (None: no proxy).
+pub fn parse(text: &str) -> Result<Option<goose_node::net::client::Proxy>, String> {
+    let t = text.trim();
+    if t.is_empty() {
+        Ok(None)
+    } else {
+        goose_node::net::client::Proxy::parse(t).map(Some)
+    }
 }
