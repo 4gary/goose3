@@ -206,6 +206,32 @@ pub fn open(text: &str, password: Option<&[u8]>) -> Result<(Head, Keys), String>
     Ok((h, keys))
 }
 
+/// Writes `text` next to `path` (as `<name>.new`), readable by its owner only, flushed to the disk.
+/// Returns the side file's path; on an error nothing is left there.
+fn write_aside(path: &Path, text: &str) -> Result<std::path::PathBuf, String> {
+    let tmp = path.with_extension("new");
+    // a leftover from a write that was cut short (a crash, a power cut) is never the key file: it goes,
+    // or a new wallet could never be made here (and an unprotected one would leave a secret lying there)
+    let _ = std::fs::remove_file(&tmp);
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o
+        .open(&tmp)
+        .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    if let Err(e) = f.write_all(text.as_bytes()).and_then(|_| f.sync_all()) {
+        drop(f);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("cannot write the key file: {e}"));
+    }
+    Ok(tmp)
+}
+
 /// Writes a new key file: never over an existing file, readable by its owner only, and complete or
 /// not there at all (written aside, then renamed).
 pub fn write_new(path: &Path, text: &str) -> Result<(), String> {
@@ -215,27 +241,7 @@ pub fn write_new(path: &Path, text: &str) -> Result<(), String> {
             path.display()
         ));
     }
-    let tmp = path.with_extension("new");
-    // a leftover from a write that was cut short (a crash, a power cut) is never the key file: it goes,
-    // or a new wallet could never be made here (and an unprotected one would leave a secret lying there)
-    let _ = std::fs::remove_file(&tmp);
-    {
-        use std::io::Write;
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600);
-        }
-        let mut f = o
-            .open(&tmp)
-            .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-        if let Err(e) = f.write_all(text.as_bytes()).and_then(|_| f.sync_all()) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("cannot write the key file: {e}"));
-        }
-    }
+    let tmp = write_aside(path, text)?;
     let taken = || format!("{} exists already: a key file is never overwritten", path.display());
     // a hard link is refused when the name is taken, so nothing written in between is replaced; a
     // folder without hard links (a FAT memory stick) gets the rename after one more look
@@ -252,6 +258,30 @@ pub fn write_new(path: &Path, text: &str) -> Result<(), String> {
     };
     let _ = std::fs::remove_file(&tmp);
     r
+}
+
+/// Seals the key file at `path` again (a new password, or the same key brought back from its words):
+/// the only way a key file is ever written over. `text` must be a key file for the same network and
+/// the same address as the one there now, or nothing is written. The new file is complete before it
+/// takes the old one's place (written aside, then renamed over it), so a cut-short write leaves the
+/// old file as it was.
+pub fn replace(path: &Path, text: &str) -> Result<(), String> {
+    let old = std::fs::read_to_string(path).map_err(|_| "there is no key file to seal again".to_string())?;
+    let (old, new) = (read_head(&old)?, read_head(text)?);
+    if old.addr != new.addr || old.net != new.net || old.passphrase != new.passphrase {
+        return Err("that key is not the key in this PC's key file: nothing changed".into());
+    }
+    let tmp = write_aside(path, text)?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write the key file: {e}")
+    })?;
+    // the rename itself reaches the disk, so a power cut cannot bring the old file back
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    Ok(())
 }
 
 impl std::fmt::Debug for Head {

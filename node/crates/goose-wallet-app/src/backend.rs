@@ -105,6 +105,9 @@ pub struct Backend {
     pub cfg: Config,
     pub p: Arc<Params>,
     file: PathBuf,
+    /// Held from reading the key file to the end of writing it (make, recover, new password): one
+    /// writer at a time, so two calls never share the side file or seal over each other.
+    file_lock: Mutex<()>,
     inner: Mutex<Inner>,
     events: Mutex<Vec<(String, Value)>>,
     engine: Mutex<Engine>,
@@ -658,6 +661,7 @@ impl Backend {
         let throttle = crate::throttle::Throttle::new(&cfg.data);
         Ok(Arc::new(Backend {
             file: cfg.data.join("wallet.key"),
+            file_lock: Mutex::new(()),
             inner: Mutex::new(Inner {
                 keys: None,
                 settings,
@@ -715,6 +719,8 @@ impl Backend {
                 Ok(json!({}))
             }
             "wallet.words" => self.words(args),
+            "wallet.recover" => self.recover(args),
+            "wallet.password" => self.change_password(args),
             "wallet.balance" => self.balance(),
             "wallet.check_address" => self.check_address(args),
             "wallet.quote" => self.quote(args).map(|(v, ..)| v),
@@ -915,6 +921,7 @@ impl Backend {
 
     // ------------------------------------------------------------------ the wallet
     fn create(&self, a: &Value, from_words: Option<&[u8; 32]>) -> R {
+        let _one = lock(&self.file_lock);
         if self.file.exists() {
             return Err("this PC has a wallet already".into());
         }
@@ -950,6 +957,80 @@ impl Backend {
         let mut v = self.create(a, Some(&w))?;
         v.as_object_mut().unwrap().remove("words");
         Ok(v)
+    }
+
+    /// The password on this PC is forgotten: the 24 words (and the passphrase, when the wallet has one)
+    /// bring the same key back, and the key file is sealed again with a new password. Words for another
+    /// wallet change nothing: this PC's key file is never swapped for a different key.
+    fn recover(&self, a: &Value) -> R {
+        let _one = lock(&self.file_lock);
+        if lock(&self.inner).keys.is_some() {
+            return Err("the wallet is open: change its password in Settings".into());
+        }
+        let text = Zeroizing::new(
+            std::fs::read_to_string(&self.file).map_err(|_| "there is no wallet yet".to_string())?,
+        );
+        let head = keyfile::read_head(&text)?;
+        let w = words::from_words(arg_str(a, "words")?)?;
+        let pw = secret_arg(a, "password", "password")?;
+        let pp = secret_arg(a, "passphrase", "passphrase")?;
+        match (&pp, head.passphrase) {
+            (None, true) => return Err("this wallet has a passphrase: type it with the words".into()),
+            (Some(_), false) => return Err("this wallet has no passphrase: leave it empty".into()),
+            (Some(p), true) => words::passphrase_ok(p)?,
+            (None, false) => {}
+        }
+        let keys = Keys::from_words(&w, pp.as_ref().map(|p| p.as_str()))?;
+        if keys.address() != head.addr {
+            return Err(if head.passphrase {
+                "these words and this passphrase open a different wallet, not the one on this PC: nothing changed"
+            } else {
+                "these words open a different wallet, not the one on this PC: nothing changed"
+            }
+            .into());
+        }
+        let new = self.seal_checked(&keys, &head.net, pw.as_ref().map(|p| p.as_bytes()))?;
+        keyfile::replace(&self.file, &new)?;
+        let mut warnings = vec![];
+        if pw.is_none() {
+            warnings.push("No password: anyone who can read the wallet's file on this PC can spend from it.");
+        }
+        let address = keys.address();
+        self.opened(Arc::new(keys));
+        Ok(json!({"address": address, "warnings": warnings}))
+    }
+
+    /// A new password for the open wallet: the current one (when there is one) opens the key file, and it
+    /// is sealed again with the new one. A wallet without a password gets one here.
+    fn change_password(&self, a: &Value) -> R {
+        let _one = lock(&self.file_lock);
+        let open = self.keys()?;
+        let text = Zeroizing::new(
+            std::fs::read_to_string(&self.file).map_err(|_| "there is no wallet yet".to_string())?,
+        );
+        let head = keyfile::read_head(&text)?;
+        let cur = secret_arg(a, "password", "password")?;
+        if head.protected && cur.is_none() {
+            return Err("type the wallet's current password".into());
+        }
+        let new = secret_arg(a, "new_password", "new password")?.ok_or("choose a new password")?;
+        let (_, keys) = keyfile::open(&text, cur.as_ref().map(|p| p.as_bytes()))?;
+        if keys.addr != open.addr {
+            return Err("the key file on this PC is not the open wallet's: nothing changed".into());
+        }
+        let sealed = self.seal_checked(&keys, &head.net, Some(new.as_bytes()))?;
+        keyfile::replace(&self.file, &sealed)?;
+        Ok(json!({"protected": true}))
+    }
+
+    /// A key file's text for `keys`, opened once with `password` before it may take the old file's place:
+    /// a seal that would not open again never writes over the only copy.
+    fn seal_checked(&self, keys: &Keys, net: &str, password: Option<&[u8]>) -> Result<Zeroizing<String>, String> {
+        let text = Zeroizing::new(keyfile::seal(keys, net, password)?);
+        match keyfile::open(&text, password) {
+            Ok((_, k)) if k.addr == keys.addr && k.words().as_str() == keys.words().as_str() => Ok(text),
+            _ => Err("the new key file did not open again: nothing changed".into()),
+        }
     }
 
     fn unlock(&self, a: &Value) -> R {
