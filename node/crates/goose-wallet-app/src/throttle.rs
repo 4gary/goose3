@@ -441,20 +441,20 @@ mod sys {
     const SIGSTOP: i32 = 19;
     const SIGCONT: i32 = 18;
 
-    /// One process as `/proc/<pid>/stat` says: (parent, start time, name).
-    pub(super) fn stat_of(pid: u32) -> Option<(u32, u64, String)> {
+    /// One process as `/proc/<pid>/stat` says: (parent, start time, name, state).
+    pub(super) fn stat_of(pid: u32) -> Option<(u32, u64, String, char)> {
         stat_fields(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
     }
 
     /// The fields of a `stat` line. The name is in brackets and may hold spaces and brackets itself, so the line is
     /// cut at its LAST closing bracket: after it come the state (field 3), the parent (4) ... the start time (22).
-    pub(super) fn stat_fields(line: &str) -> Option<(u32, u64, String)> {
+    pub(super) fn stat_fields(line: &str) -> Option<(u32, u64, String, char)> {
         let open = line.find('(')?;
         let close = line.rfind(')')?;
         let name = line.get(open + 1..close)?.to_string();
         let rest: Vec<&str> = line.get(close + 1..)?.split_whitespace().collect();
         // rest[0] is the state (field 3): the parent is field 4 = rest[1], the start time field 22 = rest[19]
-        Some((rest.get(1)?.parse().ok()?, rest.get(19)?.parse().ok()?, name))
+        Some((rest.get(1)?.parse().ok()?, rest.get(19)?.parse().ok()?, name, rest.first()?.chars().next()?))
     }
 
     #[derive(Default)]
@@ -463,15 +463,15 @@ mod sys {
     impl Freezer for Programs {
         fn programs(&mut self, root: u32) -> Vec<Prog> {
             // the client's own start time: a program that started before it is not its child (a reused number)
-            let Some((_, t, _)) = stat_of(root) else { return Vec::new() };
-            let all: Vec<(u32, u32, u64, String)> = std::fs::read_dir("/proc")
+            let Some((_, t, _, _)) = stat_of(root) else { return Vec::new() };
+            let all: Vec<(u32, u32, u64, String, char)> = std::fs::read_dir("/proc")
                 .into_iter()
                 .flatten()
                 .flatten()
                 .filter_map(|e| {
                     let pid = e.file_name().to_str()?.parse::<u32>().ok()?;
-                    let (parent, started, name) = stat_of(pid)?;
-                    Some((pid, parent, started, name))
+                    let (parent, started, name, state) = stat_of(pid)?;
+                    Some((pid, parent, started, name, state))
                 })
                 .collect();
             let mut found = vec![Prog { pid: root, started: t }];
@@ -487,7 +487,11 @@ mod sys {
                     if p.2 >= parent.started {
                         let c = Prog { pid: p.0, started: p.2 };
                         found.push(c);
-                        out.push(c);
+                        // a program that is stopped already (BOINC or the person did it) is left as it is, and so
+                        // is never written to the journal: nothing of ours would be there to undo
+                        if !matches!(p.4, 'T' | 't') {
+                            out.push(c);
+                        }
                     }
                 }
                 i += 1;
@@ -497,11 +501,11 @@ mod sys {
 
         fn freeze(&mut self, p: Prog) -> bool {
             // SAFETY: `kill` with a valid signal; the program is checked against its start time first
-            stat_of(p.pid).is_some_and(|(_, t, _)| t == p.started) && unsafe { kill(p.pid as i32, SIGSTOP) } == 0
+            stat_of(p.pid).is_some_and(|(_, t, _, state)| t == p.started && !matches!(state, 'T' | 't')) && unsafe { kill(p.pid as i32, SIGSTOP) } == 0
         }
 
         fn thaw(&mut self, p: Prog) {
-            if stat_of(p.pid).is_some_and(|(_, t, _)| t == p.started) {
+            if stat_of(p.pid).is_some_and(|(_, t, _, _)| t == p.started) {
                 // SAFETY: as in `freeze`
                 unsafe { kill(p.pid as i32, SIGCONT) };
             }
@@ -578,7 +582,7 @@ mod tests {
     #[test]
     fn a_stat_line_is_read_whatever_the_program_is_called() {
         let l = "4242 (my (odd) name) S 17 4242 4242 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 987654 1000 100 18446744073709551615";
-        assert_eq!(sys::stat_fields(l), Some((17, 987654, "my (odd) name".to_string())));
+        assert_eq!(sys::stat_fields(l), Some((17, 987654, "my (odd) name".to_string(), 'S')));
         assert_eq!(sys::stat_fields("garbage"), None);
         assert!(sys::stat_of(std::process::id()).is_some());
     }
@@ -590,19 +594,31 @@ mod tests {
     fn a_program_below_the_client_is_stopped_and_continued_and_the_client_is_left_alone() {
         use std::process::{Command, Stdio};
         // the stand-in client: a shell that runs a busy child
-        let mut client = Command::new("sh").args(["-c", "sleep 30 & while :; do :; done"]).stdout(Stdio::null()).spawn().unwrap();
+        let client = Command::new("sh").args(["-c", "sleep 30 & while :; do :; done"]).stdout(Stdio::null()).spawn().unwrap();
+        // whatever happens in the test, nothing is left stopped or running
+        struct Cleanup(std::process::Child);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = Command::new("pkill").args(["-CONT", "-P", &self.0.id().to_string()]).status();
+                let _ = Command::new("pkill").args(["-9", "-P", &self.0.id().to_string()]).status();
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let client = Cleanup(client);
+        let cid = client.0.id();
         std::thread::sleep(Duration::from_millis(300));
         let mut f = sys::Programs;
-        let progs = f.programs(client.id());
+        let progs = f.programs(cid);
         assert!(!progs.is_empty(), "the child is found");
-        assert!(progs.iter().all(|p| p.pid != client.id()), "never the client itself");
+        assert!(progs.iter().all(|p| p.pid != cid), "never the client itself");
         for p in &progs {
             assert!(f.freeze(*p));
         }
         std::thread::sleep(Duration::from_millis(100));
         let state = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap().rsplit(") ").next().unwrap().chars().next().unwrap();
         assert!(progs.iter().all(|p| state(p.pid) == 'T'), "stopped");
-        assert_ne!(state(client.id()), 'T', "the client keeps running");
+        assert_ne!(state(cid), 'T', "the client keeps running");
         for p in &progs {
             f.thaw(*p);
         }
@@ -611,11 +627,11 @@ mod tests {
         // a number that is not the program it was (wrong start time) is not touched
         let wrong = Prog { pid: progs[0].pid, started: progs[0].started + 1 };
         assert!(!f.freeze(wrong));
-        let _ = client.kill();
-        let _ = client.wait();
-        for p in progs {
-            let _ = Command::new("kill").arg("-9").arg(p.pid.to_string()).status();
-        }
+        // a program stopped by someone else is neither listed (so never journalled) nor frozen, so never continued
+        let _ = Command::new("kill").arg("-STOP").arg(progs[0].pid.to_string()).status();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(f.programs(cid).iter().all(|p| p.pid != progs[0].pid), "an already stopped program is left alone");
+        assert!(!f.freeze(progs[0]));
     }
 
     #[test]
