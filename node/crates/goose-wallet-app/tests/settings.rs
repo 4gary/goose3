@@ -1317,3 +1317,96 @@ fn a_battery_spell_does_not_end_a_heat_pause() {
     assert_eq!(look_on(&mut w, &mut held, true, false), Want::Run);
     let _ = std::fs::remove_dir_all(&boinc.dir);
 }
+
+/// A wallet is paid by one Kessler user at most (08 section 2): asking to link another user while one pays it is refused,
+/// because it could never be confirmed. A settings file that asked before keeps saying "linked", and the tick forgets it.
+#[test]
+fn a_second_kessler_user_is_refused_while_one_pays() {
+    let dir = std::env::temp_dir().join(format!("goose-app-second-user-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    assert_eq!(b.call("wallet.create", &json!({"password": null}))["ok"], Value::Bool(true));
+    b.set_science_seen(json!({"user_id": "4242", "move_to": null}));
+    let s = b.call("science.link", &json!({"user_id": 777}));
+    assert_eq!(s["ok"], Value::Bool(false), "{s}");
+    assert!(s["error"].as_str().unwrap_or_default().contains("one Kessler user at most"), "{s}");
+    let s = b.call("science.status", &json!({}));
+    assert_eq!((s["link"].as_str(), s["linked"].as_bool(), s["user"].as_str()), (Some("linked"), Some(true), Some("4242")), "{s}");
+    // the same user, or stop asking, is fine
+    assert_eq!(b.call("science.link", &json!({"user_id": 4242}))["link"], "linked");
+    assert_eq!(b.call("science.link", &json!({"user_id": null}))["link"], "linked");
+    // a settings file from before this asked for user 777 while 4242 pays: still linked, with the reason in the note
+    b.close();
+    let f = dir.join("settings.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    v["sci_user"] = json!(777);
+    std::fs::write(&f, v.to_string()).unwrap();
+    let b = mini(&dir);
+    assert_eq!(b.call("wallet.unlock", &json!({"password": null}))["ok"], Value::Bool(true));
+    b.set_science_seen(json!({"user_id": "4242", "move_to": null}));
+    let s = b.call("science.status", &json!({}));
+    assert_eq!((s["link"].as_str(), s["linked"].as_bool()), (Some("linked"), Some(true)), "{s}");
+    // the tick forgot 777: nothing is sent for it later
+    let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    assert_eq!(v["sci_user"], 0, "{v}");
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The note for a settings file that asked before: shown until the tick looks.
+#[test]
+fn an_older_ask_keeps_showing_linked_with_the_reason_until_the_tick_looks() {
+    let dir = std::env::temp_dir().join(format!("goose-app-older-ask-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    assert_eq!(b.call("wallet.create", &json!({"password": null}))["ok"], Value::Bool(true));
+    b.close();
+    let f = dir.join("settings.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    v["sci_user"] = json!(777);
+    std::fs::write(&f, v.to_string()).unwrap();
+    let b = mini(&dir);
+    // locked: the wallet cannot take a look, so the chain's entry is only stored
+    b.set_science_seen(json!({"user_id": "4242", "move_to": null}));
+    let s = b.call("science.status", &json!({}));
+    assert_eq!((s["link"].as_str(), s["linked"].as_bool()), (Some("linked"), Some(true)), "{s}");
+    assert!(s["link_note"].as_str().unwrap().contains("user 777 cannot be linked here"), "{s}");
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// While the paying user moves to the person's other wallet, as allowed, another user may be asked for (sent once the
+/// move is done); the moving user itself is never asked for again, and a wanted user that is never sent is forgotten.
+#[test]
+fn another_user_may_be_asked_for_while_the_paying_one_moves_away_as_allowed() {
+    let dir = std::env::temp_dir().join(format!("goose-app-moving-away-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    assert_eq!(b.call("wallet.create", &json!({"password": null}))["ok"], Value::Bool(true));
+    let f = dir.join("settings.json");
+    let wanted = || -> Value { serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap()["sci_user"].clone() };
+    let keys = goose_wallet::keys::Keys::from_secret(&[9u8; 32]);
+    let other = keys.address();
+    let hex = goose_rules::codec::to_hex(&keys.addr);
+    // a move nobody allowed: 777 is refused, as while the user stays
+    b.set_science_seen(json!({"user_id": "4242", "move_to": hex}));
+    let s = b.call("science.link", &json!({"user_id": 777}));
+    assert_eq!(s["ok"], Value::Bool(false), "{s}");
+    assert_eq!(b.call("science.allow_move", &json!({"to": other}))["allow_move_to"], other.as_str());
+    // allowed: 777 is accepted, kept by the tick while 4242 is still on its way out, and shown once the move is done
+    let s = b.call("science.link", &json!({"user_id": 777}));
+    assert_eq!(s["link"], "linked", "{s}");
+    b.set_science_seen(json!({"user_id": "4242", "move_to": hex}));
+    assert_eq!(wanted(), 777);
+    b.set_science_seen(Value::Null);
+    assert_eq!(b.call("science.status", &json!({}))["link"], "waiting for the code");
+    assert_eq!(wanted(), 777);
+    // the wanted user is the one moving away as allowed: forgotten
+    assert_eq!(b.call("science.link", &json!({"user_id": 4242}))["link"], "waiting for the code");
+    b.set_science_seen(json!({"user_id": "4242", "move_to": hex}));
+    assert_eq!(wanted(), 0);
+    let s = b.call("science.status", &json!({}));
+    assert_eq!((s["link"].as_str(), s["linked"].as_bool()), (Some("linked"), Some(true)), "{s}");
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1021,8 +1021,13 @@
   /* ---------- the link, in the Kessler@Home row of the project list: this wallet's code goes into the Kessler@Home user
      name, the Kessler user ID goes in here. Every word that comes from the wallet (code, user, link_note, errors) is
      escaped or set as plain text. ---------- */
-  const LK = { err: '', mvErr: '', other: false, busy: false };   // other: the linked card shows the field for a different Kessler user
+  const LK = { err: '', mvErr: '', busy: false };
   const MOVE_WORDS = 'Someone who knows your Kessler@Home password asked to move your science pay to another wallet. This wallet cancels it by itself. Change your Kessler@Home password.';
+  // said before Link is pressed, not only after the request is on its way
+  const LK_BEFORE = 'Before you link: if this Kessler account pays another wallet now and that wallet is still running, it cancels this move unless you first give it this wallet\'s address there (Science, Allow a move). After a cancel the next try waits 7 days.';
+  // light mode: the wallet sees a move only as the goose pool tells it
+  const LK_LIGHT = 'This wallet hears of moves through the goose pool. Run my own node to see them yourself.';
+  const lkLight = () => mini() ? `<span class="mut">${LK_LIGHT}</span>` : '';
   const LK_HINT = 'It is on your Kessler account page.', LK_OPEN = 'Open the wallet first. Your code shows here when the wallet is open.';
   const lkTop = (cls, chip, title, rest) => `<div class="kl-c ${cls}"><p class="eyebrow">Link to this wallet${chip}</p><b class="lk-t">${title}</b>${rest}</div>`;
   const lkCode = c => c ? `<div class="lk-code"><span class="mono-wrap">${esc(c)}</span><button type="button" class="btn sm" data-act="lk-copy">Copy</button></div>` : `<span class="mut">${LK_OPEN}</span>`;
@@ -1033,10 +1038,9 @@
         <span class="mut" id="lk-msg" aria-live="polite"></span>`;
   function linkHtml(s) {
     const st = lkState(s), user = lkUser(s), title = 'Link your Kessler@Home account';
-    if (st === 'move waiting') return lkTop('wide', user ? ' · user ' + esc(user) : '', 'Change your Kessler@Home password', `<span class="mut">${esc(s.link === st && s.link_note ? s.link_note : MOVE_WORDS)}</span>`) + lkAllow();
+    if (st === 'move waiting') return lkTop('wide', user ? ' · user ' + esc(user) : '', 'Change your Kessler@Home password', `<span class="mut">${esc(s.link === st && s.link_note ? s.link_note : MOVE_WORDS)}</span>${lkLight()}`) + lkAllow();
     if (st === 'linked') { const t = user ? `Kessler@Home user ${user} pays this wallet` : 'Your Kessler@Home account pays this wallet', n = s.link_note.startsWith(t + '.') ? s.link_note.slice(t.length + 1).trim() : s.link_note;
-      return lkTop('wide', ' <span class="chip m">linked</span>', esc(t), `<span class="mut">${esc(n)}${LK.other ? '' : ' &nbsp;<button type="button" class="link" data-act="lk-other">Link a different Kessler user</button>'}</span>`
-        + (LK.other ? `<form class="lk-other" data-form="sci-link">${lkIdRow('', '<button type="button" class="link" data-act="lk-other-x">Cancel</button>')}</form>` : '')) + lkAllow(); }
+      return lkTop('wide', ' <span class="chip m">linked</span>', esc(t), `<span class="mut">${esc(n)}</span>${lkLight()}`) + lkAllow(); }
     if (st === 'waiting for the code') return lkTop('lk-wait', ` <span class="chip y">${esc(st)}</span>`, title, lkCode(s.code)
       + `<span class="mut">Kessler user ID <b>${esc(user)}</b> &nbsp;<button type="button" class="link" data-act="lk-stop">Stop linking</button></span><span class="mut bad" id="lk-err" role="alert"></span>`)
       + `<div class="kl-c wide lk-note"><span class="mut">${esc(s.link_note)}</span></div>`;
@@ -1044,22 +1048,23 @@
     return lkTop('wide', '', title, '<span class="mut">Put this code anywhere in your Kessler@Home user name, then enter your Kessler user ID.</span>')
       + `<div class="kl-c lk-mid"><p class="eyebrow">Your code</p>${lkCode(s.code)}</div>`
       + `<form class="kl-c lk-form" data-form="sci-link"><label class="eyebrow" for="lk-id">Kessler user ID</label>
-        ${lkIdRow(' go')}</form>`;
+        ${lkIdRow(' go')}</form>`
+      + `<div class="kl-c wide lk-note"><span class="mut">${LK_BEFORE}</span></div>`;
   }
   function lkMsgs() {
     const say = (id, text, bad) => { const e = document.getElementById(id); if (e) { e.textContent = text; e.classList.toggle('bad', !!bad); } };
     say('lk-err', LK.err, true);
     const mv = lkState(S.sci) === 'move waiting', to = S.sci && S.sci.allow_move_to;
-    say('lk-msg', LK.err || (LK.other ? 'The Kessler user ID of the other account. ' + LK_HINT : LK_HINT), LK.err);
+    say('lk-msg', LK.err || LK_HINT, LK.err);
     say('lk-allow-s', LK.mvErr || (to ? 'Allowed: ' + to + (mv ? '. This move goes somewhere else, so this wallet cancels it.' : '')
       : mv ? 'Did you ask for this move yourself? Enter the address of your other wallet and this wallet does not cancel it.' : 'Only when you move this Kessler account to your other wallet yourself. Enter the address of that wallet.'), LK.mvErr);
     const c = document.getElementById('lk-clear'); if (c) c.hidden = !to;
   }
   function lkPaint() {
     const box = $('#sci-link'), s = S.sci; if (!box || !s) return;
-    const st = lkState(s), key = [st, lkUser(s), s.code, s.link_note, LK.other].join('\n');
+    const st = lkState(s), key = [st, lkUser(s), s.code, s.link_note, mini()].join('\n');
     if (box.dataset.k === key) return lkMsgs();
-    if (box.dataset.st !== st) { if (box.dataset.st) LK.err = LK.mvErr = ''; box.dataset.st = st; if (LK.other && st !== 'linked') { LK.other = false; return lkPaint(); } }
+    if (box.dataset.st !== st) { if (box.dataset.st) LK.err = LK.mvErr = ''; box.dataset.st = st; }
     const typed = {}, at = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : '';
     $$('input', box).forEach(i => { typed[i.id] = i.value; });
     box.dataset.k = key; box.className = 'klink' + (st === 'move waiting' ? ' alarm' : '');
@@ -1080,13 +1085,11 @@
   ACT['lk-copy'] = t => copyText((S.sci && S.sci.code) || '', t);
   ACT['lk-stop'] = t => lkCall('science.link', { user_id: null }, t, 'err');
   ACT['lk-clear'] = t => lkCall('science.allow_move', { to: null }, t, 'mvErr');
-  ACT['lk-other'] = () => { LK.other = true; LK.err = ''; lkPaint(); const i = $('#lk-id'); if (i) i.focus(); };
-  ACT['lk-other-x'] = () => { LK.other = false; LK.err = ''; lkPaint(); };
   IN['lk-id'] = t => { const v = t.value.replace(/[^0-9]/g, ''); if (v !== t.value) t.value = v; if (LK.err) { LK.err = ''; lkMsgs(); } };
   IN['lk-to'] = () => { if (LK.mvErr) { LK.mvErr = ''; lkMsgs(); } };
   FORMS['sci-link'] = f => { const v = $('#lk-id').value.trim();
     if (!/^[0-9]+$/.test(v)) { LK.err = 'A Kessler user ID is digits only, like 4242.'; return lkMsgs(); }
-    lkCall('science.link', { user_id: v }, f.querySelector('button'), 'err', () => { LK.other = false; }); };
+    lkCall('science.link', { user_id: v }, f.querySelector('button'), 'err'); };
   FORMS['sci-allow'] = f => { const i = $('#lk-to'), v = i.value.trim().toLowerCase();
     if (!v) { LK.mvErr = 'Paste the goose1 address of your other wallet.'; return lkMsgs(); }
     lkCall('science.allow_move', { to: v }, f.querySelector('button.btn'), 'mvErr', () => { i.value = ''; }); };
@@ -1970,7 +1973,7 @@
   function route() {
     const w = S.info.wallet;
     if (w === 'open') return enterApp();
-    S.seen = null; S.items = []; S.bal = null; S.pend.clear(); S.moved = null; LK.err = LK.mvErr = ''; LK.other = false; SES.earned = 0n; SES.paid = 0; S.pstats = null; S.pErr = ''; S.pAt = 0; S.sci = null; S.mining = null; S.thLock = 0; S.miningAt = 0;
+    S.seen = null; S.items = []; S.bal = null; S.pend.clear(); S.moved = null; LK.err = LK.mvErr = ''; SES.earned = 0n; SES.paid = 0; S.pstats = null; S.pErr = ''; S.pAt = 0; S.sci = null; S.mining = null; S.thLock = 0; S.miningAt = 0;
     gate(w === 'locked' ? 'unlock' : 'welcome');
   }
   async function boot() {

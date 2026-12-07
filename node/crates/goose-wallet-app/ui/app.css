@@ -608,7 +608,6 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .klink .btn.sm:not(.go){background:var(--paper2)}
 .klink .inline{margin-top:2px}
 .klink .inline .field{font-size:14px;padding:7px 10px}
-.lk-other{max-width:340px;margin-top:4px;display:flex;flex-direction:column;gap:4px}
 .klink.alarm{background:var(--yolk-d);box-shadow:3px 3px 0 var(--yolk-d)}
 .klink.alarm .kl-c{background:var(--yolk)}
 .klink.alarm .eyebrow,.klink.alarm .mut{color:var(--ink)}
