@@ -16,6 +16,7 @@ pub mod mine;
 pub mod net;
 pub mod side;
 pub mod states;
+pub mod stratum;
 pub mod store;
 pub mod template;
 pub mod testnet;
