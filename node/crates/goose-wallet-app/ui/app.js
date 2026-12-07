@@ -1066,7 +1066,7 @@
   }
   function sxSheetPaint() { const b = $('#sx-sheet'); if (b) swap(b, sxSheetHTML()); }
   ACT['sx-setup'] = () => { openSheet('Kessler@Home', `<div class="sheet-body" id="sx-sheet">${sxSheetHTML()}</div>`); $('.sheet').classList.add('sh-sx'); };
-  ACT['sx-golink'] = () => { closeSheet(); const r = $('#sx-kessler'); if (!r) { SX.goLink = true; location.hash = 'science'; return; } r.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); const h = $('#lk-hand'); if (h && lkState(S.sci) === 'none' && S.sci && S.sci.account !== 'signed in') h.open = true; const i = $('#lk-id'); if (i && i.offsetParent) i.focus({ preventScroll: true }); };
+  ACT['sx-golink'] = () => { closeSheet(); const r = $('#sx-kessler'); if (!r) { SX.goLink = true; location.hash = 'science'; return; } r.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); const h = $('#lk-hand'); if (h && lkState(S.sci) === 'none') { h.open = true; LK.hand = true; } const i = $('#lk-id'); if (i && i.offsetParent) i.focus({ preventScroll: true }); };
   ACT['sx-join'] = async t => { if (SX.joining) return; SX.joining = true; await sciCmd('science.join_team', {}, t); SX.joining = false; };
   ACT['sx-signin'] = () => { if (SX.signing) return toast('Signing in to Kessler@Home', 'One moment. The wallet is still at it.', 4000, 'calm'); openSheet('Sign in to Kessler@Home', `<form data-form="sx-signin" novalidate>
     <p>Use the email and the password of your own Kessler@Home account. The wallet uses the password once to sign in, then drops it: it is never saved and never logged.</p>
@@ -1154,7 +1154,7 @@
   /* ---------- the link, in the Kessler@Home row of the project list: this wallet's code goes into the Kessler@Home user
      name, the Kessler user ID goes in here. Every word that comes from the wallet (code, user, link_note, errors) is
      escaped or set as plain text. ---------- */
-  const LK = { err: '', mvErr: '', busy: false };
+  const LK = { err: '', mvErr: '', busy: false, hand: false };
   const MOVE_WORDS = 'Someone who knows your Kessler@Home password asked to move your science pay to another wallet. This wallet cancels it by itself. Change your Kessler@Home password.';
   // said before Link is pressed, not only after the request is on its way
   const LK_BEFORE = 'Before you link: if this Kessler account pays another wallet now and that wallet is still running, it cancels this move unless you first give it this wallet\'s address there (Science, Allow a move). After a cancel the next try waits 7 days.';
@@ -1178,12 +1178,12 @@
       + `<span class="mut">Kessler user ID <b>${esc(user)}</b> &nbsp;<button type="button" class="link" data-act="lk-stop">Stop linking</button></span><span class="mut bad" id="lk-err" role="alert"></span>`)
       + `<div class="kl-c wide lk-note"><span class="mut">${esc(s.link_note)}</span></div>`;
     if (!s.code) return lkTop('wide', '', title, `<span class="mut">${LK_OPEN}</span>`);
-    const inn = s.client === 'bundled' && s.account === 'signed in', working = s.account === 'working';
-    const hand = `<details class="lk-hand" id="lk-hand"><summary>Link by hand</summary><div class="kl-c lk-mid"><span class="mut">Put this code anywhere in your Kessler@Home user name, then enter your Kessler user ID.</span>${lkCode(s.code)}</div>`
+    const bun = s.client === 'bundled', inn = bun && s.account === 'signed in', working = bun && s.account === 'working';
+    const hand = `<details class="lk-hand" id="lk-hand"${LK.hand || !bun ? ' open' : ''}><summary>Link by hand</summary><div class="kl-c lk-mid"><span class="mut">Put this code anywhere in your Kessler@Home user name, then enter your Kessler user ID.</span>${lkCode(s.code)}</div>`
       + `<form class="kl-c lk-form" data-form="sci-link"><label class="eyebrow" for="lk-id">Kessler user ID</label>${lkIdRow(' go')}</form>`
       + `<div class="kl-c wide lk-note"><span class="mut">${LK_BEFORE}</span></div></details>`;
-    const words = working ? 'The wallet is signing in and will link by itself.' : inn ? (s.link_note || 'The wallet links by itself. It checks again every 30 minutes.') : 'Sign in to Kessler@Home and the wallet links this account by itself.';
-    const btn = inn ? '<button type="button" class="btn sm go" data-act="lk-retry">Try again</button>' : working ? '' : '<button type="button" class="btn sm go" data-act="sx-signin">Sign in</button>';
+    const words = working ? 'The wallet is signing in and will link by itself.' : inn ? (s.link_note || 'The wallet links by itself. It checks again every 30 minutes.') : bun ? 'Sign in to Kessler@Home and the wallet links this account by itself.' : 'This wallet has no science client of its own here, so link by hand.';
+    const btn = inn ? '<button type="button" class="btn sm go" data-act="lk-retry">Try again</button><span class="mut bad" id="lk-err" role="alert"></span>' : working || !bun ? '' : '<button type="button" class="btn sm go" data-act="sx-signin">Sign in</button>';
     return lkTop('wide', '', title, `<span class="mut" id="lk-auto">${esc(words)}</span>${btn}${inn ? '<span class="mut">One Kessler account pays one wallet. For a second wallet, use another Kessler account.</span>' : ''}`) + hand;
   }
   function lkMsgs() {
@@ -1204,6 +1204,7 @@
     $$('input', box).forEach(i => { typed[i.id] = i.value; });
     box.dataset.k = key; box.className = 'klink' + (st === 'move waiting' ? ' alarm' : '');
     if (st === 'move waiting') box.setAttribute('role', 'alert'); else box.removeAttribute('role');
+    const hd = document.getElementById('lk-hand'); if (hd) LK.hand = hd.open;
     box.innerHTML = linkHtml(s);
     $$('input', box).forEach(i => { if (typed[i.id]) i.value = typed[i.id]; });
     const f = at && document.getElementById(at); if (f) f.focus();

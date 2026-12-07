@@ -2418,11 +2418,24 @@ impl Backend {
         if lock(&self.inner).settings.sci_user != 0 {
             return Err("this wallet already has a Kessler user to link: stop that first to link by itself".into());
         }
-        lock(&self.link).auto_at = now();
-        if !self.account.begin_link(self.science.clone(), goose_wallet::link::code(&keys)) {
+        // a wallet a Kessler user already pays is never linked again
+        let paying = {
+            let allowed = lock(&self.inner).settings.allow_move_to.clone();
+            link_view(lock(&self.link).seen.as_ref(), &allowed).0
+        };
+        if paying.is_some() {
+            return Err("a Kessler user already pays this wallet: there is nothing to link".into());
+        }
+        if self.account.busy() {
             return Err("the wallet is busy with Kessler@Home: try again in a moment".into());
         }
+        lock(&self.link).auto_at = now();
+        // the note first: the job clears it when it ends, and the result must not be overwritten
         lock(&self.account.state).link_note = "Trying again...".into();
+        if !self.account.begin_link(self.science.clone(), goose_wallet::link::code(&keys)) {
+            lock(&self.account.state).link_note.clear();
+            return Err("the wallet is busy with Kessler@Home: try again in a moment".into());
+        }
         self.science_status()
     }
 
