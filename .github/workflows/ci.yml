@@ -112,6 +112,10 @@ jobs:
             [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
           }
           '@
+          # closing the window keeps the wallet in the tray by default (the --smoke step above checks that it hides
+          # and shows again); this step checks that a real close message ends the wallet when that switch is off
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\w4" | Out-Null
+          Set-Content -Path "$env:RUNNER_TEMP\w4\settings.json" -Value '{"keep_in_tray": false}'
           $p = Start-Process -FilePath target\debug\goosecoin-wallet.exe -ArgumentList '--data', "$env:RUNNER_TEMP\w4", '--light', '--pool', 'http://127.0.0.1:9' -PassThru
           for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
           $h = $p.MainWindowHandle
