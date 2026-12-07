@@ -10,6 +10,7 @@ pub mod ending;
 pub mod explorer;
 pub mod full;
 pub mod income;
+pub mod instance;
 pub mod kessler;
 pub mod light;
 pub mod power;
@@ -20,6 +21,8 @@ pub mod shell;
 pub mod store;
 pub mod throttle;
 pub mod tracker;
+#[cfg(feature = "gui")]
+pub mod tray;
 pub mod update;
 
 pub mod assets {

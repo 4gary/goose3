@@ -106,8 +106,8 @@ answers an error in words. Only numbers reach the screens. Days are UTC days; "w
 
 | name | args | answer |
 |---|---|---|
-| `settings.get` | | `threads`, `max_threads`, `proxy` (string, "" for none), `pool_url` (the goose pool's address; "" means mining solo. The light mode's pool must be https, or this computer), `start_mining` (bool), `mining_toasts` (bool, default false: a toast for each mining, goose pool or science vault payout), `idle_lock` (bool, default false), `idle_lock_minutes` (read only, 15), `own_node` (bool, default false) |
-| `settings.set` | any of `threads`, `proxy`, `start_mining` (off for a new wallet, until the person turns it on), `mining_toasts` (bool), `idle_lock` (bool: with it on, 15 minutes without use lock the wallet as `wallet.lock` does, so mining stops, and send the `locked` event; the time counts from the switch and from `app.touch`; a send never asks for the password again while the wallet is open. A wallet with no password has nothing to lock: it is never locked this way, and the screens show the switch there only while it is on, so it can be turned off. Science is never touched), `own_node`, `pool_url` (own node only; light mode is refused in words. Https, or this computer, as `https://host[:port]` only: a path or user name is refused; "" mines solo; running mining moves over at once. A refused or failed change leaves the address as it was. Turning `own_node` off while solo is refused in words) | what `settings.get` gives. A proxy is `socks5://host:port` or `http://host:port`. `own_node` switches the running wallet between light mode and its own node (a few seconds; the wallet stays open; mining moves over); it can fail with words, and then nothing changed. The own node's first peer is the goose pool's node unless the app was given peers. |
+| `settings.get` | | `threads`, `max_threads`, `proxy` (string, "" for none), `pool_url` (the goose pool's address; "" means mining solo. The light mode's pool must be https, or this computer), `start_mining` (bool), `mining_toasts` (bool, default false: a toast for each mining, goose pool or science vault payout), `idle_lock` (bool, default false), `idle_lock_minutes` (read only, 15), `keep_in_tray` (bool, default true: closing the window leaves the wallet running in the system tray; false: closing quits), `own_node` (bool, default false) |
+| `settings.set` | any of `threads`, `proxy`, `start_mining` (off for a new wallet, until the person turns it on), `mining_toasts` (bool), `idle_lock` (bool: with it on, 15 minutes without use lock the wallet as `wallet.lock` does, so mining stops, and send the `locked` event; the time counts from the switch and from `app.touch`; a send never asks for the password again while the wallet is open. A wallet with no password has nothing to lock: it is never locked this way, and the screens show the switch there only while it is on, so it can be turned off. Science is never touched), `keep_in_tray` (bool: with it on, closing the window (X, Alt+F4) hides it and leaves the wallet's icon in the tray, mining, science and the node carrying on as they were; the icon's menu has Open and Quit, and a left or double click on it shows the window. With it off, or where no tray can be shown (no tray host on the desktop, the appindicator library missing), closing quits as before: the wallet never hides itself with no way back. Closing never changes the science switch), `own_node`, `pool_url` (own node only; light mode is refused in words. Https, or this computer, as `https://host[:port]` only: a path or user name is refused; "" mines solo; running mining moves over at once. A refused or failed change leaves the address as it was. Turning `own_node` off while solo is refused in words) | what `settings.get` gives. A proxy is `socks5://host:port` or `http://host:port`. `own_node` switches the running wallet between light mode and its own node (a few seconds; the wallet stays open; mining moves over); it can fail with words, and then nothing changed. The own node's first peer is the goose pool's node unless the app was given peers. |
 
 ### Science (Kessler@Home, team 79)
 
@@ -200,7 +200,14 @@ screen shows `note` plainly and offers nothing to click.
 
 | name | args | answer |
 |---|---|---|
-| `app.quit` | | stops mining, the science client the wallet started, and the wallet's node, then closes the window |
+| `app.quit` | | stops mining, the science client the wallet started (and every program it started), and the wallet's node, saves the settings, removes the tray icon if there is one, then closes the window and ends the program. The tray icon's Quit does the same |
+
+Closing the window is not quitting: with `keep_in_tray` on (the default) and a tray to show, the X or Alt+F4 hides the
+window and the wallet runs on. The tray icon (the wallet's goose) is there while the window is hidden: a left or double
+click shows the window, a right click gives a small menu, Open and Quit. Starting the wallet again on the same data
+folder shows the running wallet's window instead of starting a second wallet: the running one holds `wallet.lock` in the
+data folder, and the second start leaves a note, `show.request`, which the running wallet sees within half a second. The
+wallet has no network listener for any of this.
 
 ## Events (`goose.on`)
 
@@ -214,6 +221,7 @@ screen shows `note` plainly and offers nothing to click.
 | `refused` | `{id, code}` when a send on its way is now refused by the chain (it will not land; its GOOSE stays) |
 | `update` | what `update.check` gives, when it changes |
 | `locked` | `{why: "idle"}` when the idle lock locked the wallet: the screens go back to the unlock screen |
+| `tray` | `{first: true}` once, the first time the window is closed to the tray (never again, also after a restart: `tray_hint_seen` in settings.json): the screens show a toast saying the wallet is still running and how to quit it. The window stays on screen for 5 seconds so that it can be read, then goes to the tray |
 
 ## Rules for the screens
 
