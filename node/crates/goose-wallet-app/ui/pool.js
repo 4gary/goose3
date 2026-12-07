@@ -5,7 +5,7 @@
    app.js hands in its helpers (x) when it draws the tab: nothing here talks to window.goose by itself. */
 'use strict';
 const GOOSE_POOL = (() => {
-  const P = { x: null, stats: null, team: null, gpus: null, err: false, at: 0, teamAt: 0, gpuAt: 0, found: null, sci: null, scene: null };
+  const P = { x: null, stats: null, team: null, gpus: null, err: false, at: 0, teamAt: 0, gpuAt: 0, gpuErr: false, found: null, sci: null, scene: null };
   // each block's reward, as the chain's rules split it (spec/03, 4.1): 1% dev, then 20% miners, 30% goose pool, 50% science vault
   const SPLIT = [['Miners', 0.198, 'var(--clay)'], ['Goose pool', 0.297, 'var(--mint)'], ['Science vault', 0.495, 'var(--yolk)'], ['Dev', 0.01, 'var(--ink-l)']];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -60,10 +60,10 @@ const GOOSE_POOL = (() => {
       + st('YOUR GPU', prog != null ? pct(prog) : '–', run ? 'task done' : 'no task now', 'sci') + st('SCIENCE', gpuWord, on ? `GPU ${x.num(sci.gpu_pct)}%` : 'on this PC', 'sci') + gpuSeen(G) + vault(s));
     set('#pTeam', teamCard(t));
     const th = sci && sci.tasks_hour, td = sci && sci.tasks_day, W = G ? G.workers : [];
-    set('#pTasks', th == null || td == null ? 'This PC: –' : `This PC: ${x.num(th)} in the last hour · ${x.num(td)} in the last 24 h`);
+    set('#pTasks', th == null || td == null ? 'This PC: –' : `This PC: ${x.num(th)} in the last hour · ${x.num(td)} in the last 24 h, from the tasks BOINC still lists`);
     set('#pWorkersK', G && G.count > 0 ? `SCIENCE WORKERS · ${x.num(G.count)} ON TEAM` : 'SCIENCE WORKERS');
     set('#pWorkersH', W.length ? '<span class="ad">GPU</span><span>credit/h</span><span>total</span><span>seen</span>' : '');
-    set('#pWorkers', W.length ? W.slice(0, 100).map(w => gpuRow(w, G)).join('') : `<p class="pnote">${G ? 'No GPUs are listed for the team yet.' : 'The goose pool has not read the team\'s GPUs yet.'}</p>`);
+    set('#pWorkers', W.length ? W.slice(0, 100).map(w => gpuRow(w, G)).join('') : `<p class="pnote">${G ? 'No GPUs are listed for the team yet.' : P.gpuErr ? 'The goose pool is not answering.' : P.gpus && P.gpus.missing ? 'This goose pool does not list them.' : 'The goose pool has not read the team\'s GPUs yet.'}</p>`);
     set('#pGpu', `<div class="k">YOUR GPU NOW</div><div class="gn"><div><b>${run ? 'A Kessler task is running' : gpuWord === 'On' ? 'Waiting for a Kessler task' : 'GPU science is ' + gpuWord.toLowerCase() + ' on this PC'}</b><span class="sd">${sci && sci.temp_c != null ? x.num(sci.temp_c) + ' °C · ' : ''}${x.esc(sci && sci.note && sci.note !== sci.link_note ? sci.note : 'Science runs only while you keep it on.')}</span></div>${prog != null ? `<div class="pm g"><i style="width:${pct(prog)}"></i></div>` : ''}<div class="sd"><a class="link" href="#science">Science tab</a>: the switch, the pause and the GPU dial live there.</div></div>`);
     const bl = s && Array.isArray(s.recent_blocks) ? s.recent_blocks.slice(0, 10) : [];
     set('#pBlocks', bl.length ? bl.map(blockRow).join('') : `<p class="pnote">${s ? 'No pool blocks recorded yet.' : P.err ? 'The goose pool is not answering.' : 'Asking the goose pool…'}</p>`);
@@ -74,7 +74,7 @@ const GOOSE_POOL = (() => {
   }
   // the team's GPUs (pool.science, 100 at most): the numbers are measured by the pool, a dash is "not known"
   const gpuHour = G => { const h = G ? G.workers.filter(w => typeof w.credit_hour === 'number' && isFinite(w.credit_hour)) : [];
-    return st('CREDIT / HOUR', h.length ? big(Math.round(h.reduce((n, w) => n + w.credit_hour, 0))) : '–', h.length && G.count > G.workers.length ? `the fastest ${P.x.num(G.workers.length)} GPUs, last 24 h` : 'whole team, last 24 h', 'sci'); };
+    return st('CREDIT / HOUR', h.length ? big(Math.round(h.reduce((n, w) => n + w.credit_hour, 0))) : '–', h.length && G.count > G.workers.length ? `the fastest ${P.x.num(G.workers.length)} GPUs, recent average` : 'whole team, recent average', 'sci'); };
   const gpuDay = G => Math.floor((G && Number(G.time) > 0 ? Number(G.time) : Date.now() / 1000) / 86400);
   const gpuSeen = G => st('GPU WORKERS', G ? P.x.num(G.workers.filter(w => w.last_seen != null && gpuDay(G) - Math.floor(w.last_seen / 86400) <= 0).length) : '–', G && G.count > G.workers.length ? `seen today, of the fastest ${P.x.num(G.workers.length)}` : 'GPUs seen today', 'sci');
   function gpuRow(w, G) {
@@ -145,7 +145,7 @@ const GOOSE_POOL = (() => {
       try { const s = await x.call('pool.stats'); s.list = Array.isArray(s.list) ? s.list : []; if (P.found != null && s.blocks_found > P.found && P.scene) P.scene.block(); P.found = s.blocks_found; P.stats = s; P.err = false; }
       catch (e) { P.err = true; } }
     if (now - P.teamAt > (P.team && P.team.ready ? 300000 : 20000)) { P.teamAt = now; try { P.team = await x.call('pool.team'); } catch (e) {} }
-    if (now - P.gpuAt > (P.gpus && P.gpus.ready ? 300000 : 20000)) { P.gpuAt = now; try { P.gpus = await x.call('pool.science'); } catch (e) {} }
+    if (now - P.gpuAt > (P.gpus && (P.gpus.ready || P.gpus.missing) ? 300000 : 20000)) { P.gpuAt = now; try { P.gpus = await x.call('pool.science'); P.gpuErr = false; } catch (e) { P.gpuErr = true; } }
     paint();
   }
   // a science task of this PC ended: it ran, and now none runs or a fresh one started
