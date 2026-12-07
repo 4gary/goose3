@@ -533,8 +533,8 @@ impl Peers {
         g.active.len()
     }
 
-    /// The most work any asked peer stated lately, with its height: only from peers that are connected,
-    /// answered within `fresh` seconds and are not resting on an empty claim (one that stated more work
+    /// The most work any asked peer stated lately, with its height: only from peers that answered within
+    /// `fresh` seconds, were not told gone since, and are not resting on an unbacked claim (one that stated more work
     /// and gave no headers for it must not hold the node back). None when no peer qualifies.
     pub fn best_claim(&self, fresh: f64) -> Option<(u64, U512)> {
         let mono = self.mono();
@@ -542,7 +542,7 @@ impl Peers {
         g.active
             .iter()
             .filter_map(|u| g.known.get(u))
-            .filter(|p| p.connected && !p.other_chain && p.empty == 0)
+            .filter(|p| !p.other_chain && p.empty == 0)
             .filter(|p| p.last_ok.is_some_and(|t| mono - t <= fresh))
             .filter_map(|p| p.claim)
             .max_by(|a, b| a.1.cmp(&b.1))

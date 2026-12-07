@@ -308,7 +308,13 @@ fn gone(n: &Arc<Node>, url: &str) {
     if let Some(s) = &n.sync {
         s.forget(url);
     }
-    let was = n.peers.with(url, |p| std::mem::replace(&mut p.connected, false)).unwrap_or(true);
+    let was = n
+        .peers
+        .with(url, |p| {
+            p.claim = None;
+            std::mem::replace(&mut p.connected, false)
+        })
+        .unwrap_or(true);
     if was {
         let peer = Some(url.to_string());
         let _ = job(n, Class::Control, move |c| {
@@ -594,7 +600,6 @@ fn catch_up(n: &Arc<Node>, url: &str) -> S<()> {
             penalise(n, url, 20);
             return Ok(());
         }
-        n.peers.with(url, |p| p.empty = 0);
         let now = n.clock.now();
         let peer = Some(url.to_string());
         let res = match n.offer_headers(&peer, hbs.clone(), now, 30.0, None, &|| s.stopping()) {
@@ -602,6 +607,18 @@ fn catch_up(n: &Arc<Node>, url: &str) -> S<()> {
             Err(_) => return Err(Stop::Skip),
         };
         after_peer(n, url, &res, "headers", &[], true);
+        // Issue 209: a peer's stated work holds this node back (`in_step`) only while the peer backs it. New
+        // headers back it. Headers the node already holds back it only while bodies are still to come.
+        if res.status == "accepted" {
+            n.peers.with(url, |p| p.empty = 0);
+        } else if res.status == "known" {
+            let pending = job(n, Class::Reads, |c| Ok(!c.missing.is_empty()))?;
+            if !pending {
+                n.peers.with(url, |p| p.empty += 1);
+                return Ok(());
+            }
+            n.peers.with(url, |p| p.empty = 0);
+        }
         if !matches!(res.status, "accepted" | "known") {
             // `dropped`: what of the branch is in this batch has no more work than the tip. If the
             // batch was full and began with headers the node holds, the branch starts later: ask once
@@ -612,6 +629,8 @@ fn catch_up(n: &Arc<Node>, url: &str) -> S<()> {
                 frm += known;
                 continue;
             }
+            // headers that carry no more work than the tip back no claim of more
+            n.peers.with(url, |p| p.empty += 1);
             return Ok(());
         }
         bodies(n, url)?;
