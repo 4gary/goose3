@@ -5,7 +5,36 @@ use crate::errors::CodecError;
 use crate::hash::{Addr, Hash, Tagged};
 use crate::params::{Params, ORACLE_COUNT, ORACLE_SET_K};
 
+/// 01 §5: the length of a format-1 header. A format-2 header is [`HEADER_LEN_XMRIG`]; use [`header_len`] for
+/// the length of a network's header.
 pub const HEADER_LEN: usize = 194;
+/// 01 §5: the length of a format-2 header.
+pub const HEADER_LEN_XMRIG: usize = 190;
+/// 01 §5: where stock XMRig writes its 4-byte nonce, the offset of the nonce in a format-2 header.
+pub const XMRIG_NONCE_AT: usize = 39;
+/// 06 §1: HEADER_FORMAT 1 (194 bytes, 8-byte nonce at byte 186) and 2 (190 bytes, 4-byte nonce at byte 39).
+pub const HEADER_CLASSIC: u8 = 1;
+pub const HEADER_XMRIG: u8 = 2;
+
+/// 01 §5: the length of a header of the given format (194 in format 1, 190 in format 2).
+pub fn header_len(fmt: u8) -> usize {
+    if fmt == HEADER_XMRIG {
+        HEADER_LEN_XMRIG
+    } else {
+        HEADER_LEN
+    }
+}
+
+/// 01 §5: (offset, size in bytes) of the nonce in a header of the given format. Little-endian in both:
+/// (186, 8) in format 1 and (39, 4) in format 2.
+pub fn nonce_span(fmt: u8) -> (usize, usize) {
+    if fmt == HEADER_XMRIG {
+        (XMRIG_NONCE_AT, 4)
+    } else {
+        (HEADER_LEN - 8, 8)
+    }
+}
+
 pub const PK_LEN: usize = 1312;
 pub const SIG_LEN: usize = 2420;
 pub const TX_SEND: u8 = 0x01;
@@ -112,6 +141,8 @@ pub struct Header {
 }
 
 impl Header {
+    /// The 194 bytes of a format-1 header. For a network whose HEADER_FORMAT is not known to be 1, use
+    /// [`Header::encode_for`].
     pub fn encode(&self) -> [u8; HEADER_LEN] {
         let mut w = Writer(Vec::with_capacity(HEADER_LEN));
         w.u16(self.version)
@@ -125,6 +156,56 @@ impl Header {
             .u64(self.extranonce)
             .u64(self.nonce);
         w.0.try_into().unwrap()
+    }
+
+    /// 01 §5: the header in the given format. In format 2 `prev` is written in two parts around the 4-byte
+    /// nonce; a nonce that does not fit in 32 bits cannot be written (an error, never a truncation).
+    pub fn encode_for(&self, fmt: u8) -> Result<Vec<u8>, CodecError> {
+        if fmt != HEADER_XMRIG {
+            return Ok(self.encode().to_vec());
+        }
+        if self.nonce > u32::MAX as u64 {
+            return Err(CodecError("a format-2 nonce is 32 bits"));
+        }
+        let mut w = Writer(Vec::with_capacity(HEADER_LEN_XMRIG));
+        w.u16(self.version).u64(self.height).bytes(&self.prev[..29]);
+        w.u32(self.nonce as u32).bytes(&self.prev[29..]);
+        w.u64(self.time).bytes(&self.target).bytes(&self.miner);
+        w.bytes(&self.body_root).bytes(&self.state_root).u64(self.extranonce);
+        debug_assert_eq!(w.0.len(), HEADER_LEN_XMRIG);
+        Ok(w.0)
+    }
+
+    /// 01 §5: a header of the given format (190 bytes in format 2, 194 otherwise); every value of every
+    /// field is encodable.
+    pub fn decode_for(b: &[u8], fmt: u8) -> Result<Header, CodecError> {
+        if fmt != HEADER_XMRIG {
+            return Header::decode(b);
+        }
+        if b.len() != HEADER_LEN_XMRIG {
+            return Err(CodecError("a format-2 header is exactly 190 bytes"));
+        }
+        let mut r = Reader::new(b);
+        let version = r.u16()?;
+        let height = r.u64()?;
+        let prev_a: [u8; 29] = r.arr()?;
+        let nonce = r.u32()? as u64;
+        let prev_b: [u8; 3] = r.arr()?;
+        let mut prev = [0u8; 32];
+        prev[..29].copy_from_slice(&prev_a);
+        prev[29..].copy_from_slice(&prev_b);
+        Ok(Header {
+            version,
+            height,
+            prev,
+            time: r.u64()?,
+            target: r.arr()?,
+            miner: r.arr()?,
+            body_root: r.arr()?,
+            state_root: r.arr()?,
+            extranonce: r.u64()?,
+            nonce,
+        })
     }
 
     /// The header is exactly 194 bytes; every value of every field is encodable.

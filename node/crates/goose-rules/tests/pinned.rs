@@ -120,6 +120,20 @@ fn every_pinned_network_equals_the_python_reference_vectors() {
 }
 
 #[test]
+fn goosecoin_3_xmrig_equals_the_python_reference_vectors() {
+    // spec/vectors-xmrig holds the format-2 network; spec/vectors does not change (issue 159)
+    let lines = std::fs::read_to_string(repo().join("spec/vectors-xmrig/prim/nets.jsonl")).unwrap();
+    let line = lines
+        .lines()
+        .find(|l| l.contains("\"id\":\"net/xmrig\""))
+        .expect("net/xmrig in vectors-xmrig nets.jsonl");
+    let p = pin("goosecoin-3-xmrig");
+    assert_eq!(json_hex(line, "params_hash"), p.params_hash);
+    assert_eq!(json_hex(line, "first_state_root"), p.first_state_root);
+    assert_eq!(json_hex(line, "chain_id"), p.chain_id);
+}
+
+#[test]
 fn the_built_in_values_rebuild_the_pinned_constants() {
     for (net, row) in PINNED {
         let Pinned::Yes(pin) = row else { continue };

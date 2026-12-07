@@ -103,6 +103,11 @@ pub fn params_from_net(o: &Value) -> Result<Params, String> {
     for name in HASHED_U64.iter().chain(["POW_ALGO"].iter()) {
         v.set(name, num(q, name)?);
     }
+    // 01 §5: a net without HEADER_FORMAT has format 1 (spec/vectors-xmrig/README.md)
+    v.header_format = match q.get("HEADER_FORMAT") {
+        None => 1,
+        Some(_) => num(q, "HEADER_FORMAT")?,
+    };
     v.net_id = s(o, "net_id")?.to_string();
     v.start_target = big_hex(s(q, "START_TARGET")?)?;
     v.pow_limit = big_hex(s(q, "POW_LIMIT")?)?;

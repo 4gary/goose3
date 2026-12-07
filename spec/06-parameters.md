@@ -278,9 +278,17 @@ and `CHAIN_ID`:
 | root of the first state | `08502cd14bd95f6a7b1ccc76d7e18bc7a7a9f62f3e8b09d7eb86164141af402b` |
 | `CHAIN_ID` | `ec6848b87248d236d1925837850fc9305dfcf9175134bfdf7544a01a86946370` |
 
-goosecoin-3-xmrig's constants, for the values a program has built in for it (§1), are in
-`spec/vectors-xmrig/nets/xmrig.json` (`params_hash`, `first_state_root`, `chain_id`). They move into a
-table here once the Rust program pins them (issue 159, part 2).
+The constants of goosecoin-3-xmrig, for the values a program has built in for it: those of §1
+with the public test keys, `HEADER_FORMAT` 2, `GENESIS_TIME` 1,796,601,600 (2026-12-07 00:00:00 UTC),
+`GENESIS_HEIGHT` 0 and the empty first state. The first block is the 190 header bytes of format 2
+(01 §5). A program has them built in and refuses to start this network if it rebuilds others
+(issue 159):
+
+| constant | value |
+|---|---|
+| `PARAMS_HASH` | `d113c8b3d51c6999cf19579e3183908c6a374834809423161194ed45cf920a6a` |
+| root of the first state | `5dd0dbe4bb484a24d4ff68918b20a96d95e0b291fb34c171125e06e88eaa44ee` |
+| `CHAIN_ID` | `d4e6a5f27a4e5735488a4516ec998b0c8d1aae3eee75f3c08eea83a69bc59149` |
 
 <!-- launch pin: node/tools/pin_launch.py writes goosecoin-3's constants here -->
 The constants of goosecoin-3, for its launch values: those of §1 with the launch keys of

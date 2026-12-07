@@ -16,7 +16,7 @@ pub fn epoch_key(p: &Params, height: u64) -> Hash {
     h(&p.net_id, "randomx-key", &(height / p.epoch_blocks).to_le_bytes())
 }
 
-/// The 32-byte proof-of-work hash of a header (194 bytes). The height is read from the header.
+/// The 32-byte proof-of-work hash of a header (194 or 190 bytes; the height is at byte 2 in both formats).
 pub fn pow_hash(p: &Params, header: &[u8]) -> Hash {
     let mut hb = [0u8; 8];
     hb.copy_from_slice(&header[2..10]);
@@ -32,9 +32,32 @@ pub fn pow_hash_at(p: &Params, header: &[u8], height: u64) -> Hash {
     }
 }
 
-/// be(pow_hash) <= be(target)
+/// The format-1 work check, be(pow_hash) <= be(target). A program that may run a format-2 network uses
+/// [`meets_target_for`] (or [`meets_target_fmt`]).
 pub fn meets_target(hash: &Hash, target: &[u8; 32]) -> bool {
     hash[..] <= target[..]
+}
+
+/// 04 §1: be(pow_hash) <= be(target) in header format 1; le(pow_hash) <= be(target) in format 2 (the Monero
+/// rule: the hash is read as a little-endian number, so its last byte is its top byte).
+pub fn meets_target_fmt(hash: &Hash, target: &[u8; 32], fmt: u8) -> bool {
+    if fmt == crate::codec::HEADER_XMRIG {
+        // compare from the most significant byte of the hash (its last) down against the target's first
+        for i in 0..32 {
+            let (a, b) = (hash[31 - i], target[i]);
+            if a != b {
+                return a < b;
+            }
+        }
+        true
+    } else {
+        meets_target(hash, target)
+    }
+}
+
+/// [`meets_target_fmt`] in the network's own header format.
+pub fn meets_target_for(p: &Params, hash: &Hash, target: &[u8; 32]) -> bool {
+    meets_target_fmt(hash, target, p.header_format)
 }
 
 /// 04 §4: work(block) = 2^256 // (be(target) + 1), at least 1.
