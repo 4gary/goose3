@@ -110,7 +110,8 @@
      its one line beside it (shown only where it fits whole), and the chain pills. ---------- */
   const TABS = [['wallet', 'Wallet'], ['mine', 'Mine'], ['pool', 'Pool'], ['science', 'Science'], ['explorer', 'Explorer'], ['settings', 'Settings']];
   const V = Object.create(null), WIRE = Object.create(null);   // no inherited names: a tab is only what is listed here
-  const testnet = () => !!S.info && /test/.test(S.info.net || '');
+  // any network but goosecoin-3 itself (the test, rehearsal and goosecoin-3-xmrig networks) is play money
+  const testnet = () => !!S.info && !!S.info.net && S.info.net !== 'goosecoin-3';
   const pills = (more = '') => `<div class="status">${more}<span class="pill" id="pill-chain"><i></i><span data-b="chain">Block …</span></span><span class="pill hide-ph" id="pill-src" style="--d:var(--clay)" hidden><i></i><span data-b="peers"></span></span></div>`;
   const head = (title, lede, more = '') => `<header class="top"><h1 class="title">${title}</h1><p class="lede">${lede}</p>${pills(more)}</header>`;
   // the wallet's own three links (app.info links). The address never goes into the page: only its name does,
