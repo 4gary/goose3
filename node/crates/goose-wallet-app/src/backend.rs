@@ -1595,15 +1595,13 @@ impl Backend {
                 let id = o.get("id").and_then(Value::as_str).ok_or("the node's answer has no block id")?;
                 let hex = o.get("block").and_then(Value::as_str).ok_or("the node's answer has no block")?;
                 let bytes = goose_rules::codec::from_hex(hex).map_err(|_| "the node's block is not hex".to_string())?;
-                if bytes.len() < goose_rules::codec::HEADER_LEN {
+                let n = self.p.header_len();
+                if bytes.len() < n {
                     return Err("the node's block is too short".into());
                 }
-                let hdr = goose_rules::codec::Header::decode(&bytes[..goose_rules::codec::HEADER_LEN])
+                let hdr = goose_rules::codec::Header::decode_for(&bytes[..n], self.p.header_format)
                     .map_err(|_| "the node's block header does not read".to_string())?;
-                let own_id = goose_rules::codec::to_hex(&goose_rules::codec::block_id(
-                    &self.p,
-                    &bytes[..goose_rules::codec::HEADER_LEN],
-                ));
+                let own_id = goose_rules::codec::to_hex(&goose_rules::codec::block_id(&self.p, &bytes[..n]));
                 if own_id != id.to_ascii_lowercase()
                     || height.is_some_and(|h| h != hdr.height)
                     || want_id.is_some_and(|w| w != own_id)

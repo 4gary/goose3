@@ -100,6 +100,10 @@ mod tests {
     }
 
     fn block(p: &Params) -> Vec<u8> {
+        block_for(p, 1)
+    }
+
+    fn block_for(p: &Params, fmt: u8) -> Vec<u8> {
         let send = Tx::Send(Send {
             from: [1; 32],
             to: [2; 32],
@@ -122,7 +126,7 @@ mod tests {
             extranonce: 0,
             nonce: 0,
         };
-        let mut b = hdr.encode().to_vec();
+        let mut b = hdr.encode_for(fmt).unwrap();
         b.extend(body.encode());
         b
     }
@@ -151,6 +155,19 @@ mod tests {
             (Some(12), Some(1_700_000_360))
         );
         assert!(find_tx(&p, "ab", &b, &"0".repeat(64), 5).is_err());
+    }
+
+    #[test]
+    fn a_format_2_block_reads_on_the_xmrig_net() {
+        let p = goose_wallet::params_for("goosecoin-3-xmrig", &[], None).unwrap();
+        assert_eq!(p.header_len(), 190);
+        let b = block_for(&p, 2);
+        let s = summary(&p, "ab", &b).unwrap();
+        assert_eq!((s["height"].as_u64(), s["tx_count"].as_u64()), (Some(12), Some(1)));
+        let d = detail(&p, "ab", &b, 1).unwrap();
+        assert_eq!(d["txs"][0]["kind"], "send");
+        // the same bytes are not a block on a format-1 net
+        assert!(summary(&params(), "ab", &b).is_err());
     }
 
     #[test]

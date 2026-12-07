@@ -182,7 +182,7 @@ fn run(p: Arc<Params>, miner: Arc<Miner>, want: Arc<Mutex<Want>>, seen: Arc<Mute
             .get("header")
             .and_then(Value::as_str)
             .and_then(|h| goose_rules::codec::from_hex(h).ok())
-            .filter(|h| h.len() == 194);
+            .filter(|h| h.len() == p.header_len());
         let (target, share) = (hex32(work.get("target")), hex32(work.get("share_target")));
         let (Some(job), Some(header), Some(target), Some(share)) = (job, header, target, share) else {
             set(
