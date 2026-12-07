@@ -21,6 +21,10 @@ pub struct Settings {
     pub mining_toasts: bool,
     /// The wallet locks itself after IDLE_LOCK_SECONDS without use, as the Lock button does. Off by default.
     pub idle_lock: bool,
+    /// Closing the window leaves the wallet running in the system tray (on by default); off: closing quits.
+    pub keep_in_tray: bool,
+    /// The first close to the tray has said, once, that the wallet is still running (never shown again).
+    pub tray_hint_seen: bool,
     /// The wallet runs its own node (Full) instead of using the goose pool's (light mode).
     pub own_node: bool,
     pub pool_url: String,
@@ -83,6 +87,8 @@ impl Settings {
             start_mining: v.get("start_mining").and_then(Value::as_bool).unwrap_or(mining_default),
             mining_toasts: v.get("mining_toasts").and_then(Value::as_bool).unwrap_or(false),
             idle_lock: v.get("idle_lock").and_then(Value::as_bool).unwrap_or(false),
+            keep_in_tray: v.get("keep_in_tray").and_then(Value::as_bool).unwrap_or(true),
+            tray_hint_seen: v.get("tray_hint_seen").and_then(Value::as_bool).unwrap_or(false),
             own_node: v.get("own_node").and_then(Value::as_bool).unwrap_or(false),
             pool_url: v.get("pool_url").and_then(Value::as_str).unwrap_or("").to_string(),
             solo: v.get("solo").and_then(Value::as_bool).unwrap_or(false),
@@ -118,7 +124,7 @@ impl Settings {
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         write(
             &dir.join("settings.json"),
-            &json!({"threads": self.threads, "proxy": self.proxy, "start_mining": self.start_mining, "mining_toasts": self.mining_toasts, "idle_lock": self.idle_lock, "own_node": self.own_node,
+            &json!({"threads": self.threads, "proxy": self.proxy, "start_mining": self.start_mining, "mining_toasts": self.mining_toasts, "idle_lock": self.idle_lock, "keep_in_tray": self.keep_in_tray, "tray_hint_seen": self.tray_hint_seen, "own_node": self.own_node,
                     "pool_url": self.pool_url, "solo": self.solo, "gpu_on": self.gpu_on, "paused_until": self.paused_until,
                     "pause_on_battery": self.pause_on_battery, "temp_limit_c": self.temp_limit_c, "gpu_pct": self.gpu_pct,
                     "science_held": self.science_held, "sci_user": self.sci_user, "fetchers": self.fetchers,

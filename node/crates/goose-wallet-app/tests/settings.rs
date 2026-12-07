@@ -1484,3 +1484,38 @@ fn another_user_may_be_asked_for_while_the_paying_one_moves_away_as_allowed() {
     b.close();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Keeping the wallet in the tray when the window closes is on by default, is the person's switch (a wrong value
+/// changes nothing), is saved, and never touches science. The hint that says the wallet is still running comes
+/// once, and not again after a restart (issue #132).
+#[test]
+fn keep_in_the_tray_is_on_by_default_is_saved_and_the_hint_comes_once() {
+    let dir = std::env::temp_dir().join(format!("goose-app-tray-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    assert_eq!(b.call("settings.get", &json!({}))["keep_in_tray"], Value::Bool(true));
+    assert!(b.keep_in_tray());
+    let gpu = b.call("science.status", &json!({}))["gpu"].clone();
+    assert_eq!(b.call("settings.set", &json!({"keep_in_tray": "yes"}))["ok"], Value::Bool(false));
+    assert_eq!(b.call("settings.get", &json!({}))["keep_in_tray"], Value::Bool(true));
+    assert_eq!(b.call("settings.set", &json!({"keep_in_tray": false}))["keep_in_tray"], Value::Bool(false));
+    assert!(!b.keep_in_tray());
+    assert_eq!(b.call("science.status", &json!({}))["gpu"], gpu, "science is not touched");
+    // the hint: once
+    assert!(b.tray_hint_due());
+    assert!(!b.tray_hint_due());
+    b.close();
+    drop(b);
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+    assert_eq!((saved["keep_in_tray"].clone(), saved["tray_hint_seen"].clone()), (Value::Bool(false), Value::Bool(true)), "{saved}");
+    let b = mini(&dir);
+    assert_eq!(b.call("settings.get", &json!({}))["keep_in_tray"], Value::Bool(false));
+    assert!(!b.tray_hint_due(), "not again after a restart");
+    b.close();
+    // a settings file from before this existed keeps the new default: on
+    std::fs::write(dir.join("settings.json"), "{\"threads\": 1}\n").unwrap();
+    let b = mini(&dir);
+    assert!(b.keep_in_tray() && b.tray_hint_due());
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}

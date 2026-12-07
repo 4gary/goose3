@@ -349,9 +349,13 @@ impl Bundle {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(target_os = "linux")]
-        if self.guard.is_some() {
-            // its own process group, so that a kill reaches the science apps it started too (see `Proc::kill`)
+        {
+            // its own process group (also a stand-in client's), so that ending it reaches the science apps it
+            // started too (see `Proc::kill`, `Proc::end_family`)
             std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        }
+        #[cfg(target_os = "linux")]
+        if self.guard.is_some() {
             if let Some(v) = with_wsl_libs(std::env::var_os("LD_LIBRARY_PATH"), Path::new(WSL_LIBS).join("libcuda.so").is_file()) {
                 cmd.env("LD_LIBRARY_PATH", v);
             }
@@ -364,7 +368,7 @@ impl Bundle {
         let tied_by_launch = self.guard.is_some();
         let child = job::spawn(cmd, tied_by_launch).map_err(|e| format!("BOINC would not start: {e}"))?;
         let tied = tied_by_launch || job::tie(&child);
-        Ok(Proc { child, started: Instant::now(), tied, quit_asked: None, password })
+        Ok(Proc { child, started: Instant::now(), tied, quit_asked: None, password, reaped: false })
     }
 }
 
@@ -402,6 +406,9 @@ pub struct Proc {
     pub quit_asked: Option<Instant>,
     /// The control password this start of the client was given (held in memory only, wiped when dropped).
     password: Arc<Zeroizing<String>>,
+    /// The client has been collected (`try_wait` saw it end): its process number may belong to another process now,
+    /// so its group is never signalled again.
+    reaped: bool,
 }
 
 impl Proc {
@@ -416,7 +423,17 @@ impl Proc {
     }
 
     pub fn running(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        if self.reaped {
+            return false;
+        }
+        match self.child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(_)) => {
+                self.reaped = true;
+                false
+            }
+            Err(_) => false,
+        }
     }
 
     /// The client's process number while it runs (the GPU work dial looks only below it).
@@ -429,8 +446,16 @@ impl Proc {
     /// when they find it gone (BOINC's apps stop within about 30 seconds of losing their client, as they do after
     /// a `kill -9` of the wallet, which no code of the wallet's can catch).
     pub fn kill(&mut self) {
-        #[cfg(target_os = "linux")]
-        if self.tied && self.child.id() > 1 {
+        self.kill_group();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Linux: SIGKILL to the client's process group (its own, made at the start: the group's number is the client's
+    /// process number, which no other process can have while the client is not collected or the group has members).
+    #[cfg(target_os = "linux")]
+    fn kill_group(&self) {
+        if self.child.id() > 1 && !self.reaped {
             if let Some(k) = first_trusted(&["/usr/bin/kill", "/bin/kill"]).filter(|k| trusted(k).is_ok()) {
                 let _ = Command::new(k)
                     .args(["-KILL", "--"])
@@ -441,20 +466,63 @@ impl Proc {
                     .status();
             }
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 
-    /// Waits up to `t` for the client to end; true if it has.
-    pub fn wait_for(&mut self, t: Duration) -> bool {
+    #[cfg(not(target_os = "linux"))]
+    fn kill_group(&self) {}
+
+    /// The wallet quits: ends what the client left running below it. Unix: the client's own process group, which
+    /// holds all it started. Windows: the wallet's job object, which holds the client and all that it started (it is
+    /// not used again, so this is for the end only).
+    pub fn end_family(&mut self) {
+        self.kill_group();
+        #[cfg(windows)]
+        if self.tied {
+            job::end_all();
+        }
+    }
+
+    /// The quit: waits up to `t` for the client to end, then ends everything it started, then (if it did not end in
+    /// time) the client itself; true if it ended by itself. On Linux the client is not collected before its group
+    /// is ended (`gone_uncollected`), so that the group's number cannot belong to another process by then.
+    pub fn wait_then_end_family(&mut self, t: Duration) -> bool {
         let end = Instant::now() + t;
-        while self.running() {
+        let gone = loop {
+            if self.gone_uncollected() {
+                break true;
+            }
             if Instant::now() >= end {
-                return false;
+                break false;
             }
             std::thread::sleep(Duration::from_millis(50));
+        };
+        self.end_family();
+        if gone {
+            let _ = self.child.wait();
+        } else {
+            self.kill();
         }
-        true
+        gone
+    }
+
+    /// Has the client ended? Linux: looked at without collecting it (it stays a zombie, which keeps its number
+    /// from any other process, until `wait`).
+    #[cfg(target_os = "linux")]
+    fn gone_uncollected(&mut self) -> bool {
+        let state = std::fs::read_to_string(format!("/proc/{}/stat", self.child.id()))
+            .ok()
+            .and_then(|t| t.rsplit_once(')').and_then(|(_, rest)| rest.trim().chars().next()));
+        match state {
+            Some('Z') | Some('X') => true,
+            // /proc cannot be read: ask the system itself (this may collect the client, which `reaped` records)
+            None => !self.running(),
+            _ => false,
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn gone_uncollected(&mut self) -> bool {
+        !self.running()
     }
 }
 
@@ -509,6 +577,7 @@ mod job {
         fn CreateJobObjectW(attributes: *mut std::ffi::c_void, name: *const u16) -> Handle;
         fn SetInformationJobObject(job: Handle, class: i32, info: *mut std::ffi::c_void, len: u32) -> i32;
         fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn TerminateJobObject(job: Handle, exit_code: u32) -> i32;
     }
 
     struct Job(Handle);
@@ -542,6 +611,17 @@ mod job {
             }
         })
         .as_ref()
+    }
+
+    /// Ends every process of the job at once: the client and all it started. Only when the wallet ends for good
+    /// (the job is not used again after it).
+    pub fn end_all() {
+        if let Some(j) = job() {
+            // SAFETY: the handle is the job made above, never closed
+            unsafe {
+                TerminateJobObject(j.0, 1);
+            }
+        }
     }
 
     /// Puts the client into the wallet's job; false if that did not work (the wallet then stops it itself).

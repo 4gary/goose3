@@ -611,6 +611,21 @@ fn secret_arg(a: &Value, k: &str, what: &str) -> Result<Option<Zeroizing<String>
     }
 }
 
+/// Makes the wallet's data folder if it is not there. Owner only, on a folder the wallet made: a folder the person
+/// named (--data) that was there before keeps its own permissions (the key file in it is owner-only either way).
+pub fn make_data_dir(data: &std::path::Path) -> Result<(), String> {
+    let made = !data.exists();
+    std::fs::create_dir_all(data).map_err(|e| format!("cannot make the data folder: {e}"))?;
+    #[cfg(unix)]
+    if made {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    let _ = made;
+    Ok(())
+}
+
 impl Backend {
     pub fn open(cfg: Config) -> Result<Arc<Backend>, String> {
         Self::open_with(cfg, true)
@@ -624,17 +639,7 @@ impl Backend {
 
     fn open_with(cfg: Config, save: bool) -> Result<Arc<Backend>, String> {
         let p = Arc::new(goose_wallet::params_for(&cfg.net, &cfg.test_params, cfg.genesis_time)?);
-        let made = !cfg.data.exists();
-        std::fs::create_dir_all(&cfg.data).map_err(|e| format!("cannot make the data folder: {e}"))?;
-        // owner only, on a folder the wallet made: a folder the person named (--data) that was there before keeps
-        // its own permissions (the key file in it is owner-only either way)
-        #[cfg(unix)]
-        if made {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&cfg.data, std::fs::Permissions::from_mode(0o700));
-        }
-        #[cfg(not(unix))]
-        let _ = made;
+        make_data_dir(&cfg.data)?;
         let mut settings = Settings::load(&cfg.data);
         if let Some(u) = &cfg.pool_url {
             settings.pool_url = u.clone();
@@ -1805,7 +1810,7 @@ impl Backend {
         Ok(
             json!({"threads": s.threads, "max_threads": max_threads(), "proxy": s.proxy, "pool_url": s.pool_url,
                   "start_mining": s.start_mining, "mining_toasts": s.mining_toasts, "idle_lock": s.idle_lock,
-                  "idle_lock_minutes": IDLE_LOCK_SECONDS / 60, "own_node": s.own_node}),
+                  "idle_lock_minutes": IDLE_LOCK_SECONDS / 60, "keep_in_tray": s.keep_in_tray, "own_node": s.own_node}),
         )
     }
 
@@ -1830,6 +1835,7 @@ impl Backend {
         let start_mining = flag("start_mining")?;
         let mining_toasts = flag("mining_toasts")?;
         let idle_lock = flag("idle_lock")?;
+        let keep_in_tray = flag("keep_in_tray")?;
         let own_node = flag("own_node")?;
         let threads = a
             .get("threads")
@@ -1874,6 +1880,9 @@ impl Backend {
             if l {
                 self.touch(); // the time counts from the switch, not from the last use before it
             }
+        }
+        if let Some(k) = keep_in_tray {
+            lock(&self.inner).settings.keep_in_tray = k;
         }
         if let Some(t) = threads {
             let on = lock(&self.inner).mining_on;
@@ -3085,6 +3094,23 @@ impl Backend {
         if let Some(f) = self.full() {
             f.stop();
         }
+    }
+
+    /// Closing the window leaves the wallet running in the tray (Settings: `keep_in_tray`, on by default).
+    pub fn keep_in_tray(&self) -> bool {
+        lock(&self.inner).settings.keep_in_tray
+    }
+
+    /// True once, the first time the window closes to the tray: the screens then say, in a toast, that the wallet
+    /// is still running and how to quit it. Saved at once, so it is never asked a second time.
+    pub fn tray_hint_due(&self) -> bool {
+        let mut i = lock(&self.inner);
+        if i.settings.tray_hint_seen {
+            return false;
+        }
+        i.settings.tray_hint_seen = true;
+        let _ = i.settings.save(&self.cfg.data);
+        true
     }
 
     /// The update is in place and the wallet is idle (see [`restart_ok`]): time to restart into it.

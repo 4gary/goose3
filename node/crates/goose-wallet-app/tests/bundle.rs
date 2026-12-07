@@ -212,6 +212,39 @@ fn a_client_that_will_not_leave_is_ended_when_the_wallet_quits() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A process still running (a process that was killed and not yet collected by its parent is not).
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|t| t.rsplit_once(')').and_then(|(_, rest)| rest.trim().chars().next()))
+        .is_some_and(|state| state != 'Z')
+}
+
+/// Quit (the tray's Quit, the Quit button: `app.quit`) leaves no goose process behind: the client and the programs
+/// it started are all gone, whether the client leaves when asked or never does (issue #132).
+#[test]
+fn quitting_ends_the_client_and_everything_it_started() {
+    for (tag, kind, port) in [("fam-good", Kind::Good, 31991), ("fam-stuck", Kind::Stuck, 31992)] {
+        let dir = std::env::temp_dir().join(format!("goose-bundle-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let f = Fake::new(tag, kind, port);
+        f.with_family();
+        let b = wallet(&dir, &f, port);
+        b.call("science.set", &json!({"gpu": "on"}));
+        until("the client and its program are up", || f.up() && f.grand_pid().is_some());
+        let (client, grand) = (
+            f.read("pid").trim().parse::<u32>().expect("the client's number"),
+            f.grand_pid().expect("the program's number"),
+        );
+        assert!(running(client) && running(grand), "{tag}: both run before the quit");
+        settled(&b, &f);
+        assert_eq!(b.call("app.quit", &json!({}))["ok"], true);
+        until("everything it started is gone", || !running(client) && !running(grand));
+        assert_eq!(f.read("state/gpu"), "never", "{tag}: and the GPU is left stopped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn a_bundle_whose_files_are_wrong_is_not_run() {
     let dir = std::env::temp_dir().join(format!("goose-bundle-bad-{}", std::process::id()));

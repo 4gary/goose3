@@ -1482,8 +1482,13 @@ impl Watch {
                     }
                     Err(_) => false,
                 };
-                if !asked || !p.wait_for(STOP_WAIT) {
-                    p.kill();
+                // the client's own exit is waited for; then everything it started goes too (before the client is
+                // collected, so that the group's number cannot have been given to another process); the client
+                // itself is ended if it could not be asked or has not gone
+                if asked {
+                    p.wait_then_end_family(STOP_WAIT);
+                } else {
+                    p.wait_then_end_family(Duration::ZERO);
                 }
             }
             return;

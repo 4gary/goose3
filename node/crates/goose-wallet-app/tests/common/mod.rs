@@ -60,6 +60,7 @@ impl Fake {
             "#!/bin/sh\necho \"$PWD|$*\" >> '{r}/client.log'\nrm -f '{r}/quit'\necho $$ > '{r}/pid'\n\
              if [ ! -s gui_rpc_auth.cfg ]; then echo made-by-the-client-itself > gui_rpc_auth.cfg; fi\n\
              cp gui_rpc_auth.cfg '{r}/state/pw'\ntouch '{r}/up'\n\
+             if [ -f '{r}/family' ]; then sleep 600 & echo $! > '{r}/grand'; fi\n\
              while [ ! -f '{r}/quit' ] || [ {ends} = 0 ]; do sleep 0.05; done\nrm -f '{r}/up'\n"
         );
         std::fs::write(root.join("boinc"), client).unwrap();
@@ -82,6 +83,17 @@ impl Fake {
             }
         });
         Fake { root, bundle, stop, port, _one: one }
+    }
+
+    /// The client starts a program of its own, as BOINC starts its science programs: its process number once the
+    /// client is up (call before the client starts).
+    pub fn with_family(&self) {
+        std::fs::write(self.root.join("family"), "").unwrap();
+    }
+
+    /// The process number of the program the client started.
+    pub fn grand_pid(&self) -> Option<u32> {
+        std::fs::read_to_string(self.root.join("grand")).ok()?.trim().parse().ok()
     }
 
     /// Gives the client these tasks: (name, "gpu" or "cpu", BOINC's result state: 1 downloading, 2 ready).
@@ -352,6 +364,9 @@ impl Drop for Fake {
         let _ = std::fs::write(self.root.join("quit"), "");
         self.stop.store(true, Ordering::SeqCst);
         let _ = std::net::TcpStream::connect(("127.0.0.1", self.port)); // wakes the port's thread so it ends
+        if let Some(p) = std::fs::read_to_string(self.root.join("grand")).ok().and_then(|p| p.trim().parse::<i32>().ok()) {
+            let _ = std::process::Command::new("kill").arg("-9").arg(p.to_string()).output();
+        }
         if let Some(p) = std::fs::read_to_string(self.root.join("pid")).ok().and_then(|p| p.trim().parse::<i32>().ok()) {
             let _ = std::process::Command::new("kill").arg(p.to_string()).output();
         }
