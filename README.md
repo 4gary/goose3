@@ -42,6 +42,7 @@ Public services of goosecoin-3:
 | Service | Address |
 |---|---|
 | Seed node | https://seed.goose3.plzgib.info |
+| Second seed node (another host) | https://seed2.goose3.plzgib.info |
 | Goose pool | https://pool.goose3.plzgib.info (the wallet's default) |
 
 ## Run the wallet
