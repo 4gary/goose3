@@ -476,6 +476,8 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 .raid.full .raid-key{top:22px;--edge:32px}
 .raid.full .raid-key .real{max-height:calc(100vh - 70px)}
 .mv-hero .raid:not(.full){background:none}
+/* Science and Mine stretch the same way: the scene card grows with the numbers card beside it (360 px at least) */
+.mv-top>.sx-hero{height:auto;min-height:360px}
 /* the tiles: big speed with its sparkline, four small numbers, the CPU threads */
 .mv-tiles{display:flex;flex-direction:column;gap:10px;padding:14px 16px}
 .mt{min-width:0}
@@ -733,7 +735,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sx-rule input[type=range]{margin:-1px 0 -5px}
 .sx-rule .mut{margin-top:auto}
 @media (max-width:1000px){.sx-gpu{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:760px){.sx-hero{height:auto}.sx-hero .raid:not(.full){flex:none;height:clamp(220px,62vw,300px)}}
+@media (max-width:760px){.sx-hero,.mv-top>.sx-hero{height:auto;min-height:0}.sx-hero .raid:not(.full){flex:none;height:clamp(220px,62vw,300px)}}
 @media (max-width:520px){.sx-gpu{grid-template-columns:minmax(0,1fr)}.sx-rule.span2{grid-column:auto}}
 
 /* ---- the Settings tab (the old wallet's settings.css). Top to bottom: the hero (the one key block: two dials and

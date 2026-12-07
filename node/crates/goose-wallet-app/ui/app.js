@@ -500,7 +500,7 @@
   V.mine = () => {
     const m = S.mining || { threads: 1, max_threads: 1 };
     const tile = (k, key) => `<div class="mt"><p class="eyebrow" data-b="${key}-k">${k}</p><div class="mt-v" data-b="${key}">…</div><p class="mt-d" data-b="${key}-d"></p></div>`;
-    return head('Mine', 'He is raiding the campus. You get paid.') + `<div class="mineview" id="v-mine">
+    return head('Mine', 'He is raiding the campus. You get paid.') + `<div class="page mineview" id="v-mine">
     <div class="mv-top">
       <section class="card sx-hero mv-hero" id="mv-hero" aria-labelledby="mv-head">
       <div class="raid" id="raid">
