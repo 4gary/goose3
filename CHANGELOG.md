@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The wallet knows two seed nodes by name (the main seed and a second one on another host), so it still finds the chain if one is down. Wallet only, no chain change.
+
 ## 1.6.0 (2026-12-06)
 
 Plain update, no chain change. (This also carries the changes planned as 1.5.0; there is no separate 1.5.0.)

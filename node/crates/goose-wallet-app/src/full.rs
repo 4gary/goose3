@@ -21,9 +21,10 @@ use goose_rules::params::Params;
 
 use crate::backend::Config;
 
-/// Seed nodes built into the wallet, tried when no peer is given. Empty until the maintainer names
-/// the seeds for a network; the goose pool is the fallback meanwhile.
-pub const SEEDS: &[&str] = &[];
+/// Seed nodes built into the wallet, tried when no peer is given. Two seeds on different hosts, so
+/// the wallet still finds the chain when one is down; the node tries each and keeps the peers that
+/// answer. Names only (never IP addresses), so a seed can move without a new wallet.
+pub const SEEDS: &[&str] = &["https://seed.goose3.plzgib.info", "https://seed2.goose3.plzgib.info"];
 
 const PEERS_FILE: &str = "peers.json";
 const SAVE_EVERY: Duration = Duration::from_secs(60);
@@ -207,6 +208,25 @@ mod tests {
             start_peers(&s(&["http://a:1"]), &["http://seed:1"], "http://pool:1"),
             s(&["http://a:1"])
         );
+    }
+
+    #[test]
+    fn built_in_seeds_are_distinct_https_names() {
+        assert!(SEEDS.len() >= 2);
+        for (i, u) in SEEDS.iter().enumerate() {
+            let host = u.strip_prefix("https://").expect("https");
+            assert!(!host.contains('/') && !host.contains(':'), "bare host: {u}");
+            assert!(host.chars().any(|c| c.is_ascii_alphabetic()) && host.contains('.'), "a name: {u}");
+            assert!(host.split('.').any(|l| l.chars().any(|c| c.is_ascii_alphabetic())), "not an IP: {u}");
+            assert!(!SEEDS[..i].contains(u), "duplicate: {u}");
+        }
+    }
+
+    #[test]
+    fn built_in_seeds_then_pool_by_default() {
+        let v = start_peers(&[], SEEDS, "https://pool.goose3.plzgib.info");
+        assert_eq!(v.len(), SEEDS.len() + 1);
+        assert_eq!(v.last().unwrap(), "https://pool.goose3.plzgib.info");
     }
 
     #[test]
