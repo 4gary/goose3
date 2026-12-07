@@ -225,7 +225,7 @@ wallet has no network listener for any of this.
 
 ## Rules for the screens
 
-- Every tab has the goose on it. Words: "mining" (never "pecking"), "science vault", "goose pool".
+- Every tab has the goose on it. Words: "mining" (never "pecking"), "science vault", "goose pool" (the GPU science side; CPU mining is "RandomX").
 - Every tab has the same bar at the bottom: a Mining switch and a Science switch (`mining.set`, `science.set`), each
   showing its slider while it is on (CPU threads; GPU work, `gpu_pct`). Nothing is sent before the first status answer.
   Science turns on only from the person's click on its switch; a paused switch stays on and only "Resume" ends the pause.

@@ -12,7 +12,7 @@
   private and provably trustworthy.
 - **GPU science belongs to the person:** the wallet never turns science back on after it is switched off or paused,
   and quitting the wallet stops the science client.
-- Words: "mining", "science vault", "goose pool". Keep the wallet UI minimal.
+- Words: "mining", "science vault", "goose pool" (the GPU science side; CPU mining is "RandomX", never "goose pool"). Keep the wallet UI minimal.
 - Every crate and the wallet app share one version; the wallet's is in `node/crates/goose-wallet-app/Cargo.toml`.
 - **GitHub flow:** follow `.claude/skills/goosecoin-repo-flow/SKILL.md` (issue first, `type/issue-words` branch, one
   small PR on main, second-model review, squash merge, version bumped only in a release PR). Run its read-only
