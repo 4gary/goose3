@@ -137,7 +137,15 @@ fn the_distro_client_runs_as_the_wallets_own_and_ends_with_it() {
 
     // killed: the wallet is another process of this same test, killed with SIGKILL
     let marker = root.join("up");
-    let mut other = Command::new(std::env::current_exe().unwrap())
+    // a child that is always ended, also when an assertion below fails
+    struct Ender(std::process::Child);
+    impl Drop for Ender {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut other = Ender(Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "the_distro_client_runs_as_the_wallets_own_and_ends_with_it", "--ignored", "--test-threads=1"])
         .env("GOOSE_DISTRO_CLIENT_MARKER", &marker)
         .env("GOOSE_DISTRO_CLIENT_DIR", &root)
@@ -146,11 +154,11 @@ fn the_distro_client_runs_as_the_wallets_own_and_ends_with_it() {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .unwrap();
+        .unwrap());
     until("the second wallet has its client up", 40, || marker.exists());
     assert_eq!(clients(&data).len(), 1);
-    other.kill().unwrap();
-    let _ = other.wait();
+    other.0.kill().unwrap();
+    let _ = other.0.wait();
     let t = Instant::now();
     until("the client ends when the wallet is killed", 10, || clients(&data).is_empty());
     println!("gone {:?} after the wallet was killed", t.elapsed());

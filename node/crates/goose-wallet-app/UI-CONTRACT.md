@@ -121,7 +121,10 @@ BOINC's own command-line tool (`boinccmd`, which finds that BOINC's password its
   known hashes before it runs them). Linux: the distribution's own client (`/usr/bin/boinc`, else
   `/usr/bin/boinc_client`), run only if it is a regular file owned by root that
   nobody else can write, started through `setpriv --pdeathsig KILL` so that it ends when the wallet does,
-  even if the wallet is killed (without `setpriv` there is no own client: "installed" below). It has its own
+  even if the wallet is killed (without a `setpriv` that has `--pdeathsig`, util-linux 2.33 or newer, there is no
+  own client: "installed" below; a client or `setpriv` that is there but not trusted stays "bundled" and is refused
+  with words, never replaced by the installed BOINC). Its science apps end with it when the wallet closes or science is switched off;
+  after a `kill -9` of the wallet itself they stop when BOINC's heartbeat finds the client gone (about 30 seconds). It has its own
   data folder (Linux: `$XDG_DATA_HOME/GOOSECOIN-3/science`, else `~/.local/share/GOOSECOIN-3/science`) and
   its own port, and never touches a BOINC the person installed (nor the BOINC service, nor `/var/lib/boinc`). The wallet starts it only while science is on (or paused) or while the person signs
   in or out, with its GPU following the rule below, and stops it when
