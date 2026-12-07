@@ -233,6 +233,9 @@ wallet has no network listener for any of this.
   a status card that only shows (it has no mining button: the bar has the switch), four tiles (unlocking, science vault,
   earned today, miner) and activity, one line a row, which scrolls inside its card. "Earned today" is summed in the page
   from `wallet.activity` (mined, pool and vault lines since local midnight). A phone scrolls the page as one.
+- Receive (a sheet) shows a QR code of the plain address above the address text. `ui/qr.js` draws it from the vendored
+  `ui/vendor/qrcode.js` (qrcode-generator, MIT; its version, checksum and license are in `ui/vendor/`): byte mode, error
+  correction M, no network. It holds only the address, no amount and no link format.
 - "See all" on the Wallet tab opens a sheet with every activity line and a filter row: All, Received (a line that came in
   while the wallet was closed counts as received), Sent, Mined, Pool, Vault. One pick at a time; the sheet opens on All.
   Payouts of one block (mined, pool, vault, and a receipt with no sender) show as one "Block payouts" line with the total; it opens to its parts. A send, or a receipt with a sender, is always its own line (and opens the Explorer). The filter only chooses which `wallet.activity` lines show; the "Not spendable yet" lines under it stay.
