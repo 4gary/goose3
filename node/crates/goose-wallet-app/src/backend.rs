@@ -785,15 +785,18 @@ impl Backend {
     /// A copy of the sealed key file in the person's Documents folder (else their home folder), never over
     /// another file. Only for a wallet with a password: a copy of an open file would be the key in plain sight.
     fn backup(&self) -> R {
-        self.keys()?;
+        let keys = self.keys()?;
         let text = Zeroizing::new(std::fs::read_to_string(&self.file).map_err(|_| "there is no wallet yet".to_string())?);
         let head = keyfile::read_head(&text)?;
         if !head.protected {
             return Err("add a password first: a copy without one would hold your key in plain sight".into());
         }
+        if head.addr != keys.address() {
+            return Err("the key file on this PC is not the open wallet's: no copy was made".into());
+        }
         let dir = lock(&self.copy_dir).clone().or_else(copy_dir).ok_or("there is no Documents or home folder to save the copy in")?;
         // the address after "goose1", a few letters of it: which wallet the copy is for, at a glance
-        let tag: String = head.addr.chars().skip(6).take(8).collect();
+        let tag: String = head.addr.chars().skip(6).filter(char::is_ascii_alphanumeric).take(8).collect();
         for n in 1..100 {
             let name = if n == 1 { format!("goose3-key-copy-{tag}.key") } else { format!("goose3-key-copy-{tag}-{n}.key") };
             let p = dir.join(name);
@@ -806,8 +809,10 @@ impl Backend {
         Err("there are 99 copies in that folder already: move some away".into())
     }
 
-    /// A wallet from a key file copy: it must open with the password given (null for a copy without one)
-    /// and be for this network; then it is kept, as it is, as this PC's key file and the wallet opens.
+    /// A wallet from a key file copy: it must have a password, open with it and be for this network. The key
+    /// is then sealed afresh with the same password (the wallet's own settings, nothing else of the copy kept)
+    /// as this PC's key file, and the wallet opens. A copy without a password is refused: the 24 words are the
+    /// way back for that wallet.
     fn import(&self, a: &Value) -> R {
         if self.file.exists() {
             return Err("this PC has a wallet already".into());
@@ -817,16 +822,21 @@ impl Backend {
             return Err("this is not a key file: it is far too big".into());
         }
         let text = Zeroizing::new(raw.to_string());
-        let pw = secret_arg(a, "password", "password")?;
-        let (head, keys) = keyfile::open(&text, pw.as_ref().map(|p| p.as_bytes()))?;
+        if !keyfile::read_head(&text)?.protected {
+            return Err("this copy has no password, so it is not kept: bring the wallet back with its 24 words".into());
+        }
+        let pw = secret_arg(a, "password", "password")?.ok_or("type the copy's password")?;
+        let (head, keys) = keyfile::open(&text, Some(pw.as_bytes()))?;
         if head.net != self.cfg.net {
             return Err(format!("this key file is for {}, and this wallet runs {}", head.net, self.cfg.net));
         }
-        keyfile::write_new(&self.file, &text)?;
-        let mut warnings = vec![];
-        if !head.protected {
-            warnings.push("No password: anyone who can read the wallet's file on this PC can spend from it.");
+        let clean = Zeroizing::new(keyfile::seal(&keys, &head.net, Some(pw.as_bytes()))?);
+        match keyfile::open(&clean, Some(pw.as_bytes())) {
+            Ok((_, k)) if k.addr == keys.addr && k.words().as_str() == keys.words().as_str() => {}
+            _ => return Err("the key file did not open again once sealed: nothing was kept".into()),
         }
+        keyfile::write_new(&self.file, &clean)?;
+        let mut warnings = vec![];
         if keys.has_passphrase() {
             warnings.push(PASSPHRASE_WARNING);
         }
@@ -2501,13 +2511,13 @@ impl Backend {
 
     /// Points the science look at another control port than BOINC's own. For tests: a test run must
     /// never change the GPU mode of a real BOINC on the PC that runs it.
+    pub fn set_science_port(&self, port: u16) {
+        lock(&self.science).port = Some(port);
+    }
+
     /// Saves key file copies in `dir` instead of the person's Documents folder. For tests.
     pub fn set_copy_dir(&self, dir: PathBuf) {
         *lock(&self.copy_dir) = Some(dir);
-    }
-
-    pub fn set_science_port(&self, port: u16) {
-        lock(&self.science).port = Some(port);
     }
 
     /// Uses another `boinccmd` than the installed one. For tests (a stand-in that records its calls).

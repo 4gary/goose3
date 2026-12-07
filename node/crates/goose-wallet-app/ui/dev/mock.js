@@ -235,7 +235,7 @@
       return { words: (st.words || WORDS.slice(0, 24)).join(' '), passphrase: st.passphrase, warnings: ['Anyone who sees these words can spend your GOOSE.'] }; },
     'wallet.backup': () => { need('open'); if (!st.protected) throw err('add a password first: a copy without one would hold your key in plain sight'); return { path: 'C:/Users/you/Documents/goose3-key-copy-mdeq7k2a.key' }; },
     'wallet.import': a => { need('none'); if (typeof a.text !== 'string' || !a.text.includes('goosecoin-3 key')) throw err('this is not a key file');
-      if (a.password !== 'goose') throw err('wrong password, or the key file was changed'); st.address = fakeAddr(4242); return { address: st.address, warnings: born('goose', null) }; },
+      if (a.password == null) throw err("type the copy's password"); if (a.password !== 'goose') throw err('wrong password, or the key file was changed'); st.address = fakeAddr(4242); return { address: st.address, warnings: born('goose', null) }; },
     'wallet.balance': () => { need('open'); return balance(); },
     'wallet.check_address': a => checked(a.to),
     'wallet.quote': a => { need('open'); return quote(a.to, a.amount, a.fee); },

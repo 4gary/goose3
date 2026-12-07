@@ -955,17 +955,41 @@ fn a_key_file_copy_is_saved_and_opens_a_wallet_on_another_pc() {
     // on another PC: the copy opens with its password and is for this network
     let b = mini(&there);
     assert!(err(b.call("wallet.import", &json!({"text": copy, "password": "wrong"}))).contains("wrong password"));
-    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": null}))).contains("protected"));
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": null}))).contains("copy's password"));
     assert!(err(b.call("wallet.import", &json!({"text": "{}", "password": "copy pw"}))).contains("key file"));
-    let other_net = copy.replace("goosecoin-3-test", "goosecoin-3-rehearsal");
-    assert!(b.call("wallet.import", &json!({"text": other_net, "password": "copy pw"}))["ok"] == Value::Bool(false));
+    let rehearsal = goose_wallet::keyfile::seal(&goose_wallet::keys::Keys::from_secret(&[5u8; 32]), "goosecoin-3-rehearsal", Some(b"copy pw")).unwrap();
+    assert!(err(b.call("wallet.import", &json!({"text": rehearsal, "password": "copy pw"}))).contains("this wallet runs"));
+    // a copy without a password is never kept, typed password or not
+    let open_copy = goose_wallet::keyfile::seal(&goose_wallet::keys::Keys::from_secret(&[5u8; 32]), "goosecoin-3-test", None).unwrap();
+    for pw in [json!(null), json!("typed anyway")] {
+        assert!(err(b.call("wallet.import", &json!({"text": open_copy, "password": pw}))).contains("24 words"));
+    }
+    assert!(err(b.call("wallet.import", &json!({"text": " ".repeat(65 * 1024), "password": "copy pw"}))).contains("too big"));
     assert!(!there.join("wallet.key").exists(), "a refused copy leaves no key file");
     let r = b.call("wallet.import", &json!({"text": copy, "password": "copy pw"}));
     assert_eq!(r["address"], made2["address"], "{r}");
     assert_eq!(b.call("app.info", &json!({}))["wallet"], "open");
     assert_eq!(b.call("wallet.words", &json!({"password": "copy pw"}))["words"], made2["words"]);
+    // the kept file is sealed afresh: the same key, not the copy's bytes
+    let kept = std::fs::read_to_string(there.join("wallet.key")).unwrap();
+    assert_ne!(kept, copy);
+    assert_eq!(goose_wallet::keyfile::read_head(&kept).unwrap().addr, made2["address"].as_str().unwrap());
     // never over a wallet that is there
     assert!(err(b.call("wallet.import", &json!({"text": copy, "password": "copy pw"}))).contains("already"));
     b.close();
+
+    // a wallet with a passphrase: the copy keeps the words' bytes, and the words come back the same
+    let (p3, q3) = (root.join("pp-here"), root.join("pp-there"));
+    let c = mini(&p3);
+    c.set_copy_dir(copies.clone());
+    let made3 = c.call("wallet.create", &json!({"password": "pp pw", "passphrase": "extra words"}));
+    let saved = std::fs::read_to_string(c.call("wallet.backup", &json!({}))["path"].as_str().unwrap()).unwrap();
+    c.close();
+    let d = mini(&q3);
+    let r = d.call("wallet.import", &json!({"text": saved, "password": "pp pw"}));
+    assert_eq!(r["address"], made3["address"], "{r}");
+    let shown = d.call("wallet.words", &json!({"password": "pp pw"}));
+    assert_eq!((shown["passphrase"].as_bool(), &shown["words"]), (Some(true), &made3["words"]));
+    d.close();
     let _ = std::fs::remove_dir_all(&root);
 }
