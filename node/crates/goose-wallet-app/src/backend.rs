@@ -203,6 +203,7 @@ struct Inner {
     keys: Option<Arc<Keys>>,
     settings: Settings,
     activity: Activity,
+    contacts: crate::contacts::Book,
     mining_on: bool,
     last: Option<(u64, u64)>, // balance and nonce at the last tick
     closed_check: bool, // the first whole look after a start has not yet compared with what was saved on disk
@@ -692,6 +693,7 @@ impl Backend {
                 keys: None,
                 settings,
                 activity: Activity::load(&cfg.data),
+                contacts: crate::contacts::Book::load(&cfg.data),
                 mining_on: false,
                 last: None,
                 closed_check: true,
@@ -751,6 +753,9 @@ impl Backend {
             "wallet.password" => self.change_password(args),
             "wallet.balance" => self.balance(),
             "wallet.check_address" => self.check_address(args),
+            "contacts.list" => Ok(json!({"contacts": lock(&self.inner).contacts.to_json()})),
+            "contacts.save" => self.contacts_save(args),
+            "contacts.delete" => self.contacts_delete(args),
             "wallet.quote" => self.quote(args).map(|(v, ..)| v),
             "wallet.send" => self.send(args),
             "wallet.activity" => self.activity(),
@@ -1219,6 +1224,32 @@ impl Backend {
         let v = goose_wallet::message::verify(proof)?;
         let mine = lock(&self.inner).keys.as_ref().map(|k| k.addr == v.addr);
         Ok(json!({"address": v.address, "message": v.message, "mine": mine.unwrap_or(false)}))
+    }
+
+    /// Adds an address to the address book, or (with `was`) changes an entry. The address is checked the way a send
+    /// checks it (goose1 spelling, typo check) and written in its canonical form; the book never refuses a valid
+    /// address, the burn and the goose pool's own included.
+    fn contacts_save(&self, a: &Value) -> R {
+        let name = arg_str(a, "name")?;
+        let checked = self.check_address(&json!({"to": arg_str(a, "address")?}))?;
+        let address = checked["address"].as_str().ok_or("this address cannot be saved")?.to_string();
+        let was = a.get("was").and_then(Value::as_str);
+        let mut i = lock(&self.inner);
+        let mut book = crate::contacts::Book { list: i.contacts.list.clone() };
+        book.put(name, &address, was)?;
+        book.save(&self.cfg.data)?;
+        i.contacts = book;
+        Ok(json!({"contacts": i.contacts.to_json()}))
+    }
+
+    fn contacts_delete(&self, a: &Value) -> R {
+        let address = arg_str(a, "address")?;
+        let mut i = lock(&self.inner);
+        let mut book = crate::contacts::Book { list: i.contacts.list.clone() };
+        book.remove(address)?;
+        book.save(&self.cfg.data)?;
+        i.contacts = book;
+        Ok(json!({"contacts": i.contacts.to_json()}))
     }
 
     fn check_address(&self, a: &Value) -> R {

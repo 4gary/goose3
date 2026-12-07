@@ -95,6 +95,7 @@
   const mockBlock = h => ({ id: hexOf(h), height: h, time: st.tip - (st.height - h) * 30 + (h === st.height ? 0 : h * 7 % 13 - 6), miner: h === 0 ? null : h % 4 === 0 && st.address ? st.address : others[h % 3], tx_count: h === 0 ? 0 : h % 3 });
   const mockTx = (h, i) => ({ id: hexOf(h).slice(0, 62) + '0' + i, kind: 'send', from: (h + i) % 5 === 0 && st.address ? st.address : others[(h + i) % 3], to: others[(h + i + 1) % 3], amount_goose: ((h % 7 + 1) * 1.25 + i).toString(), fee_goose: '0.01', height: h, block: hexOf(h) });
   const st = {
+    contacts: [{ name: "Mum", address: fakeAddr(11) }, { name: "Dad", address: fakeAddr(12) }],
     wallet: O.wallet, protected: fresh ? false : O.protected, passphrase: false, password: 'goose', words: null, address: fresh ? null : fakeAddr(3),
     height: 48212, balance: fresh ? 0n : toBase('2173.2494'), held: fresh ? 0n : toBase('131.82'), drip: fresh ? 0n : toBase('204.37'), nonce: fresh ? 0 : 14,
     items: fresh ? [] : [
@@ -261,6 +262,13 @@
       const n = secret(a.new_password, 'new password'); if (n == null) throw err('choose a new password'); st.protected = true; st.password = n; return { protected: true }; },
     'wallet.balance': () => { need('open'); return balance(); },
     'wallet.check_address': a => checked(a.to),
+    // the address book (contacts.json in the real wallet): the same checks, kept in the page while it is open
+    'contacts.list': () => ({ contacts: st.contacts }),
+    'contacts.save': a => { const name = String(a.name || '').split(/\s+/).filter(Boolean).join(' '); if (!name) throw err('Give this address a name.'); if (name.length > 40) throw err('A name is at most 40 characters.');
+      const address = checked(a.address).address, at = a.was ? st.contacts.findIndex(c => c.address === a.was) : -1; if (a.was && at < 0) throw err('That entry is no longer in the address book.');
+      const dup = st.contacts.find((c, i) => c.address === address && i !== at); if (dup) throw err(`That address is already saved as ${dup.name}.`);
+      if (at >= 0) st.contacts[at] = { name, address }; else st.contacts.push({ name, address }); return { contacts: st.contacts }; },
+    'contacts.delete': a => { const n = st.contacts.length; st.contacts = st.contacts.filter(c => c.address !== a.address); if (st.contacts.length === n) throw err('That entry is no longer in the address book.'); return { contacts: st.contacts }; },
     'wallet.quote': a => { need('open'); return quote(a.to, a.amount, a.fee); },
     'wallet.send': a => { need('open'); const qv = quote(a.to, a.amount, a.fee); if (!qv.enough) throw err(qv.why);
       if (qv.fee_high && a.fee_high_ok !== true) throw err(`A fee of ${qv.fee_goose} GOOSE is over 100 times the smallest fee. Confirm it to send.`);

@@ -397,12 +397,13 @@
       <p class="hint" id="s-amt-msg" aria-live="polite"></p>
       <label class="lab" for="s-to">To</label><input class="field mono" id="s-to" placeholder="goose1…" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="s-to-msg" value="${esc(SEND.to)}">
       <p class="hint" id="s-to-msg" aria-live="polite">${TO_HINT}</p>
+      <p class="hint"><button type="button" class="link" data-act="send-book">Pick from the address book</button></p>
       <div class="rows" id="s-quote" hidden></div>
       <button class="btn go big" id="s-review" disabled>Review</button></form>${dots(1)}`);
     sendAmtHint(); if (SEND.to) checkTo(); $(SEND.amt && !SEND.to ? '#s-to' : '#s-amt').focus();
   }
   const sendAmtHint = (bad) => { const m = $('#s-amt-msg'); if (!m) return; m.className = 'hint' + (bad ? ' bad' : ''); m.textContent = bad || `You can spend ${fmt(S.bal ? S.bal.balance_goose : '0', 2, 8)} GOOSE${srcWords() ? ', ' + srcWords() : ''}.`; };
-  ACT.send = () => { Object.assign(SEND, { to: '', addr: null, amt: '', quote: null, qfor: null }); openSheet('Send', ''); sendForm(); };
+  ACT.send = async () => { Object.assign(SEND, { to: '', addr: null, amt: '', quote: null, qfor: null }); await bkLoad(); openSheet('Send', ''); sendForm(); };
   async function checkTo() {
     const seq = ++SEND.seq, to = SEND.to.trim(), f = $('#s-to'), m = $('#s-to-msg'); SEND.addr = null; SEND.quote = null; sendGate();
     if (!to) { m.textContent = TO_HINT; m.className = 'hint'; f.classList.remove('good', 'bad'); return; }
@@ -411,7 +412,7 @@
       SEND.addr = r.address; f.classList.remove('bad');
       // the burn and the pool address are real addresses the chain takes: the wallet's words say where the GOOSE goes, nothing is blocked
       if (r.reserved) { m.textContent = r.reserved_warning || RES_HINT; m.className = 'hint warn'; f.classList.remove('good'); }
-      else { m.textContent = 'That is a goose address. The spelling checks out.'; m.className = 'hint ok'; f.classList.add('good'); }
+      else { const nm = bkName(r.address); m.textContent = nm ? `That is ${nm}. The spelling checks out.` : 'That is a goose address. The spelling checks out.'; m.className = 'hint ok'; f.classList.add('good'); }
       quoteNow(); }
     catch (e) { if (seq !== SEND.seq) return; m.textContent = e.message; m.className = 'hint bad'; f.classList.add('bad'); f.classList.remove('good'); }
   }
@@ -434,7 +435,7 @@
     const secs = int(S.chain && S.chain.block_seconds) || 30, [ai, af] = esc(fmt(q.amount_goose, 4, 8)).split('.');
     sheetBody(`<p class="eyebrow center">You're sending</p>
       <div class="sending"><span class="i">${ai}</span>${af ? `<span class="f">.${af}</span>` : ''}<small>GOOSE</small></div>
-      <span class="lab">To</span><div class="addr">${esc(SEND.addr)}</div>
+      <span class="lab">To${bkName(SEND.addr) ? ' · ' + esc(bkName(SEND.addr)) : ''}</span><div class="addr">${esc(SEND.addr)}</div>
       ${q.reserved ? `<div class="warn"><b>${esc(q.reserved_warning || RES_HINT)}</b><label class="sw-t"><input type="checkbox" id="s-res-ok"><span>${esc(RES_YES[q.reserved] || 'Yes, send to this address')}</span></label></div>` : ''}
       <div class="rows">${qRow('Arrives', `next block, about ${secs} seconds`)}${quoteRows(q)}</div>
       ${q.fee_high ? `<div class="warn"><b>This fee is over 100 times the smallest fee.</b><p>You would pay ${esc(fmt(q.fee_goose, 0, 8))} GOOSE just to send. Go back if that is not what you want.</p><label class="sw-t"><input type="checkbox" id="s-fee-ok"><span>Yes, send with this high fee</span></label></div>` : ''}
@@ -460,6 +461,48 @@
       pullWallet(); }
     catch (e) { const m = $('#s-err'); if (m) m.textContent = e.message; if (t.isConnected) { t.disabled = false; if (lab) lab.textContent = 'Hold to send'; } }
   };
+  /* ---- the address book: named goose addresses the wallet keeps in its data folder (contacts.list, contacts.save,
+     contacts.delete). The wallet checks each address when it is saved. It is only a convenience: it never blocks an
+     address or a send. From Settings it is managed; from Send a click on a row picks that address. ---- */
+  const BK = { list: [], pick: false, edit: null, ask: null };
+  const bkName = a => { const c = BK.list.find(x => x.address === a); return c ? c.name : ''; };
+  async function bkLoad() { try { BK.list = (await call('contacts.list')).contacts || []; } catch (e) {} }
+  const bkBack = () => { if (BK.pick) { openSheet('Send', ''); sendForm(); } else closeSheet(); };
+  function bkShow() {
+    const rows = BK.list.slice().sort((a, b) => a.name.localeCompare(b.name)).map(c => BK.ask === c.address
+      ? `<div class="row"><div class="l"><b>Delete ${esc(c.name)}?</b><span>Only the saved name goes. The address and your GOOSE are not touched.</span></div><div class="r"><button class="btn sm" data-act="bk-keep">Keep</button> <button class="btn sm go" data-act="bk-del" data-a="${esc(c.address)}">Delete</button></div></div>`
+      : BK.pick ? `<button class="row bk-pick" data-act="bk-pick" data-a="${esc(c.address)}"><span class="l"><b>${esc(c.name)}</b><span class="mono">${esc(shortA(c.address))}</span></span></button>`
+      : `<div class="row"><div class="l"><b>${esc(c.name)}</b><span class="mono" title="${esc(c.address)}">${esc(shortA(c.address))}</span></div><div class="r"><button class="btn sm" data-act="bk-edit" data-a="${esc(c.address)}">Edit</button> <button class="btn sm" data-act="bk-ask" data-a="${esc(c.address)}">Delete</button></div></div>`).join('');
+    sheetBody(`<p>${BK.pick ? 'Pick who to send to.' : 'Names for the addresses you use. They stay on this PC, in the wallet’s own folder.'}</p>
+      ${rows ? `<div class="rows bk-rows">${rows}</div>` : '<p class="none">No saved addresses yet.</p>'}
+      <div class="btns"><button class="btn go" data-act="bk-add" data-focus>Add an address</button>${BK.pick ? '<button class="btn" data-act="bk-back">Back</button>' : ''}</div>`);
+  }
+  function bkOpen(pick) { BK.pick = pick; BK.edit = null; BK.ask = null; openSheet('Address book', ''); bkLoad().then(bkShow); bkShow(); }
+  ACT['bk-open'] = () => bkOpen(false);
+  ACT['send-book'] = () => bkOpen(true);
+  ACT['bk-back'] = bkBack;
+  ACT['bk-keep'] = () => { BK.ask = null; bkShow(); };
+  ACT['bk-ask'] = t => { BK.ask = t.dataset.a; bkShow(); };
+  ACT['bk-pick'] = t => { SEND.to = t.dataset.a; SEND.addr = null; SEND.quote = null; openSheet('Send', ''); sendForm(); };
+  function bkForm(c) {
+    BK.edit = c;
+    sheetBody(`<form data-form="bk-save" novalidate><label class="lab" for="bk-name">Name</label><input class="field" id="bk-name" maxlength="40" autocomplete="off" placeholder="Mum" value="${esc(c.name)}">
+      <label class="lab" for="bk-addr">Address</label><input class="field mono" id="bk-addr" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="goose1…" value="${esc(c.address)}">
+      <p class="hint bad" id="bk-err" role="alert"></p>
+      <div class="btns"><button class="btn go" data-focus>Save</button><button type="button" class="btn" data-act="bk-cancel">Cancel</button></div></form>`);
+    $('#bk-name').focus();
+  }
+  ACT['bk-add'] = () => bkForm({ name: '', address: '', was: null });
+  ACT['bk-edit'] = t => { const c = BK.list.find(x => x.address === t.dataset.a); if (c) bkForm({ name: c.name, address: c.address, was: c.address }); };
+  ACT['bk-cancel'] = () => { BK.edit = null; bkShow(); };
+  FORMS['bk-save'] = async () => {
+    const e = BK.edit, err = $('#bk-err'), b = $('.sheet form .go'); if (!e) return;
+    const name = $('#bk-name').value, address = $('#bk-addr').value.trim(); err.textContent = ''; if (b) b.disabled = true;
+    try { const r = await call('contacts.save', e.was ? { name, address, was: e.was } : { name, address }); BK.list = r.contacts || []; BK.edit = null; bkShow(); }
+    catch (x) { err.textContent = x.message || 'The wallet could not save it.'; if (b) b.disabled = false; }
+  };
+  ACT['bk-del'] = async t => { try { BK.list = (await call('contacts.delete', { address: t.dataset.a })).contacts || []; } catch (e) { await bkLoad(); } BK.ask = null; bkShow(); };
+
   /* Hold to send: the button has to be held for a moment (mouse, finger, or the Enter or space key), so a slip never
      sends. Letting go, leaving the button or losing the keyboard stops it. A screen reader's own "activate" comes as a
      click with no press before it, and counts as the hold. */
@@ -1442,7 +1485,7 @@
           <div class="st-cols">
             <section class="st-blk" aria-labelledby="st-wallet-h"><h3 id="st-wallet-h">Your address</h3>
               <div class="st-addr">${esc(i.address || '')}</div>
-              <div class="btns st-btns"><button class="btn" type="button" data-act="st-copy">Copy address</button></div>
+              <div class="btns st-btns"><button class="btn" type="button" data-act="st-copy">Copy address</button><button class="btn" type="button" data-act="bk-open">Address book</button></div>
             </section>
             <section class="st-blk st-node" id="st-node-cell" aria-labelledby="st-node-h"><h3 id="st-node-h">This wallet’s node <span class="pill" id="st-node-pill"><i></i><span data-b="st-node-n">…</span></span></h3>
               ${sw('st-node', 'Run my own node', s.own_node)}

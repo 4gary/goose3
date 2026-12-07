@@ -166,6 +166,11 @@ textarea.field{resize:vertical}
 .paperpad .lab{font:400 11.5px/1.2 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 .mono-wrap{font:500 14px/1.5 var(--mono);word-break:break-all;-webkit-user-select:all;user-select:all}
 .addr{font:500 13px/1.5 var(--mono);word-break:break-all;background:var(--white);border:2px solid var(--line);border-radius:14px;padding:11px 14px;-webkit-user-select:all;user-select:all}
+.bk-rows{max-height:46vh;overflow:auto;margin:6px 0 12px}
+.bk-pick{width:100%;text-align:left;background:none;border:0;border-top:2px solid var(--line);color:inherit;font:inherit;cursor:pointer}
+.bk-pick:first-child{border-top:0}
+.bk-pick:hover b{color:var(--clay-t)}
+.bk-rows .row .l .mono{font:400 12.5px var(--mono)}
 .said{font:500 14px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow:auto}
 .proofbox{margin:0;background:var(--white);border:2px solid var(--line);border-radius:14px;padding:9px 11px;height:112px;flex:none;overflow:auto;font:500 11.5px/1.5 var(--mono);color:var(--mute);white-space:pre-wrap;word-break:break-all;-webkit-user-select:all;user-select:all}
 .proofbox:focus{outline:none;border-color:var(--ink)}

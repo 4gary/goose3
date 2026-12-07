@@ -6,6 +6,7 @@
 pub mod account;
 pub mod backend;
 pub mod bundle;
+pub mod contacts;
 pub mod ending;
 pub mod explorer;
 pub mod full;
