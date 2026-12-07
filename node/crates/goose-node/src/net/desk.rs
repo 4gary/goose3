@@ -1,7 +1,9 @@
 //! The pool's report desk (`POST /pool/report`, issue #107): a person's bug report goes on to the
 //! maintainer's Discord channel through a webhook. The sender's peer key stays in memory for up to
 //! an hour for the rate limit only; it is never written or sent on: the message holds the text, the
-//! app version and the system, nothing else. The webhook link is a
+//! app version and the system, and what the wallet adds in `more` (issue #198: what the person was
+//! doing, a Discord name they chose to give, the edition, tab, uptime, mining and science state and a
+//! log tail the wallet scrubbed, which is scrubbed here again), nothing else. The webhook link is a
 //! secret: it is read once from `GOOSE_REPORT_WEBHOOK`, is never printed or logged, and a link that
 //! is not a Discord webhook closes the desk.
 
@@ -17,12 +19,19 @@ use super::wire::{bad, Refused, W};
 pub const TEXT_MIN: usize = 5;
 pub const TEXT_MAX: usize = 1000;
 pub const FIELD_MAX: usize = 40;
+/// "What were you doing?" and the log tail the wallet adds
+pub const DOING_MAX: usize = 500;
+pub const LOG_MAX: usize = 2000;
+/// the keys `more` may hold
+pub const MORE_KEYS: [&str; 11] = [
+    "id", "doing", "contact", "edition", "tab", "uptime", "mining", "science", "chain", "cpu", "log",
+];
 /// reports one peer may send, and all peers together, in one hour
 pub const PER_PEER: usize = 3;
 pub const PER_POOL: usize = 60;
 const HOUR: Duration = Duration::from_secs(3600);
-/// Discord refuses a message of 2,000 characters or more
-const CONTENT_MAX: usize = 1900;
+/// Discord's embed bounds: a description of 4,096 characters, 6,000 for the whole embed
+const DESC_MAX: usize = 4000;
 
 /// Sends one JSON message to a webhook link; returns whether Discord took it. Tests put a fake here.
 pub type Sender = Arc<dyn Fn(&str, &Value) -> bool + Send + Sync>;
@@ -111,12 +120,17 @@ impl Desk {
         Ok(())
     }
 
-    /// Checks the report, takes it into the limits and sends it on a background thread.
-    pub fn report(&self, text: &str, app: &str, os: &str, peer: &str) -> W<()> {
+    /// Checks the report, takes it into the limits and sends it on a background thread. `more` is what a
+    /// newer wallet adds (None from an older one).
+    pub fn report(&self, text: &str, app: &str, os: &str, more: Option<&Value>, peer: &str) -> W<()> {
         let Some(url) = self.url.clone() else {
             return Err(Refused::new("not_ready", "the report desk is closed", 503));
         };
-        let msg = message(&text_ok(text)?, &field_ok(app, "app")?, &field_ok(os, "os")?);
+        let more = match more {
+            Some(m) => more_ok(m)?,
+            None => More::default(),
+        };
+        let msg = message(&text_ok(text)?, &field_ok(app, "app")?, &field_ok(os, "os")?, &more);
         self.admit(peer, Instant::now())?;
         let send = self.send.clone();
         std::thread::spawn(move || {
@@ -128,6 +142,63 @@ impl Desk {
     }
 }
 
+/// What a newer wallet adds to a report; every part may be missing.
+#[derive(Default, Debug)]
+pub struct More {
+    /// four capital hex digits the wallet shows the person, so they can name their report on Discord
+    pub id: String,
+    pub doing: String,
+    pub contact: String,
+    pub edition: String,
+    pub tab: String,
+    pub uptime: Option<u64>,
+    pub mining: String,
+    pub science: String,
+    pub chain: String,
+    pub cpu: String,
+    pub log: String,
+}
+
+/// `more`: an object with only the keys of [`MORE_KEYS`], each in its bounds. The log is scrubbed again here.
+pub fn more_ok(v: &Value) -> W<More> {
+    let o = v.as_object().ok_or_else(|| bad("more: an object"))?;
+    if let Some(k) = o.keys().find(|k| !MORE_KEYS.contains(&k.as_str())) {
+        return Err(bad(format!("more: no key {}", log::esc(k, 20))));
+    }
+    let s = |k: &str| -> W<&str> {
+        match o.get(k) {
+            None => Ok(""),
+            Some(v) => v.as_str().ok_or_else(|| bad(format!("more.{k}: text"))),
+        }
+    };
+    let field = |k: &str| field_ok(s(k)?, k);
+    let uptime = match o.get("uptime") {
+        None => None,
+        Some(v) => Some(
+            v.as_u64()
+                .filter(|&u| u < 10 * 365 * 86400)
+                .ok_or_else(|| bad("more.uptime: seconds"))?,
+        ),
+    };
+    let id = s("id")?;
+    if !(id.is_empty() || id.len() == 4 && id.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))) {
+        return Err(bad("more.id: four capital hex digits"));
+    }
+    Ok(More {
+        id: id.to_string(),
+        chain: field("chain")?,
+        cpu: field("cpu")?,
+        doing: free_ok(s("doing")?, DOING_MAX, "doing")?,
+        contact: field("contact")?,
+        edition: field("edition")?,
+        tab: field("tab")?,
+        uptime,
+        mining: field("mining")?,
+        science: field("science")?,
+        log: scrub(&free_ok(s("log")?, LOG_MAX, "log")?),
+    })
+}
+
 /// The text of a report: 5 to 1,000 characters once trimmed, no control character but the line break.
 pub fn text_ok(s: &str) -> W<String> {
     let t = s.trim();
@@ -135,10 +206,19 @@ pub fn text_ok(s: &str) -> W<String> {
     if !(TEXT_MIN..=TEXT_MAX).contains(&n) {
         return Err(bad(format!("text: {TEXT_MIN} to {TEXT_MAX} characters")));
     }
+    free_ok(t, TEXT_MAX, "text")
+}
+
+/// Free text of at most `max` characters once trimmed (empty is fine), with the character rule of [`text_ok`].
+pub fn free_ok(s: &str, max: usize, name: &str) -> W<String> {
+    let t = s.trim();
+    if t.chars().count() > max {
+        return Err(bad(format!("{name}: at most {max} characters")));
+    }
     if t.chars()
         .any(|c| (c.is_control() && c != '\n' && c != '\t') || invisible(c))
     {
-        return Err(bad("text: no control characters"));
+        return Err(bad(format!("{name}: no control characters")));
     }
     Ok(t.to_string())
 }
@@ -163,19 +243,233 @@ pub fn field_ok(s: &str, name: &str) -> W<String> {
     Ok(t.to_string())
 }
 
-/// The Discord message: no mention can fire (`allowed_mentions` is empty and every `@` is broken),
-/// and the content stays under Discord's bound. Nothing about the sender goes in.
-pub fn message(text: &str, app: &str, os: &str) -> Value {
-    let head = format!("Report from the wallet (app {app}, system {os}):\n```\n");
-    // the text sits in a code block, so no markdown or link acts; its own fences are turned into quotes
-    let room = CONTENT_MAX - head.chars().count() - 4;
-    let body: String = text
-        .replace("```", "\x27\x27\x27")
-        .replace('@', "@\u{200b}")
-        .chars()
-        .take(room)
+/// Anything in a report that could point at a person or open a wallet, in a log line: goose addresses, long hex
+/// (keys, ids), long mixed-case blobs (sealed keys, tokens), e-mail addresses, IPs, links, home and other
+/// full paths, `password=...`-like pairs and a run of 12 or more short lowercase words (secret words). Each
+/// becomes a bracketed word. The wallet scrubs its log tail with this before it leaves the PC; the desk does it
+/// again. It errs on the side of removing too much.
+pub fn scrub(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (n, line) in text.lines().enumerate() {
+        if n > 0 {
+            out.push('\n');
+        }
+        out.push_str(&scrub_words(line));
+    }
+    out
+}
+
+fn scrub_words(line: &str) -> String {
+    let sep = |c: char| c.is_whitespace() || "\"'(),;<>[]{}|`".contains(c);
+    // split into words and the separators between them, keeping both
+    let mut parts: Vec<(bool, String)> = Vec::new();
+    for c in line.chars() {
+        let w = !sep(c);
+        match parts.last_mut() {
+            Some((pw, s)) if *pw == w => s.push(c),
+            _ => parts.push((w, c.to_string())),
+        }
+    }
+    // "password: x" and "key = x": the word after a secret-sounding key goes too
+    let mut after_key = false;
+    for (w, s) in parts.iter_mut() {
+        if !*w {
+            continue;
+        }
+        if after_key && *s != "=" && *s != ":" {
+            *s = "[removed]".into();
+            after_key = false;
+            continue;
+        }
+        let bare = s.trim_end_matches([':', '=']);
+        after_key = after_key || (bare.len() < s.len() || s == "=") && secret_key(bare);
+        if let Some(r) = scrub_word(s) {
+            *s = r;
+        }
+    }
+    // a run of 12 or more words of 3 to 8 lowercase letters reads like secret words
+    let short = |s: &str| (3..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase());
+    let idx: Vec<usize> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, (w, _))| *w)
+        .map(|(i, _)| i)
         .collect();
-    json!({"content": format!("{head}{body}\n```"), "allowed_mentions": {"parse": []}, "flags": 4})
+    let mut i = 0;
+    while i < idx.len() {
+        let mut j = i;
+        while j < idx.len() && short(&parts[idx[j]].1) {
+            j += 1;
+        }
+        if j - i >= 12 {
+            for k in &idx[i..j] {
+                parts[*k].1 = "[words]".into();
+            }
+        }
+        i = j.max(i + 1);
+    }
+    parts.into_iter().map(|(_, s)| s).collect()
+}
+
+fn secret_key(k: &str) -> bool {
+    let k = k.trim_start_matches('-').to_ascii_lowercase();
+    [
+        "pass", "pwd", "seed", "secret", "token", "key", "words", "mnemonic", "auth", "cookie", "session", "webhook",
+    ]
+    .iter()
+    .any(|s| k.contains(s))
+}
+
+fn scrub_word(w: &str) -> Option<String> {
+    let low = w.to_ascii_lowercase();
+    // key=value and key: value pairs with a secret-sounding key keep the key only
+    for sep in ['=', ':'] {
+        if let Some(i) = w.find(sep) {
+            if i + 1 < w.len() && secret_key(&low[..i]) {
+                return Some(format!("{}[removed]", &w[..=i]));
+            }
+        }
+    }
+    if low.contains("goose1") {
+        return Some("[address]".into());
+    }
+    if let Some(i) = w.find("://") {
+        return Some(format!("{}[link]", &w[..i + 3]));
+    }
+    if w.contains('@') && w[w.find('@').unwrap()..].contains('.') {
+        return Some("[email]".into());
+    }
+    let hexrun = w
+        .split(|c: char| !c.is_ascii_hexdigit())
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    if hexrun >= 32 {
+        return Some("[hex]".into());
+    }
+    let blob = w
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "+/=_-".contains(c)))
+        .any(|p| {
+            p.len() >= 32
+                && p.bytes().any(|b| b.is_ascii_lowercase())
+                && p.bytes().any(|b| b.is_ascii_uppercase())
+                && p.bytes().any(|b| b.is_ascii_digit())
+        });
+    if blob {
+        return Some("[removed]".into());
+    }
+    if is_ip(w) {
+        return Some("[ip]".into());
+    }
+    let b = w.as_bytes();
+    let drive = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
+    if w.starts_with('/') || w.starts_with('~') || w.starts_with("./") || w.contains('\\') || drive {
+        return Some("[path]".into());
+    }
+    None
+}
+
+/// IPv4 (with or without a port), but not 127.0.0.1, and IPv6 (at least two colons, all hex, and either a
+/// `::` or five colons, so a time like 12:30:45 stays).
+fn is_ip(w: &str) -> bool {
+    let w = w.trim_end_matches('.');
+    let v4 = |s: &str| {
+        let p: Vec<&str> = s.split('.').collect();
+        p.len() == 4
+            && p.iter()
+                .all(|x| !x.is_empty() && x.len() <= 3 && x.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let host = w
+        .rsplit_once(':')
+        .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(w, |(h, _)| h);
+    if v4(host) {
+        return host != "127.0.0.1";
+    }
+    let colons = w.matches(':').count();
+    colons >= 2
+        && w.bytes().all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+        && (w.contains("::") || colons >= 5)
+        && w != "::1"
+}
+
+/// Text a person typed, made safe for Discord: its own code fences become quotes and every `@` is broken, so
+/// nothing can ping (as well as `allowed_mentions` being empty).
+fn calm(s: &str) -> String {
+    s.replace("```", "\x27\x27\x27").replace('@', "@\u{200b}")
+}
+
+fn cut(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// "3 h 12 min", "4 min", "2 d 5 h"
+pub fn uptime_words(s: u64) -> String {
+    let (d, h, m) = (s / 86400, s % 86400 / 3600, s % 3600 / 60);
+    if d > 0 {
+        format!("{d} d {h} h")
+    } else if h > 0 {
+        format!("{h} h {m} min")
+    } else {
+        format!("{m} min")
+    }
+}
+
+/// The Discord message: one embed. The person's text, what they were doing and the log tail sit in code
+/// blocks, so no markdown or link acts; no mention can fire (`allowed_mentions` is empty and every `@` is
+/// broken); every part stays inside Discord's bounds. Nothing about the sender goes in.
+pub fn message(text: &str, app: &str, os: &str, m: &More) -> Value {
+    let mut d = format!("**What went wrong**\n```\n{}\n```", cut(&calm(text), 1100));
+    if !m.doing.is_empty() {
+        d.push_str(&format!(
+            "\n**What they were doing**\n```\n{}\n```",
+            cut(&calm(&m.doing), 600)
+        ));
+    }
+    if !m.log.is_empty() {
+        // the newest lines that fit
+        let room = DESC_MAX.saturating_sub(d.chars().count() + 40);
+        let log = calm(&m.log);
+        let mut keep: Vec<&str> = Vec::new();
+        let mut used = 0;
+        for l in log.lines().rev() {
+            let n = l.chars().count() + 1;
+            if used + n > room {
+                break;
+            }
+            used += n;
+            keep.push(l);
+        }
+        keep.reverse();
+        if !keep.is_empty() {
+            d.push_str(&format!(
+                "\n**Recent log** ({} lines)\n```\n{}\n```",
+                keep.len(),
+                keep.join("\n")
+            ));
+        }
+    }
+    let mut fields = Vec::new();
+    let mut f = |name: &str, v: &str| {
+        if !v.is_empty() {
+            fields.push(json!({"name": name, "value": format!("`{}`", calm(v)), "inline": true}));
+        }
+    };
+    f("Discord", &m.contact);
+    f("Edition", &m.edition);
+    f("Tab", &m.tab);
+    f("Uptime", &m.uptime.map(uptime_words).unwrap_or_default());
+    f("Mining", &m.mining);
+    f("Science", &m.science);
+    f("Chain", &m.chain);
+    f("CPU", &m.cpu);
+    let title = if m.id.is_empty() {
+        format!("Bug report · app {app} · {os}")
+    } else {
+        format!("Bug #{} · app {app} · {os}", m.id)
+    };
+    json!({"username": "Goose3 bug reports", "allowed_mentions": {"parse": []},
+           "embeds": [{"title": cut(&title, 250), "description": d, "color": 0xE07A4F, "fields": fields}]})
 }
 
 fn post(url: &str, msg: &Value, lim: &super::limits::NetLimits) -> bool {
@@ -206,15 +500,94 @@ mod tests {
         d.admit("another", t0 + HOUR).unwrap(); // an hour later all is forgotten
     }
 
+    fn desc(m: &Value) -> &str {
+        m["embeds"][0]["description"].as_str().unwrap()
+    }
+
     #[test]
     fn the_message_holds_no_mention_and_stays_short() {
-        let m = message(&"@everyone ".repeat(300), "1.0", "Linux");
-        assert!(m["content"].as_str().unwrap().chars().count() <= CONTENT_MAX);
-        assert!(!m["content"].as_str().unwrap().contains("@everyone"));
+        let more = More {
+            doing: "@here ".repeat(100),
+            log: "@everyone x\n".repeat(400),
+            contact: "@everyone".into(),
+            ..More::default()
+        };
+        let m = message(&"@everyone ".repeat(100), "1.0", "Linux", &more);
+        let e = &m["embeds"][0];
+        assert!(desc(&m).chars().count() <= 4096);
+        assert!(e.to_string().chars().count() <= 6000);
+        assert!(!m.to_string().contains("@everyone") && !m.to_string().contains("@here"));
         assert_eq!(m["allowed_mentions"], json!({"parse": []}));
-        assert_eq!(m["flags"], 4);
-        let m = message("a ```bad``` fence", "1", "x");
-        assert_eq!(m["content"].as_str().unwrap().matches("```").count(), 2);
+        let m = message("a ```bad``` fence", "1", "x", &More::default());
+        assert_eq!(desc(&m).matches("```").count(), 2);
+    }
+
+    #[test]
+    fn the_embed_carries_what_a_newer_wallet_adds() {
+        let more = more_ok(&json!({"doing": "pressing Send", "id": "0FA2", "contact": "goosefan", "edition": "full", "tab": "send",
+            "uptime": 3 * 3600 + 12 * 60, "mining": "mining pool 3 threads", "science": "on task running",
+            "log": "1765100000 INFO peer 203.0.113.9:8333 said hi\n1765100001 WARNING goose1qqqqqqqqqqqqqqqqqqqqqqqqqq bad"}))
+        .unwrap();
+        let m = message("it froze", "1.6.1", "Windows", &more);
+        let e = &m["embeds"][0];
+        assert_eq!(e["title"], "Bug #0FA2 · app 1.6.1 · Windows");
+        assert!(desc(&m).contains("pressing Send") && desc(&m).contains("Recent log** (2 lines)"));
+        assert!(desc(&m).contains("[ip]") && desc(&m).contains("[address]") && !desc(&m).contains("203.0.113"));
+        let f: Vec<String> = e["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| format!("{}={}", f["name"], f["value"]))
+            .collect();
+        assert!(f.contains(&r#""Uptime"="`3 h 12 min`""#.to_string()), "{f:?}");
+        assert_eq!(f.len(), 6);
+        // an older wallet's report has no fields and no log
+        let m = message("it froze", "1.6.0", "Linux", &More::default());
+        assert_eq!(m["embeds"][0]["fields"], json!([]));
+        // unknown keys, wrong types, long or odd text are refused
+        for bad in [
+            json!({"x": 1}),
+            json!({"uptime": "1"}),
+            json!({"contact": "<@123>"}),
+            json!({"doing": "x".repeat(501)}),
+            json!({"log": "a\u{202e}b"}), json!({"id": "0fa2"}), json!({"id": "12345"}),
+            json!([]),
+        ] {
+            assert!(more_ok(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn scrub_takes_out_what_points_at_a_person() {
+        // the link is put together so the repository policy does not read it as a real one
+        let t = format!(
+            "addr goose1abcdefghijklmnopqrstuvwxyz0123 key=deadbeef password: hunter2 \
+                 0123456789abcdef0123456789abcdef0123 aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3h \
+                 mail g@example.org ip 192.168.1.20:8333 v6 2001:db8::1 at /home/alice/x C:\\Users\\bob\\y ~/z \
+                 https://discord.com/api/{}/1/abc",
+            "webhooks"
+        );
+        let s = scrub(&t);
+        for gone in [
+            "goose1",
+            "deadbeef",
+            "hunter2",
+            "0123456789abcdef",
+            "aB3dE6",
+            "example.org",
+            "192.168",
+            "2001:db8",
+            "alice",
+            "bob",
+            "discord.com",
+        ] {
+            assert!(!s.contains(gone), "{gone} in {s}");
+        }
+        // what helps reading a log stays: times, heights, loopback, plain words, short fractions
+        let k = "12:30:45 INFO block 1234 from 127.0.0.1:9 took 1/64 of a block, peer count 3";
+        assert_eq!(scrub(k), k);
+        let w = "abandon ability able about above absent absorb abstract absurd abuse access accident";
+        assert_eq!(scrub(w).matches("[words]").count(), 12);
     }
 
     #[test]

@@ -39,6 +39,65 @@ impl Edition {
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Up to 40 of the characters the report desk takes in a short field (letters, digits, space and . _ + -).
+fn field40(s: &str) -> String {
+    let t: String = s
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " ._+-".contains(*c))
+        .collect();
+    t.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(40)
+        .collect()
+}
+
+/// A log line's leading UNIX time as a UTC clock ("1765100410 INFO x" -> "09:40:10 INFO x"), easier to read.
+fn utc_clock(line: &str) -> String {
+    match line.split_once(' ') {
+        Some((t, rest)) if t.len() == 10 && t.bytes().all(|b| b.is_ascii_digit()) => {
+            let s = t.parse::<u64>().unwrap_or(0) % 86400;
+            format!("{:02}:{:02}:{:02} {rest}", s / 3600, s % 3600 / 60, s % 60)
+        }
+        _ => line.to_string(),
+    }
+}
+
+/// A report as the person sees it before sending: the same parts the pool gets, as plain text.
+fn report_preview(text: &str, os: &str, m: &Value) -> String {
+    let s = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("");
+    let mut p = format!("Bug report · app {VERSION} · {os}\n\nWhat went wrong:\n{text}\n");
+    if !s("doing").is_empty() {
+        p.push_str(&format!("\nWhat you were doing:\n{}\n", s("doing")));
+    }
+    p.push('\n');
+    for (k, name) in [
+        ("contact", "Discord"),
+        ("edition", "Edition"),
+        ("tab", "Tab"),
+        ("mining", "Mining"),
+        ("science", "Science"),
+        ("chain", "Chain"),
+        ("cpu", "CPU"),
+    ] {
+        if !s(k).is_empty() {
+            p.push_str(&format!("{name}: {}\n", s(k)));
+        }
+    }
+    if let Some(u) = m.get("uptime").and_then(Value::as_u64) {
+        p.push_str(&format!("Uptime: {}\n", goose_node::net::desk::uptime_words(u)));
+    }
+    if !s("log").is_empty() {
+        p.push_str(&format!(
+            "\nRecent log ({} lines, scrubbed):\n{}\n",
+            s("log").lines().count(),
+            s("log")
+        ));
+    }
+    p
+}
 /// The only links `app.open_link` opens: nothing else leaves the app.
 pub const LINKS: [&str; 3] = [
     "https://kesslerathome.org/team_display.php?teamid=79",
@@ -114,6 +173,8 @@ pub struct Backend {
     inner: Mutex<Inner>,
     events: Mutex<Vec<(String, Value)>>,
     engine: Mutex<Engine>,
+    /// When this wallet started: a bug report says how long it had been running.
+    started: std::time::Instant,
     science: Arc<Mutex<crate::science::Watch>>,
     /// The GPU work dial: freezes and thaws the science program in slices (crate::throttle).
     throttle: Mutex<crate::throttle::Throttle>,
@@ -688,6 +749,7 @@ impl Backend {
         let mining_again = note.is_some_and(|(m, _)| m);
         let throttle = crate::throttle::Throttle::new(&cfg.data);
         Ok(Arc::new(Backend {
+            started: std::time::Instant::now(),
             file: cfg.data.join("wallet.key"),
             copy_dir: Mutex::new(None),
             file_lock: Mutex::new(()),
@@ -1800,22 +1862,38 @@ impl Backend {
         Ok(pool_science_page(&o))
     }
 
-    /// `report.send`: a bug report to this wallet's own goose pool (`POST /pool/report`, issue #107). The body holds
-    /// the typed text, this wallet's version and the system name, nothing else: no address, key, balance or setting.
+    /// `report.send`: a bug report to this wallet's own goose pool (`POST /pool/report`, issues #107 and #198). The
+    /// body holds the typed text, this wallet's version and the system, and in `more` what the person chose to add
+    /// (what they were doing, a Discord name), the edition, the tab, the uptime, the mining and science state, and
+    /// (unless `log` is false) the tail of the wallet's log, scrubbed of addresses, keys, paths and IPs
+    /// ([`goose_node::net::desk::scrub`]). Never the address, keys, balance or other settings. `preview` true
+    /// sends nothing and answers the report as text, exactly as the pool would get it.
     fn report_send(&self, a: &Value) -> R {
+        use goose_node::net::desk;
         // a tab becomes a space and a soft hyphen goes, so a paste does not trip the desk's character rule
-        let text = arg_str(a, "text")?.replace('\t', " ").replace('\u{ad}', "");
-        let text = text.trim();
+        let tidy = |k: &str| -> Result<String, String> {
+            let t = match a.get(k) {
+                None | Some(Value::Null) => String::new(),
+                Some(v) => v.as_str().ok_or(format!("{k} is text"))?.to_string(),
+            };
+            Ok(t.replace('\t', " ").replace('\u{ad}', "").trim().to_string())
+        };
+        let text = tidy("text")?;
         let n = text.chars().count();
         if !(5..=1000).contains(&n) {
             return Err("Write between 5 and 1,000 characters.".into());
         }
-        let url = lock(&self.inner).settings.pool_url.clone();
-        if url.is_empty() {
-            return Err("Reports go through your goose pool.".into());
+        let doing = tidy("doing")?;
+        if doing.chars().count() > desk::DOING_MAX {
+            return Err("Say what you were doing in 500 characters or fewer.".into());
         }
-        self.pool_url_ok(&url)?;
-        let (scheme, host, port) = goose_node::net::wire::peer_address(&url).ok_or("the pool's address does not read")?;
+        let contact = tidy("contact")?;
+        if desk::field_ok(&contact, "contact").is_err() {
+            return Err("A Discord name is up to 40 letters, digits, dots, dashes and underscores.".into());
+        }
+        let tab = desk::field_ok(&tidy("tab")?, "tab").unwrap_or_default();
+        let with_log = a.get("log").and_then(Value::as_bool).unwrap_or(true);
+        let preview = a.get("preview").and_then(Value::as_bool).unwrap_or(false);
         let os = if cfg!(windows) {
             "Windows"
         } else if cfg!(target_os = "macos") {
@@ -1823,18 +1901,125 @@ impl Backend {
         } else {
             "Linux"
         };
-        let body = json!({"text": text, "app": VERSION, "os": os});
+        let more = self.report_more(&doing, &contact, &tab, with_log);
+        if preview {
+            return Ok(json!({"preview": report_preview(&text, os, &more)}));
+        }
+        let url = lock(&self.inner).settings.pool_url.clone();
+        if url.is_empty() {
+            return Err("Reports go through your goose pool.".into());
+        }
+        self.pool_url_ok(&url)?;
+        let (scheme, host, port) =
+            goose_node::net::wire::peer_address(&url).ok_or("the pool's address does not read")?;
         let lim = goose_node::net::limits::NetLimits::default();
-        let (status, o, _) = goose_node::net::client::fetch(&scheme, &host, port, "POST", "/pool/report", Some(&body), 1 << 16, false, &lim)
-            .map_err(|_| "The goose pool did not answer. Try again in a moment.".to_string())?;
+        let post = |body: &Value| {
+            goose_node::net::client::fetch(
+                &scheme,
+                &host,
+                port,
+                "POST",
+                "/pool/report",
+                Some(body),
+                1 << 16,
+                false,
+                &lim,
+            )
+            .map_err(|_| "The goose pool did not answer. Try again in a moment.".to_string())
+        };
+        // four hex digits the person can name the report by on Discord (not secret, not unique)
+        let id = {
+            use std::hash::{BuildHasher, Hasher};
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+            format!("{:04X}", h.finish() & 0xFFFF)
+        };
+        let mut more = more;
+        more["id"] = json!(id);
+        let mut body = json!({"text": text, "app": VERSION, "os": os, "more": more});
+        let (mut status, mut o, _) = post(&body)?;
+        if status == 400 {
+            // a pool from before `more` refuses the key: the plain report still goes
+            body.as_object_mut().unwrap().remove("more");
+            (status, o, _) = post(&body)?;
+        }
         match (status, o.get("error").and_then(Value::as_str)) {
-            (200, _) if o.get("ok") == Some(&json!(true)) => Ok(json!({})),
+            (200, _) if o.get("ok") == Some(&json!(true)) => {
+                Ok(json!({"id": if body.get("more").is_some() { json!(id) } else { Value::Null }}))
+            }
             (429, _) => Err("The report desk is busy. Try again later.".into()),
             (503, _) => Err("The report desk of your goose pool is closed. Try again later.".into()),
             (404, _) => Err("This goose pool does not take reports yet.".into()),
             (400, _) | (_, Some("bad_request")) => Err("The text has characters the desk does not take.".into()),
             _ => Err("The goose pool did not take the report. Try again later.".into()),
         }
+    }
+
+    /// The `more` of a report: only the keys that have something to say.
+    fn report_more(&self, doing: &str, contact: &str, tab: &str, with_log: bool) -> Value {
+        use goose_node::net::desk;
+        let mut m = serde_json::Map::new();
+        let mut put = |k: &str, v: String| {
+            if !v.is_empty() {
+                m.insert(k.into(), Value::String(v));
+            }
+        };
+        put("doing", doing.to_string());
+        put("contact", contact.to_string());
+        put("edition", self.edition().name().to_string());
+        put("tab", tab.to_string());
+        let ms = self.mining_status().unwrap_or_default();
+        let mining = if ms["on"] == json!(true) {
+            format!(
+                "{} {} {} threads",
+                ms["state"].as_str().unwrap_or("on"),
+                ms["mode"].as_str().unwrap_or(""),
+                ms["threads"]
+            )
+        } else {
+            "off".into()
+        };
+        put("mining", field40(&mining));
+        let sc = self.science_status().unwrap_or_default();
+        let gpu = sc["gpu"].as_str().unwrap_or("unknown");
+        let science = match gpu {
+            "on" if sc["boinc"] != json!("connected") => "on BOINC not reached".to_string(),
+            "on" if sc["running"] == json!(true) => "on task running".to_string(),
+            "on" => "on no task".to_string(),
+            g => g.to_string(),
+        };
+        put(
+            "science",
+            field40(&format!("{science} {}", sc["client"].as_str().unwrap_or(""))),
+        );
+        // what the wallet already knows: no call to the node, so a report goes even when the node does not answer
+        let height = lock(&self.inner).height.map(|h| format!(" {h}")).unwrap_or_default();
+        let node = match self.full() {
+            Some(f) => format!(" {} {} peers", if f.synced() { "synced" } else { "catching up" }, f.peers()),
+            None => " light".into(),
+        };
+        let chain = format!("{}{height}{node}", self.cfg.net);
+        put("chain", field40(&chain));
+        put("cpu", format!("{} threads", max_threads() + 1));
+        if with_log {
+            // the newest lines that fit, scrubbed before they leave the PC
+            let lines = goose_node::net::guard::log::lines();
+            let mut keep: Vec<String> = Vec::new();
+            let mut used = 0;
+            for l in lines.iter().rev() {
+                let l = desk::scrub(&utc_clock(l));
+                if used + l.len() + 1 > desk::LOG_MAX {
+                    break;
+                }
+                used += l.len() + 1;
+                keep.push(l);
+            }
+            keep.reverse();
+            put("log", keep.join("\n"));
+        }
+        let mut v = Value::Object(m);
+        v["uptime"] = json!(self.started.elapsed().as_secs());
+        v
     }
 
     // ------------------------------------------------------------------ settings

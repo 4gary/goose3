@@ -56,6 +56,7 @@
     update: pick('update', ['off', 'uptodate', 'waiting', 'keymove', 'installing', 'installed', 'offline', 'failed', 'refused', 'withdrawn'], 'uptodate'), withdrawn: q.get('withdrawn') === '1', tip: Math.max(0, Math.min(3600, parseInt(q.get('tip'), 10) || 0)) };
   const fullMode = O.mode, mini = () => O.edition === 'mini'; if (mini()) O.mode = 'pool';   // one app: the edition can flip while it runs
   const now = () => Math.floor(Date.now() / 1000);
+  const T0 = Date.now() - 47 * 60000;   // the made-up wallet started 47 minutes before the page
 
   /* ---- addresses: goose1 + bech32m of 32 bytes, 64 characters, with the real typo check ---- */
   const CS = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l', GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
@@ -280,9 +281,13 @@
       emit('balance', balance()); return Object.assign({ id, status: 'on its way', warnings: [] }, qv); },
     'wallet.activity': () => { need('open'); return { items: st.items.map(({ _at, _total, _refuse, _stuck, ...x }) => x) }; },
     'message.sign': a => { need('open'); const text = msgText(a.text); return { address: st.address, message: text, proof: armor(text, st.address) }; },
-    'report.send': a => { const t = String(a.text || '').replace(/\t/g, ' ').replace(/\u00ad/g, '').trim(), n = [...t].length; if (n < 5 || n > 1000) throw err('Write between 5 and 1,000 characters.');
+    'report.send': a => { const tidy = v => String(v || '').replace(/\t/g, ' ').replace(/\u00ad/g, '').trim(), t = tidy(a.text), n = [...t].length; if (n < 5 || n > 1000) throw err('Write between 5 and 1,000 characters.');
+      const doing = tidy(a.doing), contact = tidy(a.contact); if ([...doing].length > 500) throw err('Say what you were doing in 500 characters or fewer.');
+      if (!/^[A-Za-z0-9 ._+-]{0,40}$/.test(contact)) throw err('A Discord name is up to 40 letters, digits, dots, dashes and underscores.');
+      if (a.preview) { const m = mining(), up = Math.floor((Date.now() - T0) / 1000), clk = t => new Date(t * 1000).toISOString().slice(11, 19), log = a.log === false ? '' : `${clk(now() - 60)} INFO tip ${st.height - 1} from [ip]\n${clk(now() - 30)} INFO pool session open for [address]\n${clk(now())} INFO tip ${st.height}`;
+        return { preview: `Bug report · app 1.6.1 · Linux\n\nWhat went wrong:\n${t}\n${doing ? `\nWhat you were doing:\n${doing}\n` : ''}\n${contact ? `Discord: ${contact}\n` : ''}Edition: ${q.get('edition') || 'mini'}\nTab: ${a.tab || 'settings'}\nMining: ${m.on ? `${m.state} ${m.mode} ${m.threads} threads` : 'off'}\nScience: ${q.get('gpu') || 'on'} task running bundled\nChain: goosecoin-3-test ${st.height} light\nCPU: 16 threads\nUptime: ${Math.floor(up / 60)} min\n${log ? `\nRecent log (3 lines, scrubbed):\n${log}\n` : ''}` }; }
       if (st.mining.mode === 'alone') throw err('Reports go through your goose pool.'); const f = q.get('report');
-      if (f === 'closed') throw err('The report desk of your goose pool is closed. Try again later.'); if (f === 'many') throw err('The report desk is busy. Try again later.'); return {}; },
+      if (f === 'closed') throw err('The report desk of your goose pool is closed. Try again later.'); if (f === 'many') throw err('The report desk is busy. Try again later.'); return { id: '0FA2' }; },
     'message.verify': a => unarmor(a.proof),
     'mining.status': () => mining(),
     // the Pool tab: made-up numbers in the shapes of pool.stats and pool.team. &team=0: the pool has not read the team yet; &pool=old: an older pool, none of the new numbers
