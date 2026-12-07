@@ -16,3 +16,10 @@ fn settings_and_error_words_stay_plain() {
     assert!(!APP.contains("Saved. No proxy."));
     assert!(APP.contains("esc(dot(e.message))"), "the start-up error line ends in a full stop like the others");
 }
+
+#[test]
+fn every_tab_has_the_bug_button() {
+    // issue #200: the shell draws it once, so every tab has it; it opens the report sheet and names the tab
+    assert!(APP.contains("${bugBtn('rail')}") && APP.contains("${bugBtn('fab')}"));
+    assert!(APP.contains(r#"data-act="report" data-from="tab" title="Report a bug" aria-label="Report a bug""#));
+}

@@ -19,6 +19,8 @@ const ART = (() => {
     pool: '<circle cx="12" cy="6" r="2.500"/><circle cx="5.500" cy="17.500" r="2.500"/><circle cx="18.500" cy="17.500" r="2.500"/><path d="M10.800 8.200L6.700 15.300M13.200 8.200L17.300 15.300M8 17.500H16"/>',
     science: '<rect x="2.500" y="6.500" width="19" height="10" rx="2"/><circle cx="9" cy="11.500" r="2.800"/><circle cx="9" cy="11.500" r="0.600"/><path d="M14.500 9.500H18.500M14.500 12H18.500M14.500 14.500H17M6 16.500v2.500M10 16.500v2.500M14 16.500v2.500"/>',
     explorer: '<rect x="3.500" y="3.500" width="8" height="8" rx="2"/><rect x="12.500" y="12.500" width="8" height="8" rx="2"/><path d="M11.500 7.500H14.500a2 2 0 0 1 2 2V12.500"/>',
+    // the corner bug button of every tab (issue #200): a beetle, its legs and feelers
+    bug: '<rect x="7.500" y="7.500" width="9" height="12" rx="4.500"/><path d="M12 11v8.500M9.500 7.800 8 5M14.500 7.800 16 5M7.500 11.500H4M7.500 15.500 4.500 17.500M16.500 11.500H20M16.500 15.500l3 2"/>',
     settings: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
   };
 

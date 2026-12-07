@@ -46,6 +46,12 @@ button:disabled{cursor:default;opacity:.5}
 .nav:active{transform:scale(.95)}
 .nav.on{color:var(--paper);background:var(--ink);font-weight:600;box-shadow:var(--shadow-sm)}
 .rail-foot{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:6px}
+/* the bug button of every tab (issue #200): small and quiet, at the foot of the rail; on a phone, in the top right corner */
+.bug-rail,.bug-fab{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 10px;border:0;border-radius:12px;background:transparent;color:var(--mute);font:500 11.5px/1 var(--sans);cursor:pointer}
+.bug-rail svg,.bug-fab svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.bug-rail:hover,.bug-fab:hover{background:var(--line);color:var(--ink)}
+.bug-rail:focus-visible,.bug-fab:focus-visible{color:var(--ink)}
+.bug-fab{display:none}
 .rtag{font:400 10.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;padding:5px 8px;border-radius:8px;background:var(--line);color:var(--ink);white-space:nowrap}
 
 .stage{position:relative;min-width:0;height:100%;overflow-x:hidden;overflow-y:auto;overflow-anchor:none;padding:0 44px 28px}
@@ -374,6 +380,9 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
   .rail{display:none}
   .stage{display:flex;flex-direction:column;height:auto;overflow:visible;gap:12px;padding:0 max(16px,env(safe-area-inset-right,0px)) 8px max(16px,env(safe-area-inset-left,0px))}
   .top{position:static!important;flex-wrap:wrap;gap:6px 16px;padding:10px 0 4px}
+  .bug-fab{display:flex;flex-direction:row;gap:5px;position:fixed;z-index:30;top:calc(9px + env(safe-area-inset-top,0px));right:max(8px,env(safe-area-inset-right,0px));height:34px;padding:0 12px 0 9px;border-radius:999px;font-size:13px;background:var(--paper2);box-shadow:0 0 0 2px var(--line)}
+  .bug-fab svg{width:18px;height:18px}
+  .top>.title{padding-right:100px}   /* the tab's name never runs under the bug button; the line under it has the full width */
   .lede{flex:1 0 100%;display:block;height:auto;padding:0;white-space:normal;line-height:1.3}   /* a phone has the room downwards: the line goes under the name */
   .lede::before{content:none}
   .status{margin-left:0;justify-content:flex-start;gap:6px}
@@ -441,7 +450,7 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 .upbar .link{text-decoration-color:var(--ink)}
 .upbar .btn.ink{box-shadow:3px 3px 0 var(--yolk-d)}
 @media (max-width:760px){
-  .upbar{margin-top:10px;border-radius:18px}
+  .upbar{margin-top:10px;margin-right:108px;border-radius:18px}   /* room for the bug button */
 }
 
 /* ---- small pieces the Mine and Science tabs share (from the old wallet's base.css) ---- */
@@ -1123,6 +1132,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 @media (forced-colors:active){
   .card,.sheet,.inset,.paperpad,.st-dial,.st-blk,.st-adv,.sx-task,.kl-c,.tcell,.tape-none,.tape-lbl,.toast,.real,.upbar,.pill,.chip,.rtag,.adv,.callout,
   .warn,.hint.warn,.st-note,.words li,.st-now,.unit,.amt small,.sending small,.sx-goose,.numchip,.rail,.tabbar{border:1px solid CanvasText}
+  .bug-rail,.bug-fab{border:1px solid ButtonText}
   .btn,.choice,.st-preset,.fbtn,.x,.st-adv-chev{border:1px solid ButtonText}
   .btn:disabled,.st-preset:disabled,.btn[aria-disabled=true]{border-color:GrayText;opacity:1}
   .nav.on,.st-preset.on,.fbtn[aria-pressed=true],.btn.go,.btn.ink,.choice.go,.sx-setup-pill{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight;box-shadow:none;
