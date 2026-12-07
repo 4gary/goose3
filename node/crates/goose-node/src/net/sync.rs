@@ -461,8 +461,12 @@ fn poll(n: &Arc<Node>, url: &str) -> S<()> {
         gone(n, url);
         return Ok(());
     }
+    // the claim first: a reader that sees `heard` must also see how far ahead the peer says it is
+    n.peers.with(url, |p| {
+        p.info = Some((height.to_string(), work.to_decimal(), crate::hex(&tip_id)));
+        p.claim = Some((height, work));
+    });
     n.heard();
-    n.peers.with(url, |p| p.info = Some((height.to_string(), work.to_decimal(), crate::hex(&tip_id))));
     let now = n.clock.now();
     let connected = n.peers.with(url, |p| p.connected).unwrap_or(false);
     if !connected {

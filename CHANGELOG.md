@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A node that has just started no longer calls itself synced, or starts mining, while a peer states a chain that is several blocks longer than its own (a fresh wallet could show "synced" at a stale height and mine on it). Node policy only, no chain change.
 - The wallet knows two seed nodes by name (the main seed and a second one on another host), so it still finds the chain if one is down. Wallet only, no chain change.
 
 ## 1.6.0 (2026-12-06)

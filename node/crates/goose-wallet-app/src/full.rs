@@ -182,7 +182,7 @@ impl FullNode {
     }
 
     pub fn synced(&self) -> bool {
-        self.node.heard_recently()
+        self.node.in_step()
     }
 
     pub fn stop(&self) {
