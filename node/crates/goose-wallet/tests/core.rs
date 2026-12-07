@@ -170,6 +170,38 @@ fn key_file() {
 }
 
 #[test]
+fn a_key_file_is_sealed_again_only_for_its_own_key() {
+    let dir = std::env::temp_dir().join(format!("goose3-rekey-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("wallet.key");
+    let k = Keys::from_secret(&secret(7));
+    // nothing to seal again before there is a file
+    assert!(keyfile::replace(&f, &keyfile::seal(&k, "goosecoin-3-test", None).unwrap()).is_err());
+    keyfile::write_new(&f, &keyfile::seal(&k, "goosecoin-3-test", Some(b"old")).unwrap()).unwrap();
+    // a new password for the same key takes the old file's place
+    keyfile::replace(&f, &keyfile::seal(&k, "goosecoin-3-test", Some(b"new")).unwrap()).unwrap();
+    let t = std::fs::read_to_string(&f).unwrap();
+    assert!(keyfile::open(&t, Some(b"old")).is_err());
+    assert_eq!(keyfile::open(&t, Some(b"new")).unwrap().1.addr, k.addr);
+    // another key, or the same key on another network, never writes over it
+    let other = keyfile::seal(&Keys::from_secret(&secret(8)), "goosecoin-3-test", Some(b"x")).unwrap();
+    assert!(keyfile::replace(&f, &other).unwrap_err().contains("nothing changed"));
+    let net = keyfile::seal(&k, "goosecoin-3-rehearsal", Some(b"x")).unwrap();
+    assert!(keyfile::replace(&f, &net).is_err());
+    assert!(keyfile::replace(&f, "not a key file").is_err());
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), t);
+    // no side file is left behind
+    assert!(!f.with_extension("new").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn amounts() {
     let c = 100_000_000;
     assert_eq!(send::parse_amount("1.5", c), Ok(150_000_000));
