@@ -102,6 +102,8 @@ pub struct Backend {
     pub cfg: Config,
     pub p: Arc<Params>,
     file: PathBuf,
+    /// Where a key file copy goes; None: the person's Documents folder, else their home folder.
+    copy_dir: Mutex<Option<PathBuf>>,
     inner: Mutex<Inner>,
     events: Mutex<Vec<(String, Value)>>,
     engine: Mutex<Engine>,
@@ -395,6 +397,13 @@ fn arg_str<'a>(a: &'a Value, k: &str) -> Result<&'a str, String> {
     a.get(k).and_then(Value::as_str).ok_or(format!("{k} is missing"))
 }
 
+/// The person's Documents folder, else their home folder (%USERPROFILE% on Windows, $HOME elsewhere).
+fn copy_dir() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?);
+    let docs = home.join("Documents");
+    Some(if docs.is_dir() { docs } else { home })
+}
+
 /// A password or passphrase argument: text (not empty), or null for none.
 fn secret_arg(a: &Value, k: &str, what: &str) -> Result<Option<Zeroizing<String>>, String> {
     match a.get(k) {
@@ -460,6 +469,7 @@ impl Backend {
         let throttle = crate::throttle::Throttle::new(&cfg.data);
         Ok(Arc::new(Backend {
             file: cfg.data.join("wallet.key"),
+            copy_dir: Mutex::new(None),
             inner: Mutex::new(Inner {
                 keys: None,
                 settings,
@@ -511,6 +521,8 @@ impl Backend {
             "wallet.restore" => self.restore(args),
             "wallet.unlock" => self.unlock(args),
             "wallet.lock" => self.lock(),
+            "wallet.backup" => self.backup(),
+            "wallet.import" => self.import(args),
             "wallet.words" => self.words(args),
             "wallet.balance" => self.balance(),
             "wallet.check_address" => self.check_address(args),
@@ -768,6 +780,59 @@ impl Backend {
         let _ = self.apply_mining(false, None);
         lock(&self.inner).keys = None;
         Ok(json!({}))
+    }
+
+    /// A copy of the sealed key file in the person's Documents folder (else their home folder), never over
+    /// another file. Only for a wallet with a password: a copy of an open file would be the key in plain sight.
+    fn backup(&self) -> R {
+        self.keys()?;
+        let text = Zeroizing::new(std::fs::read_to_string(&self.file).map_err(|_| "there is no wallet yet".to_string())?);
+        let head = keyfile::read_head(&text)?;
+        if !head.protected {
+            return Err("add a password first: a copy without one would hold your key in plain sight".into());
+        }
+        let dir = lock(&self.copy_dir).clone().or_else(copy_dir).ok_or("there is no Documents or home folder to save the copy in")?;
+        // the address after "goose1", a few letters of it: which wallet the copy is for, at a glance
+        let tag: String = head.addr.chars().skip(6).take(8).collect();
+        for n in 1..100 {
+            let name = if n == 1 { format!("goose3-key-copy-{tag}.key") } else { format!("goose3-key-copy-{tag}-{n}.key") };
+            let p = dir.join(name);
+            if p.exists() || p.with_extension("new").exists() {
+                continue;
+            }
+            keyfile::write_new(&p, &text)?;
+            return Ok(json!({"path": p.display().to_string()}));
+        }
+        Err("there are 99 copies in that folder already: move some away".into())
+    }
+
+    /// A wallet from a key file copy: it must open with the password given (null for a copy without one)
+    /// and be for this network; then it is kept, as it is, as this PC's key file and the wallet opens.
+    fn import(&self, a: &Value) -> R {
+        if self.file.exists() {
+            return Err("this PC has a wallet already".into());
+        }
+        let raw = arg_str(a, "text")?;
+        if raw.len() > 64 * 1024 {
+            return Err("this is not a key file: it is far too big".into());
+        }
+        let text = Zeroizing::new(raw.to_string());
+        let pw = secret_arg(a, "password", "password")?;
+        let (head, keys) = keyfile::open(&text, pw.as_ref().map(|p| p.as_bytes()))?;
+        if head.net != self.cfg.net {
+            return Err(format!("this key file is for {}, and this wallet runs {}", head.net, self.cfg.net));
+        }
+        keyfile::write_new(&self.file, &text)?;
+        let mut warnings = vec![];
+        if !head.protected {
+            warnings.push("No password: anyone who can read the wallet's file on this PC can spend from it.");
+        }
+        if keys.has_passphrase() {
+            warnings.push(PASSPHRASE_WARNING);
+        }
+        let address = keys.address();
+        self.opened(Arc::new(keys));
+        Ok(json!({"address": address, "warnings": warnings}))
     }
 
     fn words(&self, a: &Value) -> R {
@@ -2436,6 +2501,11 @@ impl Backend {
 
     /// Points the science look at another control port than BOINC's own. For tests: a test run must
     /// never change the GPU mode of a real BOINC on the PC that runs it.
+    /// Saves key file copies in `dir` instead of the person's Documents folder. For tests.
+    pub fn set_copy_dir(&self, dir: PathBuf) {
+        *lock(&self.copy_dir) = Some(dir);
+    }
+
     pub fn set_science_port(&self, port: u16) {
         lock(&self.science).port = Some(port);
     }

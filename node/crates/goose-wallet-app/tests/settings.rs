@@ -919,3 +919,53 @@ fn a_bug_report_without_a_goose_pool_says_so() {
     assert_eq!(b.call("report.send", &json!({"text": "something broke"}))["error"], "Reports go through your goose pool.");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_key_file_copy_is_saved_and_opens_a_wallet_on_another_pc() {
+    let root = std::env::temp_dir().join(format!("goose-app-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (here, there, copies) = (root.join("here"), root.join("there"), root.join("docs"));
+    std::fs::create_dir_all(&copies).unwrap();
+    let err = |r: Value| r["error"].as_str().unwrap_or("").to_string();
+    let a = mini(&here);
+    a.set_copy_dir(copies.clone());
+    assert!(err(a.call("wallet.backup", &json!({}))).contains("no wallet"));
+    // a wallet without a password is never copied
+    let made = a.call("wallet.create", &json!({"password": null}));
+    assert!(err(a.call("wallet.backup", &json!({}))).contains("password first"));
+    a.close();
+    drop(a);
+    let _ = std::fs::remove_dir_all(&here);
+    let a = mini(&here);
+    a.set_copy_dir(copies.clone());
+    let made2 = a.call("wallet.create", &json!({"password": "copy pw"}));
+    assert_ne!(made["address"], made2["address"]);
+    let c1 = a.call("wallet.backup", &json!({}));
+    let c2 = a.call("wallet.backup", &json!({}));
+    let (p1, p2) = (c1["path"].as_str().unwrap().to_string(), c2["path"].as_str().unwrap().to_string());
+    assert!(p1.starts_with(copies.to_str().unwrap()) && p1 != p2, "{c1} {c2}");
+    // the copy is the sealed file as it is: no secret in it, and the same bytes as the wallet's own
+    let copy = std::fs::read_to_string(&p1).unwrap();
+    assert_eq!(copy, std::fs::read_to_string(here.join("wallet.key")).unwrap());
+    assert!(!copy.contains(&made2["words"].as_str().unwrap()[..10]));
+    a.call("wallet.lock", &json!({}));
+    assert!(err(a.call("wallet.backup", &json!({}))).contains("locked"));
+    a.close();
+
+    // on another PC: the copy opens with its password and is for this network
+    let b = mini(&there);
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": "wrong"}))).contains("wrong password"));
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": null}))).contains("protected"));
+    assert!(err(b.call("wallet.import", &json!({"text": "{}", "password": "copy pw"}))).contains("key file"));
+    let other_net = copy.replace("goosecoin-3-test", "goosecoin-3-rehearsal");
+    assert!(b.call("wallet.import", &json!({"text": other_net, "password": "copy pw"}))["ok"] == Value::Bool(false));
+    assert!(!there.join("wallet.key").exists(), "a refused copy leaves no key file");
+    let r = b.call("wallet.import", &json!({"text": copy, "password": "copy pw"}));
+    assert_eq!(r["address"], made2["address"], "{r}");
+    assert_eq!(b.call("app.info", &json!({}))["wallet"], "open");
+    assert_eq!(b.call("wallet.words", &json!({"password": "copy pw"}))["words"], made2["words"]);
+    // never over a wallet that is there
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": "copy pw"}))).contains("already"));
+    b.close();
+    let _ = std::fs::remove_dir_all(&root);
+}

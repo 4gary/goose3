@@ -1318,7 +1318,7 @@
       <p class="eyebrow st-secl" id="st-wallet-h">Your wallet</p>
       <section class="card st-links st-tiles" aria-labelledby="st-wallet-h">
         <div class="st-link"><h3 class="st-tile-h">Backup</h3><p class="mut">24 words that bring this wallet back on any PC. Write them on paper. Anyone who has them can take your GOOSE.${i.passphrase ? ' This wallet also has a passphrase: the words alone do not open it.' : ''}</p>
-          <div class="btns"><button class="btn ink" type="button" data-act="words">Show recovery words</button></div></div>
+          <div class="btns"><button class="btn ink" type="button" data-act="words">Show recovery words</button>${i.protected ? '<button class="btn" type="button" data-act="kf-save">Save a key file copy</button>' : ''}</div></div>
         <div class="st-link"><h3 class="st-tile-h">Sign a message</h3><p class="mut">Prove that this wallet is yours. It sends nothing.</p>
           <div class="btns"><button class="btn" type="button" data-act="msg-sign">Sign a message</button></div></div>
         <div class="st-link"><h3 class="st-tile-h">Check a proof</h3><p class="mut">Check a signed message someone gave you, on this PC.</p>
@@ -1589,6 +1589,12 @@
     try { const r = await call('wallet.words', { password: pw && pw.value ? pw.value : null }); if (pw) pw.value = '';
       sheetBody(`<p>Write them on paper, in this order. Do not photograph them or paste them anywhere.</p>${wordsOL(wordList(r.words))}${r.passphrase ? '<p class="warn"><b>This wallet also has a passphrase.</b> The words alone do not open it. The passphrase is not shown anywhere.</p>' : ''}${warnUL(r.warnings)}<button class="btn" data-act="close">Done, hide them</button>`); }
     catch (e) { const m = $('#w-err'); if (m) m.textContent = e.message; btn.disabled = false; } };
+  /* a copy of the sealed key file (wallet.backup): it opens only with the password; the 24 words stay the main way back */
+  ACT['kf-save'] = () => openSheet('Save a key file copy', `<p>This saves a copy of the wallet’s sealed key file in your Documents folder. It opens only with your password. Move it to a USB stick or another safe place.</p>
+    <p class="mut">Your 24 words stay the main way back: they work even if the password is forgotten.</p><p class="err" id="kf-err" role="alert"></p><button class="btn go big" type="button" data-act="kf-go">Save the copy</button>`);
+  ACT['kf-go'] = async t => { t.disabled = true;
+    try { const r = await call('wallet.backup'); sheetBody(`<p>Saved. The copy is here:</p><p class="mono" style="word-break:break-all">${esc(r.path || '')}</p><p>Move it somewhere safe, away from this PC. It opens with the password the wallet has now.</p><button class="btn" data-act="close">Done</button>`); }
+    catch (e) { const m = $('#kf-err'); if (m) m.textContent = e.message; t.disabled = false; } };
   /* Signed messages (UI-CONTRACT.md): proof that this wallet holds its address, and a check of someone else's proof.
      The text and the proof live only in the open sheet, never in storage, the URL or the console; closing the sheet
      drops them. A signed message sends nothing and can never move GOOSE. */
@@ -1729,19 +1735,24 @@
   const gateWipe = () => { GATE = { step: 'welcome', mode: null, words: null, rwords: '', warnings: [], ask: [] }; };
   const steps = (n, of) => `<div class="stepdots" role="img" aria-label="Step ${n} of ${of}">${Array.from({ length: of }, (_, i) => `<i${i === n - 1 ? ' class="on"' : ''}></i>`).join('')}</div>`;
   // what stands beside the goose on each screen: a lock where a password is asked, a sheet of paper for the words
-  const GPROP = { pass: 'lock', unlock: 'lock', rwords: 'paper', words: 'paper', check: 'paper', restored: 'tick' };
+  const GPROP = { kfile: 'paper', pass: 'lock', unlock: 'lock', rwords: 'paper', words: 'paper', check: 'paper', restored: 'tick' };
   function gate(step) {
     S.mode = 'gate'; GATE.step = step; clearTimers(); closeSheet(); document.body.classList.remove('in-app'); delete document.body.dataset.tab;
     const i = S.info, tag = `<p class="eyebrow">Goose3 wallet${testnet() ? ' · test network' : ''}</p>`;
     const restore = GATE.mode === 'restore';
     const H = {
       welcome: () => `${tag}<h1>A wallet for your GOOSE.</h1><p class="why">It lives in one small file on this PC. You hold the keys, and nobody else does.</p>
-        <div class="card key gcard"><div class="choices"><button class="choice go" data-act="g-new"><b>Make a new wallet</b><span>You get 24 words to write down.</span></button><button class="choice" data-act="g-restore"><b>I have my 24 words</b><span>Bring back a wallet you already own.</span></button></div></div>
+        <div class="card key gcard"><div class="choices"><button class="choice go" data-act="g-new"><b>Make a new wallet</b><span>You get 24 words to write down.</span></button><button class="choice" data-act="g-restore"><b>I have my 24 words</b><span>Bring back a wallet you already own.</span></button></div><div><button type="button" class="link" data-act="g-kfile">I have a key file copy</button></div></div>
         <p class="fine">${esc(i.version || '')} · ${esc(i.net || '')}</p>`,
       rwords: () => `${tag}<h1>Type your 24 words</h1><p class="why">In the order you wrote them, one after another.</p>
         <form class="card key gcard" data-form="g-rwords"><label class="lab" for="g-rw">The 24 words</label><textarea class="field" id="g-rw" rows="4" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
         <p class="hint" id="g-rw-n" style="margin:0">0 of 24 words</p><p class="err" id="g-err" role="alert"></p>
         <div class="acts"><button type="button" class="link" data-act="g-back">Back</button><button class="btn go big">Continue</button></div>${steps(1, 2)}</form>`,
+      kfile: () => `${tag}<h1>Open a key file copy</h1><p class="why">A copy you saved from your wallet. It opens with the password the wallet had when you saved it.</p>
+        <form class="card key gcard" data-form="g-kfile"><label class="lab" for="g-kf">The key file copy</label><input class="field" type="file" id="g-kf" accept=".key,.json">
+        <label class="lab" for="g-kpw">Its password</label><input class="field" type="password" id="g-kpw" autocomplete="current-password"><p class="hint">Leave it empty for a copy made without a password.</p>
+        <p class="err" id="g-err" role="alert"></p>
+        <div class="acts"><button type="button" class="link" data-act="g-back">Back</button><button class="btn go big" id="g-go">Open my wallet</button></div></form>`,
       pass: () => `${tag}<h1>Lock it with a password</h1><p class="why">The password seals the key file on this PC. You type it each time you open the wallet.</p>
         <form class="card key gcard" data-form="g-pass">
         <div class="pair"><div><label class="lab" for="g-pw">Password</label><input class="field" type="password" id="g-pw" autocomplete="new-password"></div><div><label class="lab" for="g-pw2">Password, again</label><input class="field" type="password" id="g-pw2" autocomplete="new-password"></div></div>
@@ -1773,6 +1784,15 @@
   }
   // an error shows under the fields, and the goose shakes his head
   const gateErr = m => { const e = $('#g-err'); if (e) e.textContent = m || ''; const g = $('#gate-goose'); if (m && g && !RM) { g.classList.remove('nope'); void g.getBoundingClientRect(); g.classList.add('nope'); } };
+  ACT['g-kfile'] = () => { GATE.mode = 'kfile'; gate('kfile'); };
+  // a key file copy (wallet.import): its text is read here and handed over once; nothing of it is kept on the page
+  FORMS['g-kfile'] = async () => { const f = $('#g-kf').files && $('#g-kf').files[0], pw = $('#g-kpw');
+    if (!f) return gateErr('Choose the key file copy first.');
+    if (f.size > 64 * 1024) return gateErr('That file is far too big to be a key file copy.');
+    gateErr(''); const btn = $('#g-go'); $$('.gate-in button').forEach(x => { x.disabled = true; }); btn.textContent = 'Opening the key file…';
+    try { const r = await call('wallet.import', { text: await f.text(), password: pw.value ? pw.value : null }); pw.value = ''; $('#g-kf').value = '';
+      GATE.warnings = Array.isArray(r.warnings) ? r.warnings : []; if (GATE.warnings.length) gate('restored'); else enterFresh(); }
+    catch (e) { $$('.gate-in button').forEach(x => { x.disabled = false; }); btn.textContent = 'Open my wallet'; gateErr(e.message); pw.select(); } };
   ACT['g-new'] = () => { GATE.mode = 'create'; gate('pass'); };
   ACT['g-restore'] = () => { GATE.mode = 'restore'; gate('rwords'); };
   ACT['g-back'] = () => { if (GATE.step === 'pass' && GATE.mode === 'restore') gate('rwords'); else { gateWipe(); gate('welcome'); } };
