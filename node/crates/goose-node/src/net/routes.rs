@@ -608,9 +608,22 @@ fn pool_report(n: &Arc<Node>, req: &Request) -> Ans {
     if req.header("origin").is_some() {
         return Err(Refused::new("not_allowed", "Origin", 403));
     }
-    let a = body(n, req, &["text", "app", "os"])?;
+    // a newer wallet adds `more` (issue #198); an older one sends the three keys only
+    let a = wire::parse_object(&req.body, n.lim.json_depth_max)?;
+    let keys: &[&str] = if a.contains_key("more") {
+        &["text", "app", "os", "more"]
+    } else {
+        &["text", "app", "os"]
+    };
+    wire::exact_keys(&a, keys)?;
     let s = |k: &str| a[k].as_str().ok_or_else(|| bad(format!("{k}: text")));
-    n.desk().report(s("text")?, s("app")?, s("os")?, &mining::peer_key(&req.addr))?;
+    n.desk().report(
+        s("text")?,
+        s("app")?,
+        s("os")?,
+        a.get("more"),
+        &mining::peer_key(&req.addr),
+    )?;
     Ok((200, json!({"ok": true})))
 }
 

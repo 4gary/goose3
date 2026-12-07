@@ -131,6 +131,7 @@
     clearTimers();
     const [tab, ...path] = location.hash.slice(1).split('/'), id = V[tab] ? tab : 'wallet';   // "#explorer/blocks": a tab and a page of it
     const came = S.tab !== id;   // false when the same tab is only drawn again
+    if (came && S.tab) S.prevTab = S.tab;   // a bug report (opened from Settings) names the tab the person came from
     S.tab = id; S.path = V[tab] ? path : []; closeSheet(); document.body.dataset.tab = id;
     const st = $('#stage'); st.innerHTML = V[id]();
     if (WIRE[id]) WIRE[id](came);
@@ -1741,20 +1742,33 @@
   ACT.lock = async () => { try { await call('wallet.lock'); S.info = await call('app.info'); route(); } catch (e) { oops(e); } };
   ACT.quit = () => openSheet('Quit the wallet?', `<p>Quitting stops mining, GPU science in BOINC (for every project on this PC) and the wallet's own node. Then the window closes. Nothing keeps running behind your back.</p><p>Your GOOSE stays where it is, on the chain.</p><p class="err" id="q-err" role="alert"></p><div style="display:flex;gap:10px"><button class="btn" data-act="close">Stay</button><button class="btn ink big" style="flex:1" data-act="quit-now" data-focus>Quit wallet</button></div>`);
   ACT['quit-now'] = async t => { t.disabled = true; t.textContent = 'Stopping everything…'; try { await call('app.quit'); sheetBody('<p>Everything is stopped. You can close this window.</p>'); } catch (e) { const m = $('#q-err'); if (m) m.textContent = e.message; t.disabled = false; t.textContent = 'Quit wallet'; } };
-  /* Report a bug (report.send): the typed text only; the wallet adds its version and system, nothing else. */
-  ACT.report = () => openSheet('Report a bug', `<form data-form="report" novalidate><p>What went wrong? Say what you did and what you saw.</p>
-    <label class="lab" for="r-text">Your report</label><textarea class="field" id="r-text" rows="6" ${FIELD_OFF}></textarea>
+  /* Report a bug (report.send): what went wrong, and if the person likes, what they were doing and a Discord name for a
+     reply. The wallet adds its version, system, edition, the tab they came from, uptime, mining and science state and,
+     unless unticked, its recent log scrubbed of addresses, keys, paths and IPs. "See what gets sent" shows it all. */
+  ACT.report = () => openSheet('Report a bug', `<form data-form="report" novalidate>
+    <label class="lab" for="r-text">What went wrong?</label><textarea class="field" id="r-text" rows="4" ${FIELD_OFF}></textarea>
     <p class="mut" id="r-n">0 / 1000</p>
+    <label class="lab" for="r-doing">What were you doing? <span class="mut">(optional)</span></label><textarea class="field" id="r-doing" rows="2" ${FIELD_OFF}></textarea>
+    <label class="lab" for="r-contact">Your Discord name, for a reply <span class="mut">(optional)</span></label><input class="field" id="r-contact" maxlength="40" ${FIELD_OFF}>
+    <label class="sw-t"><input type="checkbox" id="r-log" checked><span>Add the recent log (addresses, keys, paths and IPs are taken out first)</span></label>
+    <details id="r-prev-box"><summary>See what gets sent</summary><pre class="proofbox" id="r-prev" style="height:180px">…</pre></details>
     <p class="mut">Sent to your goose pool and read by the team. Do not paste keys, passwords or secret words.</p>
     <p class="err" id="r-err" role="alert">${REPORT.solo() ? 'Reports go through your goose pool.' : ''}</p>
     <div style="display:flex;gap:10px"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn go big" id="r-go" style="flex:1" disabled>Send</button></div></form>`);
   // lengths count characters (code points) of the trimmed text, as the desk does; a long paste is never cut, Send waits
-  const REPORT = { solo: () => !!S.mining && S.mining.mode === 'alone', n: v => [...v.trim()].length };
+  const REPORT = { solo: () => !!S.mining && S.mining.mode === 'alone', n: v => [...v.trim()].length,
+    args: () => ({ text: $('#r-text').value, doing: $('#r-doing').value, contact: $('#r-contact').value, tab: S.prevTab || S.tab, log: $('#r-log').checked }),
+    prev: async () => { const box = $('#r-prev-box'), pre = $('#r-prev'); if (!box || !box.open) return;
+      try { const r = await call('report.send', Object.assign(REPORT.args(), { preview: true })); if (pre.isConnected) pre.textContent = r.preview; }
+      catch (e) { if (pre.isConnected) pre.textContent = 'No preview yet: ' + dot(e && e.message); } } };
   IN['r-text'] = t => { const n = REPORT.n(t.value), long = n > 1000; $('#r-go').disabled = n < 5 || long || REPORT.solo();
     $('#r-n').textContent = n + ' / 1000' + (long ? '. Too long: shorten it to send.' : ''); $('#r-err').textContent = REPORT.solo() ? 'Reports go through your goose pool.' : ''; };
-  FORMS.report = async f => { const inp = $('#r-text'), btn = $('#r-go'); if (btn.disabled) return; btn.disabled = inp.readOnly = true; btn.textContent = 'Sending…';
-    try { await call('report.send', { text: inp.value }); if (!f.isConnected) return;
-      sheetBody('<p class="center" role="status"><b>Sent.</b> Thank you. The team will read it.</p><div class="btns" style="justify-content:center"><button class="btn go big" data-act="close" data-focus>Done</button></div>'); const d = $('.sheet [data-focus]'); if (d) d.focus(); }
+  CH['r-log'] = () => REPORT.prev();
+  document.addEventListener('toggle', e => { if (e.target && e.target.id === 'r-prev-box') REPORT.prev(); }, true);
+  IN['r-doing'] = IN['r-contact'] = () => REPORT.prev();
+  FORMS.report = async f => { const inp = $('#r-text'), btn = $('#r-go'), named = !!$('#r-contact').value.trim(); if (btn.disabled) return; btn.disabled = inp.readOnly = true; btn.textContent = 'Sending…';
+    try { const r = await call('report.send', REPORT.args()); if (!f.isConnected) return;
+      sheetBody('<p class="center" role="status"><b>Sent' + (r && /^[0-9A-F]{4}$/.test(r.id || '') ? ' as report #' + r.id : '') + '.</b> Thank you. The team will read it' + (named ? ' and may reply on Discord.' : '.') + '</p><div class="btns" style="justify-content:center"><button class="btn go big" data-act="close" data-focus>Done</button></div>'); const d = $('.sheet [data-focus]'); if (d) d.focus(); }
     catch (e) { if (!f.isConnected) return; $('#r-err').textContent = 'Not sent: ' + dot(e && e.message); btn.disabled = inp.readOnly = false; btn.textContent = 'Send'; inp.focus(); } };
   /* the 24 words again, behind the password. Shown only in this sheet; wiped when it closes. */
   const wordsOL = w => `<ol class="words">${w.map(x => `<li><span>${esc(x)}</span></li>`).join('')}</ol>`;

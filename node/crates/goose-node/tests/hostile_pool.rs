@@ -710,11 +710,33 @@ fn a_good_report_is_passed_on_without_the_sender_or_a_mention() {
     assert_eq!(got[0].0, hook("discord.com", "123/abc-DEF_9"));
     let m = &got[0].1;
     assert_eq!(m["allowed_mentions"], json!({"parse": []}));
-    let c = m["content"].as_str().unwrap();
-    assert!(c.contains("the wallet froze\nsecond line") && c.contains("1.4.0") && c.contains("Windows 11"));
-    assert!(!c.contains("@everyone") && !c.contains("127.0.0.1") && c.chars().count() < 2000);
-    assert_eq!(m.as_object().unwrap().len(), 3);
-    assert_eq!(m["flags"], 4);
+    let e = &m["embeds"][0];
+    let c = e["description"].as_str().unwrap();
+    let t = e["title"].as_str().unwrap();
+    assert!(c.contains("the wallet froze\nsecond line") && t.contains("1.4.0") && t.contains("Windows 11"));
+    assert!(!m.to_string().contains("@everyone") && !m.to_string().contains("127.0.0.1") && c.chars().count() < 4096);
+    let mut keys: Vec<_> = m.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["allowed_mentions", "embeds", "username"]);
+    assert_eq!(e["fields"], json!([]));
+
+    // a newer wallet's `more`: what it was doing, a Discord name, the state and a log tail scrubbed again here
+    let more = json!({"doing": "pressing Send", "contact": "goose.fan", "edition": "full", "tab": "send", "uptime": 125,
+        "mining": "mining pool 3 threads", "science": "off bundled",
+        "log": "1765100000 INFO peer 198.51.100.7:8333 joined\n1765100001 INFO tip 42"});
+    let body = json!({"text": "it froze again", "app": "1.6.1", "os": "Linux", "more": more});
+    assert_eq!(call(n.port(), "POST", "/pool/report", Some(&body)).0, 200);
+    let got = sent_soon(&sent, 2);
+    let e = &got[1].1["embeds"][0];
+    let c = e["description"].as_str().unwrap();
+    assert!(
+        c.contains("pressing Send")
+            && c.contains("Recent log** (2 lines)")
+            && c.contains("[ip]")
+            && !c.contains("198.51")
+    );
+    assert_eq!(e["fields"].as_array().unwrap().len(), 6);
+    assert!(e.to_string().contains("goose.fan") && e.to_string().contains("2 min"));
 }
 
 #[test]
@@ -747,6 +769,10 @@ fn a_bad_report_is_refused_and_not_sent() {
         json!({"text": "fine text", "app": "1"}),
         json!({"text": "fine text", "app": "1", "os": "x", "addr": "y"}),
         json!({"text": 5, "app": "1", "os": "x"}),
+        json!({"text": "fine text", "app": "1", "os": "x", "more": {"addr": "y"}}),
+        json!({"text": "fine text", "app": "1", "os": "x", "more": {"contact": "<@1>"}}),
+        json!({"text": "fine text", "app": "1", "os": "x", "more": {"uptime": -1}}),
+        json!({"text": "fine text", "app": "1", "os": "x", "more": "words"}),
     ] {
         assert_eq!(call(port, "POST", "/pool/report", Some(&body)).0, 400, "{body}");
     }

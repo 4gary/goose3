@@ -850,10 +850,17 @@ fn report_wallet(dir: &std::path::Path, pool: &str) -> std::sync::Arc<Backend> {
 fn a_bug_report_goes_to_the_pool_with_the_text_the_version_and_the_system_only() {
     let (url, got) = desk(vec![
         (200, r#"{"ok":true}"#),
-        (503, r#"{"ok":false,"error":"not_ready","detail":"the report desk is closed"}"#),
+        (
+            503,
+            r#"{"ok":false,"error":"not_ready","detail":"the report desk is closed"}"#,
+        ),
         (429, r#"{"ok":false,"error":"too_many","detail":"later"}"#),
         (404, r#"{"ok":false,"error":"not_found"}"#),
         (400, r#"{"ok":false,"error":"bad_request","detail":"text"}"#),
+        (400, r#"{"ok":false,"error":"bad_request","detail":"text"}"#),
+        (200, r#"{"ok":true}"#),
+        // a pool from before `more`: the first try is refused over the key, the plain report goes
+        (400, r#"{"ok":false,"error":"bad_request","detail":"keys"}"#),
         (200, r#"{"ok":true}"#),
     ]);
     let dir = std::env::temp_dir().join(format!("goose-app-report-{}", std::process::id()));
@@ -866,7 +873,9 @@ fn a_bug_report_goes_to_the_pool_with_the_text_the_version_and_the_system_only()
     assert_eq!(send(&"x".repeat(1001))["ok"], false);
     assert_eq!(got.lock().unwrap().len(), 0);
 
-    assert_eq!(send("  The send button does nothing  ")["ok"], true);
+    let r = send("  The send button does nothing  ");
+    assert_eq!(r["ok"], true);
+    assert_eq!(r["id"].as_str().unwrap().len(), 4);
     let a = b.call("wallet.create", &json!({"password": null, "passphrase": null}));
     {
         let g = got.lock().unwrap();
@@ -875,8 +884,17 @@ fn a_bug_report_goes_to_the_pool_with_the_text_the_version_and_the_system_only()
         let o = g[0].1.as_object().unwrap();
         let mut keys: Vec<_> = o.keys().cloned().collect();
         keys.sort();
-        assert_eq!(keys, ["app", "os", "text"]);
+        assert_eq!(keys, ["app", "more", "os", "text"]);
         assert_eq!(o["text"], "The send button does nothing");
+        let more = o["more"].as_object().unwrap();
+        assert!(
+            more.keys().all(
+                |k| ["id", "edition", "tab", "uptime", "mining", "science", "chain", "cpu", "log", "doing", "contact"].contains(&k.as_str())
+            ),
+            "{more:?}"
+        );
+        assert_eq!(more["mining"], "off");
+        assert!(more["uptime"].is_u64());
         assert_eq!(o["app"], env!("CARGO_PKG_VERSION"));
         assert!(["Windows", "Linux", "macOS"].contains(&o["os"].as_str().unwrap()));
         assert!(!g[0].1.to_string().contains(a["address"].as_str().unwrap()));
@@ -888,7 +906,66 @@ fn a_bug_report_goes_to_the_pool_with_the_text_the_version_and_the_system_only()
     assert_eq!(err("fifth report"), "The text has characters the desk does not take.");
     // 1,000 characters of 4 bytes each are fine; a tab and a soft hyphen are made safe before sending
     assert_eq!(send(&format!("a\tb\u{ad}c {}", "\u{1F986}".repeat(10)))["ok"], true);
-    assert_eq!(got.lock().unwrap()[5].1["text"], format!("a bc {}", "\u{1F986}".repeat(10)));
+    assert_eq!(
+        got.lock().unwrap()[6].1["text"],
+        format!("a bc {}", "\u{1F986}".repeat(10))
+    );
+    // what the person adds goes in `more`; the address never does, even typed into the log
+    goose_node::net::guard::log::info(&format!("test line for {} at 10.1.2.3", a["address"].as_str().unwrap()));
+    let r = b.call(
+        "report.send",
+        &json!({"text": "it froze", "doing": "pressing Send", "contact": "goose.fan", "tab": "send"}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    // the pool was an older one: the plain report went, so there is no number to show
+    assert_eq!(r["id"], Value::Null, "{r}");
+    {
+        let g = got.lock().unwrap();
+        let id = g[7].1["more"]["id"].as_str().unwrap();
+        assert!(id.len() == 4 && id.bytes().all(|c| c.is_ascii_hexdigit()), "{id}");
+        assert!(g[7].1["more"]["chain"].as_str().unwrap().starts_with("goosecoin-3-test"));
+        assert_eq!(g[7].1["more"]["doing"], "pressing Send");
+        assert_eq!(g[7].1["more"]["contact"], "goose.fan");
+        assert_eq!(g[7].1["more"]["tab"], "send");
+        assert!(g[7].1["more"]["log"]
+            .as_str()
+            .unwrap()
+            .contains(" INFO test line for [address] at [ip]"));
+        assert!(!g[7].1["more"]["log"].as_str().unwrap().starts_with("17"), "UNIX times read as a UTC clock");
+        assert!(
+            g[8].1.get("more").is_none(),
+            "the plain report after an old pool's refusal"
+        );
+        assert!(!g[7].1.to_string().contains(a["address"].as_str().unwrap()));
+    }
+    // a bad Discord name or a long "doing" is refused in words before anything is sent; log false sends none
+    let n = got.lock().unwrap().len();
+    assert!(
+        b.call("report.send", &json!({"text": "it froze", "contact": "<@123>"}))["error"]
+            .as_str()
+            .unwrap()
+            .contains("Discord name")
+    );
+    assert!(
+        b.call("report.send", &json!({"text": "it froze", "doing": "x".repeat(501)}))["error"]
+            .as_str()
+            .unwrap()
+            .contains("500")
+    );
+    // the preview sends nothing and shows what would go
+    let p = b.call(
+        "report.send",
+        &json!({"text": "it froze", "doing": "pressing Send", "log": false, "preview": true}),
+    );
+    let p = p["preview"].as_str().unwrap();
+    assert!(
+        p.contains("What went wrong:\nit froze")
+            && p.contains("pressing Send")
+            && p.contains("Mining: off")
+            && !p.contains("Recent log"),
+        "{p}"
+    );
+    assert_eq!(got.lock().unwrap().len(), n);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
