@@ -1067,6 +1067,10 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .poolview .tr{font:800 40px/1 var(--display);letter-spacing:-.03em;margin-top:4px} .poolview .tr small{font:600 13px var(--sans);color:var(--mute);margin-left:6px;letter-spacing:0;white-space:nowrap}
 .poolview .fig{position:relative;height:104px} .poolview .fig.none{height:auto} .poolview .fig svg{position:absolute;inset:0;width:100%;height:100%} .poolview .fig text{font:10px var(--mono);fill:var(--mute)}
 .poolview .asof{color:var(--faint)}
+.poolview .fig.wide{height:116px;margin-top:6px} .poolview .fig.none p{margin:14px 0 0}
+.poolview .lr.bl{grid-template-columns:62px 18px minmax(0,1fr) 54px 74px;cursor:default} .poolview .lr.bl:hover{background:none} .poolview .lr.bl.me{background:#F7E4B4} .poolview .hg{font-weight:700;text-align:left}
+.poolview .ef{border-radius:8px;padding:2px 0;text-align:center;font-weight:600} .poolview .ef.lk{background:#CDEBE2;color:var(--mint-t)} .poolview .ef.mid{background:#F7E4B4} .poolview .ef.hot{background:#F6C9B3;color:var(--clay-t)}
+.poolview .bls{margin-top:6px} .poolview .bnote{color:var(--faint);margin-top:6px}
 .plink{color:inherit;text-decoration:none} .plink:hover{background:var(--line-d)}
 .poolview .gn .sd:first-of-type{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .poolview .gn{display:flex;flex-direction:column;gap:4px;margin-top:6px} .poolview .gn b{font:700 15px var(--display);display:block} .poolview .gn .pm{height:10px}

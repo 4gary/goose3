@@ -33,12 +33,15 @@ use wry::{NewWindowResponse, WebViewBuilder};
 
 use crate::backend::{Backend, Config, Edition};
 
+/// On Windows, WebView2 serves the app's own pages under http://goose.<host> (wry's work-around for custom schemes).
+/// The host is `localhost`, a name reserved for this machine that can never be a site on the internet (RFC 6761;
+/// `.app` is a real top-level domain whose names browsers force to https).
 #[cfg(windows)]
-const ORIGIN: &str = "http://goose.app";
+const ORIGIN: &str = "http://goose.localhost";
 #[cfg(not(windows))]
 const ORIGIN: &str = "goose://app";
 
-/// A page of the app itself: the origin exactly, then a path (`http://goose.app.example` is not one).
+/// A page of the app itself: the origin exactly, then a path (`http://goose.localhost.example` is not one).
 fn own_page(url: &str) -> bool {
     url.strip_prefix(ORIGIN)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -224,7 +227,13 @@ pub fn main() -> i32 {
     };
     test_net_defaults(&mut cfg);
     launch_defaults(&mut cfg);
-    let backend = match Backend::open(cfg) {
+    // --check writes no setting (Backend::open_to_look)
+    let opened = if start == Start::Check {
+        Backend::open_to_look(cfg)
+    } else {
+        Backend::open(cfg)
+    };
+    let backend = match opened {
         Ok(b) => b,
         Err(e) => {
             eprintln!("the wallet cannot start: {e}");
@@ -239,7 +248,7 @@ pub fn main() -> i32 {
             json!({"app": info, "chain": chain, "ui_files": crate::assets::FILES.len(),
                    "updates": if crate::update::enabled() { "on" } else { "off" }})
         );
-        // a look changes nothing: no science stop, no settings written
+        // a look changes no setting: no science stop, settings.json not written
         backend.stop_engines();
         return 0;
     }
@@ -473,5 +482,20 @@ mod pool_default_tests {
         let mut again = mk(&dir);
         test_net_defaults(&mut again);
         assert_eq!(again.pool_url, None);
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_apps_own_origin_is_its_page() {
+        assert!(own_page(ORIGIN));
+        assert!(own_page(&format!("{ORIGIN}/index.html")));
+        assert!(!own_page(&format!("{ORIGIN}.example/index.html")));
+        assert!(!own_page(&format!("{ORIGIN}:8080/index.html")));
+        assert!(!own_page("https://goose.app/index.html"));
+        assert!(!own_page("http://goose.app/index.html"));
     }
 }

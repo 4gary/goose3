@@ -3,6 +3,7 @@
    Switches go in the address: ?edition=mini|full &wallet=none|locked|open &protected=0|1 &mode=pool|alone
    &gpu=on|off|paused &mining=off &battery=0|1 &linked=0|1 &mstate=<a mining state> &fast=1 (a block every 6 s) &slow=1 &bar=0
    &report=closed|many (report.send: the pool's desk is closed, or busy; with &mode=alone, in Full, it is refused: no goose pool)
+   &pool=old (the Pool tab: an older pool that sends no history, luck or payout numbers; boxes show dashes)
    &fee=high (every quote comes back with fee_high) &refuse=1 (the chain refuses the next send) &pending=16 (16 sends
    already on their way, so the next one is refused with words) &tip=<seconds> (age of the tip block at load).
    From the console: gooseMock.lock() and gooseMock.forget() make the next wallet command answer with the code
@@ -114,6 +115,13 @@
   const LINKS = { kessler_team: 'https://kessler.example/team/79', source: 'https://code.example/goosecoin/goosecoin', explorer: 'https://explorer.goosecoin.example/' };
   const opened = [];
   const WORDS = 'goose lake river stone paper lantern coal miner honest vault science orbit debris feather winter harbor signal anchor meadow copper violin puzzle garden thunder window bridge marble forest candle pencil island rocket silver danger wisdom yellow'.split(' ');
+  function poolMore() {
+    const h0 = Math.floor(now() / 3600) * 3600, own = st.address, mix = [own, ...others];
+    const hours = Array.from({ length: 24 }, (_, i) => { const t = h0 - (23 - i) * 3600, cur = i === 23, seconds = cur ? Math.max(60, now() - t) : 3600, rate = 300000 + 90000 * Math.sin(i / 3.2) + 12000 * i;
+      return { t, seconds, work: Math.round(rate * seconds), blocks: i % 6 === 2 ? 1 : 0, expected: Math.round(seconds / 3600 * 24) / 24 * 0.9 }; });
+    const blocks = Array.from({ length: 8 }, (_, i) => ({ height: st.height - i * 9, time: now() - 600 - i * 3100, address: mix[i === 2 ? 0 : (i % mix.length)], you: i === 2, effort: [0.62, 1.4, 0.8, 2.35, 1.0, 0.31, 1.15, 0.9][i], reward: 220000000 }));
+    return { reward: 220000000, miners_part: 43560000, hours, luck_24h: { blocks: 4, expected: 3.6 }, recent_blocks: blocks, paid_today: { blocks: 2, miners: 87120000 } };
+  }
   const POOL = 'the goose pool', POOL_URL = 'https://pool.goosecoin.test'; st.settings.pool_url = O.mode === 'alone' ? '' : POOL_URL;
 
   const subs = {};
@@ -246,7 +254,7 @@
       const id = 'tx-mock-' + (st.nextTx++), total = toBase(qv.total_goose); st.balance -= total; st.nonce++;
       st.items.unshift({ kind: 'sent', amount_goose: qv.amount_goose, other: check(a.to), id, height: null, time: now(), status: 'on its way', _at: Date.now(), _total: total, _refuse: st.refuseNext });
       st.refuseNext = false;
-      emit('balance', balance()); return Object.assign({ id, status: 'on its way' }, qv); },
+      emit('balance', balance()); return Object.assign({ id, status: 'on its way', warnings: [] }, qv); },
     'wallet.activity': () => { need('open'); return { items: st.items.map(({ _at, _total, _refuse, _stuck, ...x }) => x) }; },
     'message.sign': a => { need('open'); const text = msgText(a.text); return { address: st.address, message: text, proof: armor(text, st.address) }; },
     'report.send': a => { const t = String(a.text || '').replace(/\t/g, ' ').replace(/\u00ad/g, '').trim(), n = [...t].length; if (n < 5 || n > 1000) throw err('Write between 5 and 1,000 characters.');
@@ -254,9 +262,10 @@
       if (f === 'closed') throw err('The report desk of your goose pool is closed. Try again later.'); if (f === 'many') throw err('The report desk is busy. Try again later.'); return {}; },
     'message.verify': a => unarmor(a.proof),
     'mining.status': () => mining(),
-    // the Pool tab: made-up numbers in the shapes of pool.stats and pool.team. &team=0: the pool has not read the team yet
-    'pool.stats': () => { const day = st.height % 2880, list = [st.address, ...others].map((address, i) => { const d = Math.round(2600 * Math.pow(0.6, i)) + i; return { address, you: i === 0, shares: { day: d, week: d * 5, all: d * 9 }, blocks: { day: d >> 8, week: (d * 5) >> 8, all: (d * 9) >> 8 }, uptime: { day: Math.max(0.3, 0.97 - i * 0.14), week: Math.max(0.2, 0.9 - i * 0.15) }, last_share: now() - 20 * (i + 1), hashrate: i === 2 ? null : Math.round(48000 * Math.pow(0.55, i)) }; });
-      return { time: now(), hashrate: 312400, miners: list.length, sessions: list.length + 2, miners_all_time: 58, window_shares: 437, blocks_found: 7400 + st.height, shares: { day: 18240, week: 96512, all: 141880 }, blocks: { day, week: 5120 + day, all: 7400 + st.height }, list }; },
+    // the Pool tab: made-up numbers in the shapes of pool.stats and pool.team. &team=0: the pool has not read the team yet; &pool=old: an older pool, none of the new numbers
+    // pool.stats has the hourly rows (a gentle wave), the luck of the day, the newest pool blocks (one is this wallet's) and what was paid
+    'pool.stats': () => { const day = st.height % 2880, list = [st.address, ...others].map((address, i) => { const d = Math.round(2600 * Math.pow(0.6, i)) + i; return { address, you: i === 0, shares: { day: d, week: d * 5, all: d * 9 }, blocks: { day: d >> 8, week: (d * 5) >> 8, all: (d * 9) >> 8 }, uptime: { day: Math.max(0.3, 0.97 - i * 0.14), week: Math.max(0.2, 0.9 - i * 0.15) }, last_share: now() - 20 * (i + 1), hashrate: i === 2 ? null : Math.round(48000 * Math.pow(0.55, i)), cut: i === 3 ? null : i === 0 ? 0.14 : Math.round(1000 * 0.3 * Math.pow(0.55, i)) / 1000 }; });
+      return { time: now(), hashrate: 312400, miners: list.length, sessions: list.length + 2, miners_all_time: 58, window_shares: 437, blocks_found: 7400 + st.height, shares: { day: 18240, week: 96512, all: 141880 }, blocks: { day, week: 5120 + day, all: 7400 + st.height }, list, ...(q.get('pool') === 'old' ? {} : poolMore()) }; },
     'pool.team': () => { if (q.get('team') === '0') return { ready: false }; const day = Math.floor(now() / 86400), rk = [58, 55, 51, 49, 44, 41, 37], history = rk.map((rank, i) => ({ day: day - 6 + i, rank, teams: 80, credit: 11504327 - (6 - i) * 900000 })).slice(q.get('team') === '1' ? -1 : 0);
       return { ready: true, team: 79, rank: 37, rank_recent: 28, teams: 80, credit: 11504327, recent_credit: 910075, gap_ahead: 1231711, created: 1795981784, updated: now() - 1260, first: history[0], history }; },
     'mining.set': a => { if (typeof a.on !== 'boolean') throw err('mining.set needs on: true or false.'); st.mining.on = a.on; if (a.threads != null) st.mining.threads = Math.max(1, Math.min(st.mining.max_threads, a.threads | 0)); return mining(); },

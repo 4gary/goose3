@@ -524,6 +524,40 @@ fn team_call_until(port: u16, ready: bool) -> Value {
 }
 
 #[test]
+fn the_science_call_is_pool_only_takes_no_arguments_and_is_not_ready_before_a_read() {
+    let d = dir("science");
+    let n = pool_node(&d, NetLimits::default());
+    let port = n.port();
+    let (st, v) = call(port, "GET", "/pool/science", None);
+    assert_eq!((st, v), (200, json!({"ok": true, "team": 79, "ready": false})));
+    let (st, _) = call(port, "GET", "/pool/science?x=1", None);
+    assert_eq!(st, 400, "no arguments");
+    n.stop();
+    // outside pool mode the call does not exist
+    let d2 = dir("science-nopool");
+    let core = Core::open(params(), &d2.join("node"), None, &[], U512::ZERO, Limits::default()).unwrap();
+    let opts = Options {
+        host: "127.0.0.1".into(),
+        port: 0,
+        public: false,
+        peers: vec![],
+        proxies: vec![],
+        allow_private: true,
+        origins: vec![],
+        alone: true,
+        discovery: false,
+        start_sync: false,
+        clock_offset: 0,
+    };
+    let plain = Node::new(core, NetLimits::default(), opts, None).unwrap();
+    plain.start();
+    assert_eq!(call(plain.port(), "GET", "/pool/science", None).0, 404);
+    plain.stop();
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&d2);
+}
+
+#[test]
 fn the_team_call_serves_what_the_pool_read_and_never_makes_a_caller_wait() {
     let d = dir("team");
     let n = pool_node(&d, NetLimits::default());

@@ -6,6 +6,7 @@ pub mod miner;
 pub mod pool;
 pub mod poolstore;
 pub mod rx;
+pub mod science;
 pub mod solo;
 pub mod team;
 

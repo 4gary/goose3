@@ -213,6 +213,9 @@ pub const ON_ITS_WAY_MAX: usize = 16;
 pub const POOL_LIST_MAX: usize = 200;
 /// `pool.team` hands on this many of the newest daily samples.
 pub const POOL_DAYS_MAX: usize = 60;
+/// `pool.stats` hands on this many hourly rows (newest last) and this many recent pool blocks (newest first).
+pub const POOL_HOURS_MAX: usize = 25;
+pub const POOL_BLOCKS_MAX: usize = 10;
 /// A whole number from a pool's answer, no larger than a screen can show exactly; anything else reads 0.
 fn count(v: &Value) -> u64 {
     v.as_u64().unwrap_or(0).min((1 << 53) - 1)
@@ -233,7 +236,58 @@ fn pool_miner(m: &Value, mine: Option<&str>) -> Option<Value> {
         "blocks": three(&m["blocks"]), "uptime": {"day": part(&m["uptime"]["day"]), "week": part(&m["uptime"]["week"])},
         "last_share": count(&m["last_share"]),
         // hashes a second over the last minutes; null when an older pool does not send it
-        "hashrate": m["hashrate"].as_f64().filter(|x| x.is_finite() && *x >= 0.0)}))
+        "hashrate": m["hashrate"].as_f64().filter(|x| x.is_finite() && *x >= 0.0),
+        // the part of the next block this miner would get, 0 to 1 (an estimate); null when not sent or out of range
+        "cut": m["cut"].as_f64().filter(|x| (0.0..=1.0).contains(x))}))
+}
+
+/// A finite, not negative, believable number from a pool's answer (a count of hashes or blocks that may be a fraction).
+fn amount(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|x| x.is_finite() && (0.0..=9.0e15).contains(x))
+}
+
+/// A whole number that is really there (not 0 for missing).
+fn whole(v: &Value) -> Option<u64> {
+    v.as_u64().map(|n| n.min((1 << 53) - 1))
+}
+
+/// The pool's hour-by-hour history, newest last: rows with no hour, no span or no work are left out.
+fn pool_hours(v: &Value) -> Vec<Value> {
+    let rows: Vec<Value> = v
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|h| {
+                    let (t, seconds) = (whole(&h["t"]).filter(|t| *t > 0)?, whole(&h["seconds"]).filter(|s| (1..=3600).contains(s))?);
+                    Some(json!({"t": t, "seconds": seconds, "work": amount(&h["work"])?, "blocks": count(&h["blocks"]), "expected": amount(&h["expected"]).unwrap_or(0.0)}))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    rows[rows.len().saturating_sub(POOL_HOURS_MAX)..].to_vec()
+}
+
+/// The newest blocks of the pool, newest first: a block with no address that reads or no height is left out.
+fn pool_blocks(v: &Value, mine: Option<&str>) -> Vec<Value> {
+    let one = |b: &Value| {
+        let a: goose_rules::hash::Addr = goose_rules::codec::from_hex(b["addr"].as_str()?).ok()?.try_into().ok()?;
+        let address = goose_wallet::addr::encode(&a);
+        let height = whole(&b["height"]).filter(|h| *h > 0)?;
+        Some(json!({"height": height, "time": count(&b["time"]), "you": mine == Some(address.as_str()), "address": address,
+            "effort": amount(&b["effort"]).filter(|e| *e <= 1000.0), "reward": whole(&b["reward"])}))
+    };
+    v.as_array().map(|a| a.iter().filter_map(one).take(POOL_BLOCKS_MAX).collect()).unwrap_or_default()
+}
+
+/// What the pool says about the next block, its luck and what it paid today, as numbers only; every part is
+/// null (or empty) when an older pool does not send it.
+fn pool_extras(p: &Value, mine: Option<&str>) -> Value {
+    let luck = &p["luck_24h"];
+    let paid = &p["paid_today"];
+    json!({"reward": whole(&p["reward"]), "miners_part": whole(&p["miners_part"]), "hours": pool_hours(&p["hours"]),
+        "luck_24h": luck.is_object().then(|| json!({"blocks": count(&luck["blocks"]), "expected": amount(&luck["expected"]).unwrap_or(0.0)})),
+        "recent_blocks": pool_blocks(&p["recent_blocks"], mine),
+        "paid_today": paid.is_object().then(|| json!({"blocks": count(&paid["blocks"]), "miners": count(&paid["miners"])}))})
 }
 
 #[cfg(test)]
@@ -249,6 +303,64 @@ mod pool_miner_tests {
         for bad in [json!({"addr": addr}), json!({"addr": addr, "hashrate": null}), json!({"addr": addr, "hashrate": "fast"}), json!({"addr": addr, "hashrate": -1})] {
             assert!(pool_miner(&bad, None).unwrap()["hashrate"].is_null(), "{bad}");
         }
+    }
+
+    fn addr() -> String {
+        "00".repeat(std::mem::size_of::<goose_rules::hash::Addr>())
+    }
+
+    #[test]
+    fn a_miners_cut_is_a_fraction_or_null() {
+        let a = addr();
+        assert_eq!(pool_miner(&json!({"addr": a, "cut": 0.25}), None).unwrap()["cut"], json!(0.25));
+        for bad in [json!({"addr": a}), json!({"addr": a, "cut": null}), json!({"addr": a, "cut": "half"}), json!({"addr": a, "cut": -0.1}), json!({"addr": a, "cut": 1.5})] {
+            assert!(pool_miner(&bad, None).unwrap()["cut"].is_null(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_pools_history_passes_through_as_numbers() {
+        let a = addr();
+        let hours: Vec<_> = (0..30).map(|i| json!({"t": 1_700_000_000u64 + i * 3600, "seconds": 3600, "work": 5.0e6, "blocks": 1, "expected": 0.5})).collect();
+        let blocks: Vec<_> = (1..=12).map(|h| json!({"height": h, "time": 1_700_000_000u64, "addr": a, "effort": 0.8, "reward": 220_000_000u64})).collect();
+        let o = json!({"reward": 220_000_000u64, "miners_part": 43_560_000u64, "hours": hours, "luck_24h": {"blocks": 3, "expected": 2.5},
+            "recent_blocks": blocks, "paid_today": {"blocks": 2, "miners": 87_120_000u64}});
+        let me = goose_wallet::addr::encode(&goose_rules::codec::from_hex(&a).unwrap().try_into().unwrap());
+        let r = super::pool_extras(&o, Some(me.as_str()));
+        assert_eq!((r["reward"].clone(), r["miners_part"].clone()), (json!(220_000_000u64), json!(43_560_000u64)));
+        assert_eq!(r["hours"].as_array().unwrap().len(), 25);
+        assert_eq!(r["hours"][24]["t"], json!(1_700_000_000u64 + 29 * 3600), "the newest 25 stay, newest last");
+        assert_eq!(r["luck_24h"], json!({"blocks": 3, "expected": 2.5}));
+        assert_eq!(r["recent_blocks"].as_array().unwrap().len(), 10);
+        assert_eq!(r["recent_blocks"][0]["height"], json!(1));
+        assert_eq!(r["recent_blocks"][0]["you"], json!(true));
+        assert!(r["recent_blocks"][0]["address"].as_str().unwrap().starts_with("goose1"));
+        assert_eq!(r["paid_today"], json!({"blocks": 2, "miners": 87_120_000u64}));
+    }
+
+    #[test]
+    fn an_older_pool_gives_nulls_and_empty_lists() {
+        let r = super::pool_extras(&json!({"hashrate": 5}), None);
+        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null());
+        assert_eq!((r["hours"].clone(), r["recent_blocks"].clone()), (json!([]), json!([])));
+    }
+
+    #[test]
+    fn hostile_history_is_dropped_never_passed_on() {
+        let a = addr();
+        let o = json!({"reward": "lots", "miners_part": -5, "luck_24h": "<b>luck</b>", "paid_today": [1],
+            "hours": [{"t": "now", "seconds": 3600, "work": 1.0}, {"t": 5, "seconds": 0, "work": 1.0}, {"t": 5, "seconds": 99999, "work": 1.0},
+                      {"t": 5, "seconds": 60, "work": -1.0}, {"t": 5, "seconds": 60, "work": 1.0e300}, "x", null,
+                      {"t": 5, "seconds": 60, "work": 7.0, "blocks": "many", "expected": "<i>"}],
+            "recent_blocks": [{"height": 1, "addr": "<script>", "effort": 1.0}, {"height": 0, "addr": a}, {"addr": a}, 7,
+                              {"height": 9, "time": "x", "addr": a, "effort": -3, "reward": 1.5}]});
+        let r = super::pool_extras(&o, None);
+        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null());
+        assert_eq!(r["hours"], json!([{"t": 5, "seconds": 60, "work": 7.0, "blocks": 0, "expected": 0.0}]));
+        assert_eq!(r["recent_blocks"].as_array().unwrap().len(), 1);
+        let b = &r["recent_blocks"][0];
+        assert_eq!((b["height"].clone(), b["time"].clone(), b["effort"].clone(), b["reward"].clone()), (json!(9), json!(0), json!(null), json!(null)));
+        assert!(!r.to_string().contains('<'));
     }
 }
 
@@ -418,13 +530,28 @@ fn secret_arg(a: &Value, k: &str, what: &str) -> Result<Option<Zeroizing<String>
 
 impl Backend {
     pub fn open(cfg: Config) -> Result<Arc<Backend>, String> {
+        Self::open_with(cfg, true)
+    }
+
+    /// For `--check`: the wallet as `open` makes it, but no setting is written (`settings.json` stays as it is,
+    /// also when the flags given differ from it).
+    pub fn open_to_look(cfg: Config) -> Result<Arc<Backend>, String> {
+        Self::open_with(cfg, false)
+    }
+
+    fn open_with(cfg: Config, save: bool) -> Result<Arc<Backend>, String> {
         let p = Arc::new(goose_wallet::params_for(&cfg.net, &cfg.test_params, cfg.genesis_time)?);
+        let made = !cfg.data.exists();
         std::fs::create_dir_all(&cfg.data).map_err(|e| format!("cannot make the data folder: {e}"))?;
+        // owner only, on a folder the wallet made: a folder the person named (--data) that was there before keeps
+        // its own permissions (the key file in it is owner-only either way)
         #[cfg(unix)]
-        {
+        if made {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&cfg.data, std::fs::Permissions::from_mode(0o700));
         }
+        #[cfg(not(unix))]
+        let _ = made;
         let mut settings = Settings::load(&cfg.data);
         if let Some(u) = &cfg.pool_url {
             settings.pool_url = u.clone();
@@ -450,7 +577,9 @@ impl Backend {
             return Err("without its own node the wallet needs a goose pool: start it with --pool URL".into());
         }
         settings.threads = settings.threads.clamp(1, max_threads());
-        settings.save(&cfg.data)?;
+        if save {
+            settings.save(&cfg.data)?;
+        }
         crate::proxy::set(&settings.proxy)?;
         let engine = start_engine(&cfg, &p, edition, &settings.pool_url)?;
         let update = crate::update::Updater::new(
@@ -613,12 +742,21 @@ impl Backend {
             return Err("light mode needs a goose pool: type its address in the Mine tab first".into());
         }
         let new = start_engine(&self.cfg, &self.p, ed, &pool)?;
+        // saved before the switch: a save that fails leaves the old engine running and the setting as it was
+        {
+            let mut i = lock(&self.inner);
+            i.settings.own_node = own_node;
+            if let Err(e) = i.settings.save(&self.cfg.data) {
+                i.settings.own_node = !own_node;
+                drop(i);
+                stop_engine(&new);
+                return Err(e);
+            }
+        }
         let old = std::mem::replace(&mut *lock(&self.engine), new);
         stop_engine(&old);
         let on = {
             let mut i = lock(&self.inner);
-            i.settings.own_node = own_node;
-            i.settings.save(&self.cfg.data)?;
             i.last = None; // the other source's balance is not a change to report
             i.height = None;
             i.mining_on
@@ -943,9 +1081,12 @@ impl Backend {
         let to = addr::decode(checked["address"].as_str().unwrap()).unwrap();
         let coin = self.p.coin;
         let amount = send::parse_amount(arg_str(a, "amount")?, coin)?;
-        let fee = match a.get("fee").and_then(Value::as_str) {
-            None | Some("") => self.p.min_fee,
-            Some(f) => send::parse_amount(f, coin)?,
+        let fee = match a.get("fee") {
+            None | Some(Value::Null) => self.p.min_fee,
+            Some(Value::String(f)) if f.is_empty() => self.p.min_fee,
+            Some(Value::String(f)) => send::parse_amount(f, coin)?,
+            // a number is not taken: it would lose digits, and a fee nobody sees is no fee to guess at
+            Some(_) => return Err("fee is text, like \"0.01\"".into()),
         };
         let keys = self.keys()?;
         let q = self.client()?.quote(&keys.addr, amount, fee)?;
@@ -1407,10 +1548,14 @@ impl Backend {
             .map(|a| a.filter(|(i, m)| *i < POOL_LIST_MAX || m["you"] == json!(true)).map(|(_, m)| m).collect())
             .unwrap_or_default();
         let p = &o["pool"];
-        Ok(json!({"time": count(&o["time"]), "hashrate": count(&p["hashrate"]), "miners": count(&p["miners"]),
+        let mut out = json!({"time": count(&o["time"]), "hashrate": count(&p["hashrate"]), "miners": count(&p["miners"]),
             "sessions": count(&p["sessions"]), "miners_all_time": count(&p["miners_all_time"]),
             "window_shares": count(&p["window_shares"]), "blocks_found": count(&p["blocks_found"]),
-            "shares": three(&p["shares"]), "blocks": three(&p["blocks"]), "list": list}))
+            "shares": three(&p["shares"]), "blocks": three(&p["blocks"]), "list": list});
+        if let (Some(out), Some(extra)) = (out.as_object_mut(), pool_extras(p, mine.as_deref()).as_object()) {
+            out.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        Ok(out)
     }
 
     /// `pool.team`: the pool's `GET /pool/team` (where Kessler@Home team 79 stands), as numbers only. A pool
@@ -1480,25 +1625,66 @@ impl Backend {
         )
     }
 
+    /// Every argument is checked before anything changes: a wrong one changes nothing. Then the switch to or
+    /// from the wallet's own node (it can fail: nothing else has changed then), then the rest.
     fn settings_set(&self, a: &Value) -> R {
-        if let Some(p) = a.get("proxy") {
-            let p = p
-                .as_str()
-                .ok_or("the proxy is text: socks5://host:port, http://host:port, or empty")?;
-            crate::proxy::set(p)?;
-            lock(&self.inner).settings.proxy = p.trim().to_string();
+        let proxy = match a.get("proxy") {
+            None => None,
+            Some(p) => {
+                let p = p
+                    .as_str()
+                    .ok_or("the proxy is text: socks5://host:port, http://host:port, or empty")?;
+                crate::proxy::parse(p)?;
+                Some(p.trim().to_string())
+            }
+        };
+        let flag = |k: &str| {
+            a.get(k)
+                .map(|v| v.as_bool().ok_or(format!("{k} is true or false")))
+                .transpose()
+        };
+        let start_mining = flag("start_mining")?;
+        let mining_toasts = flag("mining_toasts")?;
+        let own_node = flag("own_node")?;
+        let threads = a
+            .get("threads")
+            .map(|t| {
+                t.as_u64()
+                    .filter(|&t| t >= 1)
+                    .ok_or("threads is a whole number, at least 1")
+            })
+            .transpose()?
+            .map(|t| t as usize);
+        let pool = match a.get("pool_url") {
+            None => None,
+            Some(u) => {
+                let u = u
+                    .as_str()
+                    .ok_or("the goose pool's address is text, or empty to mine solo")?;
+                let u = u.trim().trim_end_matches('/');
+                if own_node.map(|o| !o).unwrap_or(self.edition() == Edition::Mini) {
+                    return Err(
+                        "light mode always uses a goose pool. Turn on Run my own node in Settings to change it.".into(),
+                    );
+                }
+                self.pool_text_ok(u)?;
+                Some(u.to_string())
+            }
+        };
+        if let Some(o) = own_node {
+            self.switch(o)?;
         }
-        if let Some(s) = a.get("start_mining") {
-            lock(&self.inner).settings.start_mining = s.as_bool().ok_or("start_mining is true or false")?;
+        if let Some(p) = proxy {
+            crate::proxy::set(&p)?;
+            lock(&self.inner).settings.proxy = p;
         }
-        if let Some(s) = a.get("mining_toasts") {
-            lock(&self.inner).settings.mining_toasts = s.as_bool().ok_or("mining_toasts is true or false")?;
+        if let Some(s) = start_mining {
+            lock(&self.inner).settings.start_mining = s;
         }
-        if let Some(t) = a.get("threads") {
-            let t = t
-                .as_u64()
-                .filter(|&t| t >= 1)
-                .ok_or("threads is a whole number, at least 1")? as usize;
+        if let Some(s) = mining_toasts {
+            lock(&self.inner).settings.mining_toasts = s;
+        }
+        if let Some(t) = threads {
             let on = lock(&self.inner).mining_on;
             if on && self.keys().is_ok() {
                 self.apply_mining(true, Some(t))?;
@@ -1507,13 +1693,21 @@ impl Backend {
             }
         }
         lock(&self.inner).settings.save(&self.cfg.data)?;
-        if let Some(o) = a.get("own_node") {
-            self.switch(o.as_bool().ok_or("own_node is true or false")?)?;
-        }
-        if let Some(u) = a.get("pool_url") {
-            self.set_pool(u.as_str().ok_or("the goose pool's address is text, or empty to mine solo")?)?;
+        if let Some(u) = pool {
+            self.set_pool(&u)?;
         }
         self.settings_get()
+    }
+
+    /// A pool address as the wallet takes it (empty is fine: solo): the same check wherever it is used.
+    fn pool_text_ok(&self, url: &str) -> Result<(), String> {
+        if !url.is_empty() {
+            if goose_node::net::wire::peer_address(url).is_none() {
+                return Err("a goose pool's address looks like https://pool.example.org (no path, no user name, lowercase)".into());
+            }
+            self.pool_url_ok(url)?;
+        }
+        Ok(())
     }
 
     /// Which goose pool the wallet mines for. Empty means mining solo, and only the wallet's own node can do
@@ -1521,14 +1715,11 @@ impl Backend {
     fn set_pool(&self, url: &str) -> Result<(), String> {
         let url = url.trim().trim_end_matches('/');
         if self.edition() == Edition::Mini {
-            return Err("light mode always uses a goose pool. Turn on Run my own node in Settings to change it.".into());
+            return Err(
+                "light mode always uses a goose pool. Turn on Run my own node in Settings to change it.".into(),
+            );
         }
-        if !url.is_empty() {
-            if goose_node::net::wire::peer_address(url).is_none() {
-                return Err("a goose pool's address looks like https://pool.example.org (no path, no user name, lowercase)".into());
-            }
-            self.pool_url_ok(url)?;
-        }
+        self.pool_text_ok(url)?;
         let old = {
             let mut i = lock(&self.inner);
             let old = (i.settings.pool_url.clone(), i.settings.solo, i.pool_name.take());
@@ -2511,8 +2702,13 @@ impl Backend {
 
     /// Points the science look at another control port than BOINC's own. For tests: a test run must
     /// never change the GPU mode of a real BOINC on the PC that runs it.
+    ///
+    /// Also drops the wallet's own client that `Bundle::find` found (on Linux, the distribution's): a
+    /// test must not start a real one. A test that wants a stand-in for it calls `set_science_bundle` after this.
     pub fn set_science_port(&self, port: u16) {
-        lock(&self.science).port = Some(port);
+        let mut s = lock(&self.science);
+        s.port = Some(port);
+        s.bundle = None;
     }
 
     /// Saves key file copies in `dir` instead of the person's Documents folder. For tests.

@@ -136,6 +136,8 @@ pub struct Node {
     pub stats_busy: Mutex<()>,
     /// Kessler@Home team 79's standing, for `GET /pool/team` (off until `team.watch`).
     pub team: crate::mine::team::TeamStats,
+    /// The team's per-worker science speed, for `GET /pool/science` (off until `science.watch`).
+    pub science: crate::mine::science::ScienceStats,
 }
 
 impl Node {
@@ -305,6 +307,7 @@ impl Node {
             stats_cache: Mutex::new(None),
             stats_busy: Mutex::new(()),
             team: Default::default(),
+            science: Default::default(),
             params,
             lim,
         });

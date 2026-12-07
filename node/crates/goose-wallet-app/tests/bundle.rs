@@ -218,10 +218,15 @@ fn a_bundle_whose_files_are_wrong_is_not_run() {
     let _ = std::fs::remove_dir_all(&dir);
     let f = Fake::new("bad", Kind::Good, 31996);
     let b = wallet(&dir, &f, 31996);
-    // a bundle that is checked (as every real one is) and holds something else than BOINC
+    // a bundle that is checked (as every real one is) and holds something else than BOINC: a program that anyone
+    // can change (even as root, a stand-in like this one is not what the wallet runs)
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(f.root.join("boinc"), std::fs::Permissions::from_mode(0o777)).unwrap();
+    }
     b.set_science_bundle(Bundle::find_checked_for_test(f.root.join("boinc"), f.bundle.boinccmd.clone(), f.bundle.data.clone()));
     let s = b.call("science.set", &json!({"gpu": "on"}));
-    assert!(s["boinc"].as_str().unwrap().contains("not the BOINC file"), "{s}");
+    assert!(s["boinc"].as_str().unwrap().contains("will run"), "{s}");
     assert!(!f.up() && f.read("client.log").is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
