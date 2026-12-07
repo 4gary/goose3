@@ -322,7 +322,7 @@ fn pool_worker(w: &Value) -> Value {
     let gpu = if gpu.chars().all(|c| c.is_ascii_alphanumeric() || " ._()+-/".contains(c)) { gpu } else { "" };
     let speed = w["credit_hour"].as_f64().filter(|x| x.is_finite() && *x >= 0.0).map_or(0.0, |x| (x.min(1e12) * 10.0).round() / 10.0);
     json!({"gpu": (!gpu.is_empty()).then_some(gpu), "credit": count(&w["credit"]), "credit_hour": speed,
-        "last_seen": w["last_seen"].as_u64().map(|_| count(&w["last_seen"]))})
+        "last_seen": w["last_seen"].as_u64().filter(|t| *t > 0).map(|_| count(&w["last_seen"]))})   // 0 is "no time": unknown
 }
 
 #[cfg(test)]
@@ -338,6 +338,8 @@ mod pool_science_tests {
         assert_eq!(long["gpu"].as_str().unwrap().chars().count(), POOL_GPU_CHARS);
         assert!(long["gpu"].as_str().unwrap().starts_with("A Bx"));
         assert_eq!((long["credit"].clone(), long["credit_hour"].clone(), long["last_seen"].clone()), (json!(0), json!(0.0), json!(null)));
+        // the pool sends 0 when it has no time for a GPU: that reads unknown, not 1 January 1970
+        assert!(pool_worker(&json!({"gpu": "x", "last_seen": 0}))["last_seen"].is_null());
         for bad in [json!({"gpu": null}), json!({"gpu": "  "}), json!({"gpu": 5})] {
             assert!(pool_worker(&bad)["gpu"].is_null(), "{bad}");
         }
