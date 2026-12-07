@@ -54,10 +54,12 @@ impl Book {
                         let address = c.get("address")?.as_str()?.to_string();
                         Some(Contact { name, address })
                     })
-                    .take(MAX_CONTACTS)
-                    .collect()
+                    .collect::<Vec<Contact>>()
             })
             .unwrap_or_default();
+        // a hand-edited file may hold the same address twice: the first one stays, as `put` promises
+        let mut seen = std::collections::HashSet::new();
+        let list = list.into_iter().filter(|c| seen.insert(c.address.clone())).take(MAX_CONTACTS).collect();
         Book { list }
     }
 
@@ -141,6 +143,12 @@ mod tests {
         b.put("Mum", "goose1aaa", None).unwrap();
         b.save(&d).unwrap();
         assert_eq!(Book::load(&d).list, b.list);
+        std::fs::write(
+            d.join("contacts.json"),
+            br#"{"contacts":[{"name":"A","address":"goose1x"},{"name":"B","address":"goose1x"},{"name":"C","address":"goose1y"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(Book::load(&d).list.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["A", "C"]);
         std::fs::write(d.join("contacts.json"), b"not json").unwrap();
         assert!(Book::load(&d).list.is_empty());
         let _ = std::fs::remove_dir_all(&d);
