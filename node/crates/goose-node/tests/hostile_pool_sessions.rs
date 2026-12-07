@@ -758,3 +758,134 @@ fn two_sessions_of_one_address_count_their_time_at_work_once() {
     let s = stats(&mut e, T0 + 60);
     assert_eq!((s.miners[0].shares, s.miners[0].active), ([6, 6, 6], [60, 60, 60]));
 }
+
+// ---------------------------------------------------------------- /pool/stats history (issue 130)
+
+/// The whole answer of `GET /pool/stats` for the pool as it stands at `now`.
+fn stats_json(e: &mut Env, now: u64) -> serde_json::Value {
+    let (st, reader) = e.pool.stats_parts(now);
+    let s = reader.read(now, 200).unwrap();
+    goose_node::net::mining::stats_json(now, NAME, &st, &s)
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+#[test]
+fn a_fresh_pool_answers_empty_lists_and_zeros() {
+    let mut e = env("hist-fresh", lim(), &[]);
+    let v = stats_json(&mut e, T0);
+    let p = &v["pool"];
+    assert_eq!(p["hours"], serde_json::json!([]));
+    assert_eq!(p["recent_blocks"], serde_json::json!([]));
+    assert_eq!(p["luck_24h"]["blocks"], 0);
+    assert!(near(p["luck_24h"]["expected"].as_f64().unwrap(), 0.0));
+    assert_eq!(p["paid_today"], serde_json::json!({"blocks": 0, "miners": 0}));
+    assert_eq!(p["reward"], 0, "no template yet, so no reward is known");
+    assert_eq!(p["miners_part"], 0);
+    assert_eq!(v["miners"], serde_json::json!([]));
+    // after the pool's first tick it knows the reward of the next block
+    e.ended(T0);
+    let v = stats_json(&mut e, T0);
+    let r = e.p.max_supply / e.p.emission_k;
+    assert_eq!(v["pool"]["reward"], r);
+    assert_eq!(v["pool"]["miners_part"], (r - r / 100) / 5);
+}
+
+#[test]
+fn the_stats_carry_the_hours_the_luck_the_recent_blocks_and_each_miners_cut() {
+    let mut e = env("hist-full", lim(), &[]);
+    let a = e.hello(1, "p1", T0).unwrap();
+    let b = e.hello(2, "p2", T0).unwrap();
+    // round 1: three shares of miner 1, one of miner 2, then miner 2's block (five shares in all)
+    for k in 0..3u64 {
+        assert_eq!(e.mine(&a, Kind::Share, T0 + 30 * k).0, Ok(false));
+    }
+    assert_eq!(e.mine(&b, Kind::Share, T0 + 90).0, Ok(false));
+    assert_eq!(e.mine(&b, Kind::Block, T0 + 120).0, Ok(true));
+    // round 2: one share and miner 1's block (two shares)
+    assert_eq!(e.mine(&a, Kind::Share, T0 + 150).0, Ok(false));
+    assert_eq!(e.mine(&a, Kind::Block, T0 + 180).0, Ok(true));
+    let now = T0 + 200;
+    let v = stats_json(&mut e, now);
+    let p = &v["pool"];
+
+    let hours = p["hours"].as_array().unwrap();
+    assert_eq!(hours.len(), 1, "all the shares are in one UTC hour");
+    let h = &hours[0];
+    assert_eq!(h["t"], GENESIS, "the hour's start");
+    assert_eq!(h["seconds"], now - GENESIS, "the hour so far");
+    assert_eq!(h["blocks"], 2);
+    assert!(h["work"].as_f64().unwrap() >= 7.0, "seven shares of at least a hash");
+    let per_share = h["expected"].as_f64().unwrap() / 7.0;
+    assert!(per_share > 0.0 && per_share <= 1.0, "a share is worth part of a block: {per_share}");
+    assert_eq!(p["luck_24h"]["blocks"], 2);
+    assert!(near(p["luck_24h"]["expected"].as_f64().unwrap(), h["expected"].as_f64().unwrap()));
+
+    let recent = p["recent_blocks"].as_array().unwrap();
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[0]["addr"], crate_hex(&addr(1)), "newest first");
+    assert_eq!(recent[1]["addr"], crate_hex(&addr(2)));
+    assert_eq!((recent[0]["height"].as_u64().unwrap(), recent[1]["height"].as_u64().unwrap()), (2, 1));
+    assert_eq!(recent[0]["time"], T0 + 180);
+    assert!(near(recent[1]["effort"].as_f64().unwrap(), 5.0 * per_share), "round one: five shares");
+    assert!(near(recent[0]["effort"].as_f64().unwrap(), 2.0 * per_share), "round two starts again at zero");
+
+    let r1 = e.p.max_supply / e.p.emission_k;
+    let r2 = (e.p.max_supply - r1) / e.p.emission_k;
+    assert_eq!((recent[1]["reward"].as_u64(), recent[0]["reward"].as_u64()), (Some(r1), Some(r2)));
+    let part = |r: u64| (r - r / 100) / 5;
+    assert_eq!(p["paid_today"], serde_json::json!({"blocks": 2, "miners": part(r1) + part(r2)}));
+    let r3 = (e.p.max_supply - r1 - r2) / e.p.emission_k;
+    assert_eq!((p["reward"].as_u64(), p["miners_part"].as_u64()), (Some(r3), Some(part(r3))));
+
+    // the cuts of the listed miners: shares 5 (miner 1) and 2 (miner 2) in the window, weights clamped
+    let cut = |i: u8| {
+        v["miners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["addr"] == crate_hex(&addr(i)))
+            .unwrap()["cut"]
+            .as_f64()
+            .unwrap()
+    };
+    let (c1, c2) = (cut(1), cut(2));
+    assert!(c1 >= c2 && c2 > 0.0, "{c1} {c2}");
+    assert!(c1 + c2 <= 1.0 + 1e-3 && c1 + c2 >= 1.0 - 1e-3, "the cuts add up to one: {}", c1 + c2);
+
+    // the same answer after a restart (the history is on disk)
+    e.restart(lim());
+    let w = stats_json(&mut e, now);
+    assert_eq!(w["pool"]["hours"], p["hours"]);
+    assert_eq!(w["pool"]["recent_blocks"], p["recent_blocks"]);
+    assert_eq!(w["pool"]["paid_today"], p["paid_today"]);
+}
+
+#[test]
+fn a_miner_outside_the_pay_split_has_no_cut() {
+    let mut e = env("hist-cut", lim(), &["MAX_NEW_MEMBERS=1", "MAX_SPLIT=1"]);
+    let a = e.hello(1, "p1", T0).unwrap();
+    let b = e.hello(2, "p2", T0).unwrap();
+    for k in 0..2u64 {
+        assert_eq!(e.mine(&a, Kind::Share, T0 + 30 * k).0, Ok(false));
+    }
+    assert_eq!(e.mine(&b, Kind::Share, T0 + 60).0, Ok(false));
+    let v = stats_json(&mut e, T0 + 70);
+    let cut = |i: u8| {
+        v["miners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["addr"] == crate_hex(&addr(i)))
+            .unwrap()["cut"]
+            .clone()
+    };
+    assert_eq!(cut(1), 1.0, "the only miner of the split gets all of the miners' part");
+    assert!(cut(2).is_null());
+}
+
+fn crate_hex(a: &Addr) -> String {
+    a.iter().map(|b| format!("{b:02x}")).collect()
+}

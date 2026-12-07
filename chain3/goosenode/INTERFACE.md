@@ -251,6 +251,18 @@ most shares: for each `shares`, `blocks` and `active_seconds` as `{day, week, al
 the table `miner_days` in the pool's file (made when missing; the Python reference does not read it), and the
 answer is kept for 15 s. It changes no rule of the chain.
 
+The pool's history (Rust node addition, issue 130) adds to `pool`: `reward` (base units of the next block) and
+`miners_part` (the miners' total of §4.1, `(r - r/100) // 5`); `hours`, the UTC hours of the last day that have
+shares, oldest last, each `{t (the hour's start), seconds (3600, or the time so far for the current hour),
+work (hashes), blocks, expected (blocks the shares were worth)}`; `luck_24h` as `{blocks, expected}`, the sums
+over `hours`; `recent_blocks`, the newest 10 as `{height, time, addr, effort, reward}` (`effort` is the blocks
+worth of shares since the block before, 1.0 being average luck); and `paid_today` as `{blocks, miners}` (blocks
+found on the UTC day so far and the miners' part of them). Each listed miner also has `cut`: an ESTIMATE of the
+fraction of `miners_part` it would get if a block were found now (from the share counts of the pay window; it
+does not know which addresses are new to the chain), 0 to 1, or null for a miner outside the top MAX_SPLIT.
+The history is in the tables `pool_hours` (kept 8 days) and `pool_blocks` (newest 200) of the pool's file, made
+when missing; the Python reference does not read them.
+
 **Rust node addition:** `GET /pool/team` (pool mode only, 404 otherwise; read-only; answers to web pages too)
 answers where Kessler@Home team 79 (GOOSECOIN) stands: `team` (79), `ready` (false until the pool has read the
 numbers; then the rest), `time`, `updated` (when the pool last read them), `rank` (by total credit, 1 is the
