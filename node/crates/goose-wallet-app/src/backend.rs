@@ -3374,21 +3374,27 @@ impl Backend {
     }
 
     /// Quits for a restart into an update: notes whether mining and science were on (`restart.json`, read by
-    /// the next start), then quits as [`Backend::close`] does, science stopped first.
+    /// the next start), then quits as [`Backend::close`] does, science stopped first. Science is noted as on only
+    /// when this quit is what stopped it: a stop the person made in BOINC Manager stays theirs (#213).
     pub fn close_for_restart(&self) {
         let (mining, science) = {
             let i = lock(&self.inner);
             (i.mining_on, i.settings.gpu_on && i.settings.paused_until == 0)
         };
-        let note = json!({"time": now(), "mining": mining, "science": science});
+        let stopped_it = self.shut();
+        let note = json!({"time": now(), "mining": mining, "science": science && stopped_it});
         let _ = goose_update::save(&self.cfg.data.join(RESTART_FILE), (note.to_string() + "\n").as_bytes());
-        self.close();
     }
 
     /// The wallet quits: science is stopped first and for good, then the settings are saved, then the engines
     /// stop. Done within a few seconds (the science part within 4, `science::Watch::stop`), as Windows allows at
     /// log-off and shutdown. Closing twice is harmless.
     pub fn close(&self) {
+        self.shut();
+    }
+
+    /// [`Backend::close`]; true when its stop is what stopped science (`science::Watch::stop`).
+    fn shut(&self) -> bool {
         // first, so that a tick that comes after this line cannot give the GPU back
         self.closed.store(true, Ordering::SeqCst);
         // a look at BOINC in progress gives up at once, so the stop below does not wait behind it
@@ -3396,12 +3402,13 @@ impl Backend {
         self.account.cancel.store(true, Ordering::SeqCst);
         lock(&self.throttle).release(); // thawed before BOINC is asked to stop
         let mut held = lock(&self.inner).settings.science_held;
-        lock(&self.science).stop(&mut held);
+        let stopped_it = lock(&self.science).stop(&mut held);
         let mut i = lock(&self.inner);
         i.settings.science_held = held;
         let _ = i.settings.save(&self.cfg.data);
         drop(i);
         self.stop_engines();
+        stopped_it
     }
 }
 

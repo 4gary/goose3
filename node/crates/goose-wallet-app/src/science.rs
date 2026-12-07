@@ -1467,7 +1467,12 @@ impl Watch {
     /// may take `STOP_BUDGET` at most, three at most, so that it is done within the few seconds Windows gives a
     /// program at log-off and shutdown. The bundled client is told "never" for good and asked to exit; it is ended
     /// if it cannot be asked or has not gone after `STOP_WAIT`.
-    pub fn stop(&mut self, held: &mut bool) {
+    ///
+    /// Whether a restart into an update may give the GPU back (#213): with the wallet's own client always (only
+    /// the wallet sets its modes); with the BOINC on this PC only when this stop took its GPU from a mode that
+    /// let it run to "never". A stop already in force there (BOINC Manager's "GPU never" or "Snooze GPU", a
+    /// hold) or a BOINC that did not answer gives false: the person's stop is never undone.
+    pub fn stop(&mut self, held: &mut bool) -> bool {
         self.closing = true;
         self.abort.store(true, Ordering::SeqCst);
         if self.bundle.is_some() {
@@ -1491,14 +1496,19 @@ impl Watch {
                     p.wait_then_end_family(Duration::ZERO);
                 }
             }
-            return;
+            return true;
         }
+        let mut stopped_it = false;
         if let Ok(rpc) = Boinc::new(self.port.unwrap_or(PORT), self.boinccmd.as_deref()).map(Boinc::for_stop) {
             // the lasting mode counts: "never" in force now can be a hold that ends by itself
-            if rpc.cc().is_ok_and(|cc| !cc.stopped_for_good()) && rpc.set_gpu_mode("never", 0).is_ok() {
-                *held = true;
+            if let Ok(cc) = rpc.cc() {
+                if !cc.stopped_for_good() && rpc.set_gpu_mode("never", 0).is_ok() {
+                    *held = true;
+                    stopped_it = cc.gpu_mode != 3;
+                }
             }
         }
+        stopped_it
     }
 }
 
