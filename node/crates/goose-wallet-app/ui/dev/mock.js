@@ -362,6 +362,9 @@
       s.acct = 'working'; s.setup = 'Reading the account from your BOINC...';
       setTimeout(() => { s.acct = 'signed in'; s.acctName = 'goose-fan'; s.team = 'joined'; s.setup = ''; }, 2500);
       return science(); },
+    'science.retry_link': () => { const s = st.sci;
+      if (O.client !== 'bundled' || s.acct !== 'signed in') throw err('sign in to Kessler@Home first: the wallet links by itself after a sign-in');
+      return science(); },
     'science.join_team': () => { const s = st.sci; if (O.client !== 'bundled' || s.acct !== 'signed in') throw err('Sign in to Kessler@Home first.'); s.team = 'joined'; return science(); },
     'science.sign_out': () => { const s = st.sci; if (O.client !== 'bundled') throw err('This wallet has no BOINC of its own on this PC.'); s.acct = 'none'; s.acctName = null; s.team = 'not joined'; s.setup = ''; s.gpu = 'off'; s.paused_until = null; return science(); },
     'science.allow_move': a => { st.sci.allow = a.to == null ? '' : check(a.to); return science(); },

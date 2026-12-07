@@ -815,8 +815,7 @@
       !bundled ? { name: 'Kessler@Home account', ok: null, txt: s.client === 'none' ? 'Needs the science client.' : 'Your own BOINC holds the account. The wallet does not sign in there.' }
         : acct === 'signed in' ? { name: 'Kessler@Home account', ok: true, txt: s.account_name || 'Signed in' }
         : acct === 'working' ? { name: 'Kessler@Home account', ok: null, txt: s.setup_note || 'Signing in…' }
-        : s.installed_account && acct !== 'failed' ? { name: 'Kessler@Home account', ok: false, txt: acct === 'failed' ? dot(s.setup_note || 'That did not work') : 'The BOINC on this PC already has a Kessler@Home account. The wallet can use it, with no password to type.', btn: ['Use my BOINC account', 'sx-useinstalled', ''] }
-        : { name: 'Kessler@Home account', ok: false, txt: acct === 'failed' ? dot(s.setup_note || 'The sign-in did not work') : 'Not signed in yet.', btn: ['Sign in', 'sx-signin', ''] },
+        : { name: 'Kessler@Home account', ok: false, txt: acct === 'failed' ? dot(s.setup_note || 'The sign-in did not work') : s.installed_account ? 'Not signed in yet. Your BOINC has a Kessler@Home account: see Other ways in the sign-in.' : 'Not signed in yet. The wallet then joins the team and links itself.', btn: ['Sign in', 'sx-signin', ''] },
       !inn ? { name: teamWords(s), ok: null, txt: bundled ? 'Joined automatically after you sign in.' : 'Join it on the Kessler@Home site, so your credit counts with the team.', btn: bundled ? null : view, quiet: true }
         : s.team_state === 'joined' ? { name: teamWords(s), ok: true, txt: 'Joined', btn: view, quiet: true }
         : s.team_state === 'not joined' ? { name: teamWords(s), ok: false, txt: dot(s.setup_note || 'Not on the team yet'), btn: ['Join now', 'sx-join', ''] }
@@ -1067,7 +1066,7 @@
   }
   function sxSheetPaint() { const b = $('#sx-sheet'); if (b) swap(b, sxSheetHTML()); }
   ACT['sx-setup'] = () => { openSheet('Kessler@Home', `<div class="sheet-body" id="sx-sheet">${sxSheetHTML()}</div>`); $('.sheet').classList.add('sh-sx'); };
-  ACT['sx-golink'] = () => { closeSheet(); const r = $('#sx-kessler'); if (!r) { SX.goLink = true; location.hash = 'science'; return; } r.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); const i = $('#lk-id'); if (i) i.focus({ preventScroll: true }); };
+  ACT['sx-golink'] = () => { closeSheet(); const r = $('#sx-kessler'); if (!r) { SX.goLink = true; location.hash = 'science'; return; } r.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); const h = $('#lk-hand'); if (h && lkState(S.sci) === 'none' && S.sci && S.sci.account !== 'signed in') h.open = true; const i = $('#lk-id'); if (i && i.offsetParent) i.focus({ preventScroll: true }); };
   ACT['sx-join'] = async t => { if (SX.joining) return; SX.joining = true; await sciCmd('science.join_team', {}, t); SX.joining = false; };
   ACT['sx-signin'] = () => { if (SX.signing) return toast('Signing in to Kessler@Home', 'One moment. The wallet is still at it.', 4000, 'calm'); openSheet('Sign in to Kessler@Home', `<form data-form="sx-signin" novalidate>
     <p>Use the email and the password of your own Kessler@Home account. The wallet uses the password once to sign in, then drops it: it is never saved and never logged.</p>
@@ -1075,7 +1074,7 @@
     <label class="lab" for="k-pw">Password</label><input class="field" id="k-pw" type="password" autocomplete="off">
     <p class="err" id="k-err" role="alert"></p>
     <button class="btn go big" id="k-go">Sign in</button>
-    <p class="hint" style="margin:0"><button class="btn sm" type="button" data-act="sx-signinkey">I have an account key instead</button></p>
+    <details class="sx-other"><summary>Other ways to sign in</summary><div class="btns">${S.sci && S.sci.installed_account ? '<button class="btn sm" type="button" data-act="sx-useinstalled">Use my BOINC account</button>' : ''}<button class="btn sm" type="button" data-act="sx-signinkey">Use an account key</button></div></details>
     <p class="hint" style="margin:0">Signing in does not turn science on. The wallet never makes or changes a Kessler account.</p></form>`,
     () => { $$('#k-email,#k-pw').forEach(i => { i.value = ''; }); }); };
   /* Signing in with the account key (like 570_ and 32 hex digits) that the person copied from their Kessler@Home account page.
@@ -1179,11 +1178,13 @@
       + `<span class="mut">Kessler user ID <b>${esc(user)}</b> &nbsp;<button type="button" class="link" data-act="lk-stop">Stop linking</button></span><span class="mut bad" id="lk-err" role="alert"></span>`)
       + `<div class="kl-c wide lk-note"><span class="mut">${esc(s.link_note)}</span></div>`;
     if (!s.code) return lkTop('wide', '', title, `<span class="mut">${LK_OPEN}</span>`);
-    return lkTop('wide', '', title, '<span class="mut">Put this code anywhere in your Kessler@Home user name, then enter your Kessler user ID.</span>')
-      + `<div class="kl-c lk-mid"><p class="eyebrow">Your code</p>${lkCode(s.code)}</div>`
-      + `<form class="kl-c lk-form" data-form="sci-link"><label class="eyebrow" for="lk-id">Kessler user ID</label>
-        ${lkIdRow(' go')}</form>`
-      + `<div class="kl-c wide lk-note"><span class="mut">${LK_BEFORE}</span></div>`;
+    const inn = s.client === 'bundled' && s.account === 'signed in', working = s.account === 'working';
+    const hand = `<details class="lk-hand" id="lk-hand"><summary>Link by hand</summary><div class="kl-c lk-mid"><span class="mut">Put this code anywhere in your Kessler@Home user name, then enter your Kessler user ID.</span>${lkCode(s.code)}</div>`
+      + `<form class="kl-c lk-form" data-form="sci-link"><label class="eyebrow" for="lk-id">Kessler user ID</label>${lkIdRow(' go')}</form>`
+      + `<div class="kl-c wide lk-note"><span class="mut">${LK_BEFORE}</span></div></details>`;
+    const words = working ? 'The wallet is signing in and will link by itself.' : inn ? (s.link_note || 'The wallet links by itself. It checks again every 30 minutes.') : 'Sign in to Kessler@Home and the wallet links this account by itself.';
+    const btn = inn ? '<button type="button" class="btn sm go" data-act="lk-retry">Try again</button>' : working ? '' : '<button type="button" class="btn sm go" data-act="sx-signin">Sign in</button>';
+    return lkTop('wide', '', title, `<span class="mut" id="lk-auto">${esc(words)}</span>${btn}${inn ? '<span class="mut">One Kessler account pays one wallet. For a second wallet, use another Kessler account.</span>' : ''}`) + hand;
   }
   function lkMsgs() {
     const say = (id, text, bad) => { const e = document.getElementById(id); if (e) { e.textContent = text; e.classList.toggle('bad', !!bad); } };
@@ -1196,7 +1197,7 @@
   }
   function lkPaint() {
     const box = $('#sci-link'), s = S.sci; if (!box || !s) return;
-    const st = lkState(s), key = [st, lkUser(s), s.code, s.link_note, mini()].join('\n');
+    const st = lkState(s), key = [st, lkUser(s), s.code, s.link_note, mini(), s.account, s.client].join('\n');
     if (box.dataset.k === key) return lkMsgs();
     if (box.dataset.st !== st) { if (box.dataset.st) LK.err = LK.mvErr = ''; box.dataset.st = st; }
     const typed = {}, at = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : '';
@@ -1217,6 +1218,7 @@
     if (S.tab === 'science') sciUpd();
   }
   ACT['lk-copy'] = t => copyText((S.sci && S.sci.code) || '', t);
+  ACT['lk-retry'] = t => lkCall('science.retry_link', {}, t, 'err', () => toast('Trying to link', 'The wallet is asking Kessler@Home.', 4000, 'calm'));
   ACT['lk-stop'] = t => lkCall('science.link', { user_id: null }, t, 'err');
   ACT['lk-clear'] = t => lkCall('science.allow_move', { to: null }, t, 'mvErr');
   IN['lk-id'] = t => { const v = t.value.replace(/[^0-9]/g, ''); if (v !== t.value) t.value = v; if (LK.err) { LK.err = ''; lkMsgs(); } };

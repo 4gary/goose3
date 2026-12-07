@@ -633,6 +633,9 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .klink.alarm .eyebrow,.klink.alarm .mut{color:var(--ink)}
 .klink.alarm .mut.bad{color:var(--clay-t)}
 .klink.alarm .btn.sm:not(.go){background:var(--white)}
+.klink .lk-hand{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:2px}
+.klink .lk-hand>summary{flex:1 1 100%;cursor:pointer;padding:8px 14px;background:var(--paper2);font-size:14px}
+.sx-other{margin:10px 0}.sx-other summary{cursor:pointer;font-size:14px}.sx-other .btns{margin-top:8px}
 .klink.alarm .field{border-color:var(--yolk-d)}
 .klink.alarm .link{text-decoration-color:var(--ink)}
 /* setup steps: on the page while something is left to do, and in the setup sheet */

@@ -848,6 +848,7 @@ impl Backend {
             "science.join_team" => self.science_join_team(),
             "science.sign_in_key" => self.science_sign_in_key(args),
             "science.use_installed_account" => self.science_use_installed_account(),
+            "science.retry_link" => self.science_retry_link(),
             "app.quit" => {
                 self.close();
                 Ok(json!({}))
@@ -2405,6 +2406,24 @@ impl Backend {
         };
         let link = self.keys().ok().filter(|_| unlinked).map(|k| goose_wallet::link::code(&k));
         self.start_account_job(crate::account::Job::UseInstalled { file, link })
+    }
+
+    /// `science.retry_link`: the person pressed "Try again" on the link card. Links by itself once now, at once and
+    /// not at the next 30-minute step. Only for a signed-in wallet that is not linked and asks for no other user.
+    fn science_retry_link(&self) -> R {
+        let keys = self.keys()?;
+        if !self.signed_in() {
+            return Err("sign in to Kessler@Home first: the wallet links by itself after a sign-in".into());
+        }
+        if lock(&self.inner).settings.sci_user != 0 {
+            return Err("this wallet already has a Kessler user to link: stop that first to link by itself".into());
+        }
+        lock(&self.link).auto_at = now();
+        if !self.account.begin_link(self.science.clone(), goose_wallet::link::code(&keys)) {
+            return Err("the wallet is busy with Kessler@Home: try again in a moment".into());
+        }
+        lock(&self.account.state).link_note = "Trying again...".into();
+        self.science_status()
     }
 
     fn science_join_team(&self) -> R {

@@ -473,3 +473,21 @@ fn a_pasted_account_key_signs_in_and_is_kept_nowhere() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn trying_the_link_again_needs_a_sign_in_first() {
+    let dir = std::env::temp_dir().join(format!("goose-account-retry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let f = Fake::new("retry", Kind::Good, 31997);
+    let site = site(true);
+    let b = wallet(&dir, &f, site.clone(), 31997);
+    let r = b.call("science.retry_link", &json!({}));
+    assert_eq!(r["ok"], false, "no wallet yet: {r}");
+    let made = b.call("wallet.create", &json!({"password": "hunter22", "passphrase": null}));
+    assert_eq!(made["ok"], true, "{made}");
+    let r = b.call("science.retry_link", &json!({}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("sign in"), "{r}");
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}
