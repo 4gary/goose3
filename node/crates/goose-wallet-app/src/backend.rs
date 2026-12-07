@@ -105,7 +105,10 @@ pub struct Backend {
     pub cfg: Config,
     pub p: Arc<Params>,
     file: PathBuf,
-    /// Held from reading the key file to the end of writing it (make, recover, new password): one
+    /// Where a key file copy goes; None: the person's Documents folder, else their home folder.
+    copy_dir: Mutex<Option<PathBuf>>,
+    /// Held from reading the key file to the end of writing it (make, recover, new password, a copy in or
+    /// out): one
     /// writer at a time, so two calls never share the side file or seal over each other.
     file_lock: Mutex<()>,
     inner: Mutex<Inner>,
@@ -288,15 +291,18 @@ fn pool_blocks(v: &Value, mine: Option<&str>) -> Vec<Value> {
     v.as_array().map(|a| a.iter().filter_map(one).take(POOL_BLOCKS_MAX).collect()).unwrap_or_default()
 }
 
-/// What the pool says about the next block, its luck and what it paid today, as numbers only; every part is
-/// null (or empty) when an older pool does not send it.
+/// What the pool says about the next block, its luck, what it paid today and what its last payout day set aside
+/// for the science vault, as numbers only; every part is null (or empty) when an older pool does not send it.
 fn pool_extras(p: &Value, mine: Option<&str>) -> Value {
     let luck = &p["luck_24h"];
     let paid = &p["paid_today"];
+    let vault = &p["vault"];
+    let vault = vault.is_object().then(|| Some(json!({"height": whole(&vault["height"])?, "time": whole(&vault["time"])?, "set_aside": whole(&vault["set_aside"])?}))).flatten();
     json!({"reward": whole(&p["reward"]), "miners_part": whole(&p["miners_part"]), "hours": pool_hours(&p["hours"]),
         "luck_24h": luck.is_object().then(|| json!({"blocks": count(&luck["blocks"]), "expected": amount(&luck["expected"]).unwrap_or(0.0)})),
         "recent_blocks": pool_blocks(&p["recent_blocks"], mine),
-        "paid_today": paid.is_object().then(|| json!({"blocks": count(&paid["blocks"]), "miners": count(&paid["miners"])}))})
+        "paid_today": paid.is_object().then(|| json!({"blocks": count(&paid["blocks"]), "miners": count(&paid["miners"])})),
+        "vault": vault})
 }
 
 /// The body of a ready `GET /pool/science`: at most `POOL_SCIENCE_MAX` GPUs, the fastest first, objects only.
@@ -394,7 +400,8 @@ mod pool_miner_tests {
         let hours: Vec<_> = (0..30).map(|i| json!({"t": 1_700_000_000u64 + i * 3600, "seconds": 3600, "work": 5.0e6, "blocks": 1, "expected": 0.5})).collect();
         let blocks: Vec<_> = (1..=12).map(|h| json!({"height": h, "time": 1_700_000_000u64, "addr": a, "effort": 0.8, "reward": 220_000_000u64})).collect();
         let o = json!({"reward": 220_000_000u64, "miners_part": 43_560_000u64, "hours": hours, "luck_24h": {"blocks": 3, "expected": 2.5},
-            "recent_blocks": blocks, "paid_today": {"blocks": 2, "miners": 87_120_000u64}});
+            "recent_blocks": blocks, "paid_today": {"blocks": 2, "miners": 87_120_000u64},
+            "vault": {"height": 48_120, "time": 1_700_000_000u64, "set_aside": 53_400_000u64}});
         let me = goose_wallet::addr::encode(&goose_rules::codec::from_hex(&a).unwrap().try_into().unwrap());
         let r = super::pool_extras(&o, Some(me.as_str()));
         assert_eq!((r["reward"].clone(), r["miners_part"].clone()), (json!(220_000_000u64), json!(43_560_000u64)));
@@ -406,26 +413,32 @@ mod pool_miner_tests {
         assert_eq!(r["recent_blocks"][0]["you"], json!(true));
         assert!(r["recent_blocks"][0]["address"].as_str().unwrap().starts_with("goose1"));
         assert_eq!(r["paid_today"], json!({"blocks": 2, "miners": 87_120_000u64}));
+        assert_eq!(r["vault"], json!({"height": 48_120, "time": 1_700_000_000u64, "set_aside": 53_400_000u64}));
+        let none = super::pool_extras(&json!({"vault": {"height": 5, "time": 6, "set_aside": 0}}), None);
+        assert_eq!(none["vault"]["set_aside"], json!(0), "nothing set aside is a real 0, not missing");
     }
 
     #[test]
     fn an_older_pool_gives_nulls_and_empty_lists() {
         let r = super::pool_extras(&json!({"hashrate": 5}), None);
-        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null());
+        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null() && r["vault"].is_null());
         assert_eq!((r["hours"].clone(), r["recent_blocks"].clone()), (json!([]), json!([])));
     }
 
     #[test]
     fn hostile_history_is_dropped_never_passed_on() {
         let a = addr();
-        let o = json!({"reward": "lots", "miners_part": -5, "luck_24h": "<b>luck</b>", "paid_today": [1],
+        let o = json!({"reward": "lots", "miners_part": -5, "luck_24h": "<b>luck</b>", "paid_today": [1], "vault": {"height": "x", "time": 5, "set_aside": 1},
             "hours": [{"t": "now", "seconds": 3600, "work": 1.0}, {"t": 5, "seconds": 0, "work": 1.0}, {"t": 5, "seconds": 99999, "work": 1.0},
                       {"t": 5, "seconds": 60, "work": -1.0}, {"t": 5, "seconds": 60, "work": 1.0e300}, "x", null,
                       {"t": 5, "seconds": 60, "work": 7.0, "blocks": "many", "expected": "<i>"}],
             "recent_blocks": [{"height": 1, "addr": "<script>", "effort": 1.0}, {"height": 0, "addr": a}, {"addr": a}, 7,
                               {"height": 9, "time": "x", "addr": a, "effort": -3, "reward": 1.5}]});
         let r = super::pool_extras(&o, None);
-        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null());
+        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null() && r["vault"].is_null());
+        for bad in [json!("<b>v</b>"), json!([1]), json!({"height": 1, "time": 2, "set_aside": -4}), json!({"height": 1, "time": 2, "set_aside": "<i>"}), json!({"height": 1, "time": 2}), json!({"height": 1, "set_aside": 5}), json!({"height": 1, "time": 2, "set_aside": 1.5})] {
+            assert!(super::pool_extras(&json!({"vault": bad}), None)["vault"].is_null());
+        }
         assert_eq!(r["hours"], json!([{"t": 5, "seconds": 60, "work": 7.0, "blocks": 0, "expected": 0.0}]));
         assert_eq!(r["recent_blocks"].as_array().unwrap().len(), 1);
         let b = &r["recent_blocks"][0];
@@ -579,6 +592,13 @@ fn arg_str<'a>(a: &'a Value, k: &str) -> Result<&'a str, String> {
     a.get(k).and_then(Value::as_str).ok_or(format!("{k} is missing"))
 }
 
+/// The person's Documents folder, else their home folder (%USERPROFILE% on Windows, $HOME elsewhere).
+fn copy_dir() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?);
+    let docs = home.join("Documents");
+    Some(if docs.is_dir() { docs } else { home })
+}
+
 /// A password or passphrase argument: text (not empty), or null for none.
 fn secret_arg(a: &Value, k: &str, what: &str) -> Result<Option<Zeroizing<String>>, String> {
     match a.get(k) {
@@ -661,6 +681,7 @@ impl Backend {
         let throttle = crate::throttle::Throttle::new(&cfg.data);
         Ok(Arc::new(Backend {
             file: cfg.data.join("wallet.key"),
+            copy_dir: Mutex::new(None),
             file_lock: Mutex::new(()),
             inner: Mutex::new(Inner {
                 keys: None,
@@ -714,6 +735,8 @@ impl Backend {
             "wallet.restore" => self.restore(args),
             "wallet.unlock" => self.unlock(args),
             "wallet.lock" => self.lock(),
+            "wallet.backup" => self.backup(),
+            "wallet.import" => self.import(args),
             "app.touch" => {
                 self.touch();
                 Ok(json!({}))
@@ -1064,6 +1087,71 @@ impl Backend {
         let _ = self.apply_mining(false, None);
         lock(&self.inner).keys = None;
         Ok(json!({}))
+    }
+
+    /// A copy of the sealed key file in the person's Documents folder (else their home folder), never over
+    /// another file. Only for a wallet with a password: a copy of an open file would be the key in plain sight.
+    fn backup(&self) -> R {
+        let _one = lock(&self.file_lock);
+        let keys = self.keys()?;
+        let text = Zeroizing::new(std::fs::read_to_string(&self.file).map_err(|_| "there is no wallet yet".to_string())?);
+        let head = keyfile::read_head(&text)?;
+        if !head.protected {
+            return Err("add a password first: a copy without one would hold your key in plain sight".into());
+        }
+        if head.addr != keys.address() {
+            return Err("the key file on this PC is not the open wallet's: no copy was made".into());
+        }
+        let dir = lock(&self.copy_dir).clone().or_else(copy_dir).ok_or("there is no Documents or home folder to save the copy in")?;
+        // the address after "goose1", a few letters of it: which wallet the copy is for, at a glance
+        let tag: String = head.addr.chars().skip(6).filter(char::is_ascii_alphanumeric).take(8).collect();
+        for n in 1..100 {
+            let name = if n == 1 { format!("goose3-key-copy-{tag}.key") } else { format!("goose3-key-copy-{tag}-{n}.key") };
+            let p = dir.join(name);
+            if p.exists() || p.with_extension("new").exists() {
+                continue;
+            }
+            keyfile::write_new(&p, &text)?;
+            return Ok(json!({"path": p.display().to_string()}));
+        }
+        Err("there are 99 copies in that folder already: move some away".into())
+    }
+
+    /// A wallet from a key file copy: it must have a password, open with it and be for this network. The key
+    /// is then sealed afresh with the same password (the wallet's own settings, nothing else of the copy kept)
+    /// as this PC's key file, and the wallet opens. A copy without a password is refused: the 24 words are the
+    /// way back for that wallet.
+    fn import(&self, a: &Value) -> R {
+        let _one = lock(&self.file_lock);
+        if self.file.exists() {
+            return Err("this PC has a wallet already".into());
+        }
+        let raw = arg_str(a, "text")?;
+        if raw.len() > 64 * 1024 {
+            return Err("this is not a key file: it is far too big".into());
+        }
+        let text = Zeroizing::new(raw.to_string());
+        if !keyfile::read_head(&text)?.protected {
+            return Err("this copy has no password, so it is not kept: bring the wallet back with its 24 words".into());
+        }
+        let pw = secret_arg(a, "password", "password")?.ok_or("type the copy's password")?;
+        let (head, keys) = keyfile::open(&text, Some(pw.as_bytes()))?;
+        if head.net != self.cfg.net {
+            return Err(format!("this key file is for {}, and this wallet runs {}", head.net, self.cfg.net));
+        }
+        let clean = Zeroizing::new(keyfile::seal(&keys, &head.net, Some(pw.as_bytes()))?);
+        match keyfile::open(&clean, Some(pw.as_bytes())) {
+            Ok((_, k)) if k.addr == keys.addr && k.words().as_str() == keys.words().as_str() => {}
+            _ => return Err("the key file did not open again once sealed: nothing was kept".into()),
+        }
+        keyfile::write_new(&self.file, &clean)?;
+        let mut warnings = vec![];
+        if keys.has_passphrase() {
+            warnings.push(PASSPHRASE_WARNING);
+        }
+        let address = keys.address();
+        self.opened(Arc::new(keys));
+        Ok(json!({"address": address, "warnings": warnings}))
     }
 
     fn words(&self, a: &Value) -> R {
@@ -2156,8 +2244,7 @@ impl Backend {
         let move_to = seen.and_then(|s| s["move_to"].as_str()).map(str::to_ascii_lowercase);
         let moving = seen.is_some_and(|s| !s["move_to"].is_null());
         let code_v = code.clone().map(Value::from).unwrap_or(Value::Null);
-        let switching = want != 0 && seen_user.is_some_and(|u| u != want);
-        if let Some(u) = seen_user.filter(|_| !switching) {
+        if let Some(u) = seen_user {
             if moving && !allowed.is_empty() && move_to.as_deref() == Some(allowed.as_str()) {
                 return ("linked", json!(u.to_string()), code_v,
                     format!("Kessler@Home user {u} is moving to your other wallet, as you allowed. \
@@ -2167,6 +2254,12 @@ impl Backend {
                 return ("move waiting", json!(u.to_string()), code_v,
                     "Someone who knows your Kessler@Home password asked to move your science pay to another wallet. \
                      This wallet cancels it. Change your Kessler password.".into());
+            }
+            if want != 0 && want != u {
+                // asked for before a wallet refused it: nothing is sent for it
+                return ("linked", json!(u.to_string()), code_v,
+                    format!("Kessler@Home user {u} pays this wallet. A wallet is paid by one Kessler user at most, so \
+                             user {want} cannot be linked here: link it to another wallet."));
             }
             return ("linked", json!(u.to_string()), code_v,
                 format!("Kessler@Home user {u} pays this wallet. Leave the code in your Kessler name: it tells your other \
@@ -2183,12 +2276,8 @@ impl Backend {
             }
             return ("none", Value::Null, code_v, n);
         }
-        let mut n = match seen_user.filter(|_| switching) {
-            Some(u) => format!("Kessler@Home user {u} pays this wallet now; you asked to link user {want} instead. "),
-            None => String::new(),
-        };
         let c = code.as_deref().unwrap_or("the code");
-        n += &if auto_note.is_empty() && self.account.signed_in_as() == Some(want) {
+        let mut n = if auto_note.is_empty() && self.account.signed_in_as() == Some(want) {
             format!("The wallet put {c} in your Kessler@Home user name and is linking it by itself.")
         } else {
             format!("Put {c} anywhere in your Kessler@Home user name.")
@@ -2223,6 +2312,21 @@ impl Backend {
                 .filter(|&u| u >= 1)
                 .ok_or("a Kessler user ID is a whole number, 1 or more (it is on your Kessler account page)")?,
         };
+        // an address is paid by one Kessler user at most (08 §2): a request for another user while one pays this
+        // wallet could never be confirmed, and would be sent for ever. Not while the paying user is moving to the
+        // person's other wallet, as allowed: this wallet is free for another user once that is done.
+        let (paying, leaving) = {
+            let allowed = lock(&self.inner).settings.allow_move_to.clone();
+            let l = lock(&self.link);
+            let (p, moving) = link_view(l.seen.as_ref(), &allowed);
+            (p, link_leaves(l.seen.as_ref(), p, moving))
+        };
+        if let Some(p) = paying.filter(|&p| u != 0 && u != p && !leaving) {
+            return Err(format!(
+                "Kessler@Home user {p} pays this wallet, and a wallet is paid by one Kessler user at most: link user \
+                 {u} to another wallet"
+            ));
+        }
         self.set_sci_user(u)?;
         // the person's own choice: a user ID that linking by itself found earlier never replaces it
         let _ = self.account.take_found();
@@ -2324,6 +2428,23 @@ impl Backend {
         lock(&self.link).viewed = true;
         self.auto_link_step(paid_by);
         let want = if want == 0 { lock(&self.inner).settings.sci_user } else { want };
+        // A wanted user that is never to be sent: another user pays this wallet and stays (an older wallet asked for
+        // it), or the paying user is the wanted one and moves to the person's other wallet, as allowed. Forgotten, so
+        // nothing is sent for it later.
+        let leaving = link_leaves(seen.as_ref(), paid_by, moving);
+        let want = if want != 0 && paid_by.is_some_and(|p| (p != want) != leaving) {
+            let mut i = lock(&self.inner);
+            i.settings.sci_user = 0;
+            let _ = i.settings.save(&self.cfg.data);
+            drop(i);
+            let mut l = lock(&self.link);
+            l.request = None;
+            l.sent_at = 0;
+            l.heard.clear();
+            0
+        } else {
+            want
+        };
         let mut out: Vec<(&'static str, Vec<u8>)> = vec![];
         let mut warn = None;
         {
@@ -2347,7 +2468,8 @@ impl Backend {
                 _ => l.warned = false,
             }
             // the request, every 5 minutes until the chain shows the asked-for user paying this wallet
-            if want != 0 && paid_by != Some(want) && !fetchers.is_empty() && t >= l.sent_at + link::SEND_SECONDS {
+            // (not while another user pays this wallet: an address is paid by one user at most)
+            if want != 0 && paid_by.is_none() && !fetchers.is_empty() && t >= l.sent_at + link::SEND_SECONDS {
                 l.sent_at = t;
                 let fresh = matches!(&l.request, Some((u, made, _)) if *u == want && made + link::RESIGN_BLOCKS > h && *made <= h);
                 if !fresh {
@@ -2458,6 +2580,21 @@ impl Backend {
     /// Makes the last use `secs` ago. For tests.
     pub fn set_idle_for(&self, secs: u64) {
         self.last_touch.store(now().saturating_sub(secs), Ordering::SeqCst);
+    }
+
+    /// What the chain's science entry for this wallet says, taken as the tick takes it: with an open wallet the
+    /// link step runs on it (at height 1). For tests.
+    pub fn set_science_seen(&self, science: Value) {
+        match self.keys() {
+            Ok(k) => {
+                let mut raw = serde_json::Map::new();
+                if !science.is_null() {
+                    raw.insert("science".into(), science);
+                }
+                self.link_step(&k, Some(1), &goose_wallet::node::Account { balance: 0, nonce: 0, raw });
+            }
+            Err(_) => lock(&self.link).seen = (!science.is_null()).then_some(science),
+        }
     }
 
     /// Looks at science more often than `science::EVERY`. For tests.
@@ -2902,6 +3039,11 @@ impl Backend {
         s.bundle = None;
     }
 
+    /// Saves key file copies in `dir` instead of the person's Documents folder. For tests.
+    pub fn set_copy_dir(&self, dir: PathBuf) {
+        *lock(&self.copy_dir) = Some(dir);
+    }
+
     /// Uses another `boinccmd` than the installed one. For tests (a stand-in that records its calls).
     pub fn set_science_boinccmd(&self, exe: std::path::PathBuf) {
         lock(&self.science).boinccmd = Some(exe);
@@ -3011,6 +3153,12 @@ pub fn link_view(science: Option<&Value>, allowed: &str) -> (Option<u32>, bool) 
     let moving = science.is_some_and(|s| !s["move_to"].is_null())
         && (allowed.is_empty() || move_to.as_deref() != Some(allowed));
     (paid_by, moving)
+}
+
+/// The paying user is moving to the person's own other wallet, as allowed: once the move is done, this wallet is
+/// free for another user.
+fn link_leaves(science: Option<&Value>, paid_by: Option<u32>, moving: bool) -> bool {
+    paid_by.is_some() && !moving && science.is_some_and(|s| !s["move_to"].is_null())
 }
 
 pub const PASSPHRASE_WARNING: &str = "With a passphrase, the 24 words restore this wallet only together with the same \

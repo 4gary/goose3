@@ -921,6 +921,80 @@ fn a_bug_report_without_a_goose_pool_says_so() {
 }
 
 #[test]
+fn a_key_file_copy_is_saved_and_opens_a_wallet_on_another_pc() {
+    let root = std::env::temp_dir().join(format!("goose-app-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (here, there, copies) = (root.join("here"), root.join("there"), root.join("docs"));
+    std::fs::create_dir_all(&copies).unwrap();
+    let err = |r: Value| r["error"].as_str().unwrap_or("").to_string();
+    let a = mini(&here);
+    a.set_copy_dir(copies.clone());
+    assert!(err(a.call("wallet.backup", &json!({}))).contains("no wallet"));
+    // a wallet without a password is never copied
+    let made = a.call("wallet.create", &json!({"password": null}));
+    assert!(err(a.call("wallet.backup", &json!({}))).contains("password first"));
+    a.close();
+    drop(a);
+    let _ = std::fs::remove_dir_all(&here);
+    let a = mini(&here);
+    a.set_copy_dir(copies.clone());
+    let made2 = a.call("wallet.create", &json!({"password": "copy pw"}));
+    assert_ne!(made["address"], made2["address"]);
+    let c1 = a.call("wallet.backup", &json!({}));
+    let c2 = a.call("wallet.backup", &json!({}));
+    let (p1, p2) = (c1["path"].as_str().unwrap().to_string(), c2["path"].as_str().unwrap().to_string());
+    assert!(p1.starts_with(copies.to_str().unwrap()) && p1 != p2, "{c1} {c2}");
+    // the copy is the sealed file as it is: no secret in it, and the same bytes as the wallet's own
+    let copy = std::fs::read_to_string(&p1).unwrap();
+    assert_eq!(copy, std::fs::read_to_string(here.join("wallet.key")).unwrap());
+    assert!(!copy.contains(&made2["words"].as_str().unwrap()[..10]));
+    a.call("wallet.lock", &json!({}));
+    assert!(err(a.call("wallet.backup", &json!({}))).contains("locked"));
+    a.close();
+
+    // on another PC: the copy opens with its password and is for this network
+    let b = mini(&there);
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": "wrong"}))).contains("wrong password"));
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": null}))).contains("copy's password"));
+    assert!(err(b.call("wallet.import", &json!({"text": "{}", "password": "copy pw"}))).contains("key file"));
+    let rehearsal = goose_wallet::keyfile::seal(&goose_wallet::keys::Keys::from_secret(&[5u8; 32]), "goosecoin-3-rehearsal", Some(b"copy pw")).unwrap();
+    assert!(err(b.call("wallet.import", &json!({"text": rehearsal, "password": "copy pw"}))).contains("this wallet runs"));
+    // a copy without a password is never kept, typed password or not
+    let open_copy = goose_wallet::keyfile::seal(&goose_wallet::keys::Keys::from_secret(&[5u8; 32]), "goosecoin-3-test", None).unwrap();
+    for pw in [json!(null), json!("typed anyway")] {
+        assert!(err(b.call("wallet.import", &json!({"text": open_copy, "password": pw}))).contains("24 words"));
+    }
+    assert!(err(b.call("wallet.import", &json!({"text": " ".repeat(65 * 1024), "password": "copy pw"}))).contains("too big"));
+    assert!(!there.join("wallet.key").exists(), "a refused copy leaves no key file");
+    let r = b.call("wallet.import", &json!({"text": copy, "password": "copy pw"}));
+    assert_eq!(r["address"], made2["address"], "{r}");
+    assert_eq!(b.call("app.info", &json!({}))["wallet"], "open");
+    assert_eq!(b.call("wallet.words", &json!({"password": "copy pw"}))["words"], made2["words"]);
+    // the kept file is sealed afresh: the same key, not the copy's bytes
+    let kept = std::fs::read_to_string(there.join("wallet.key")).unwrap();
+    assert_ne!(kept, copy);
+    assert_eq!(goose_wallet::keyfile::read_head(&kept).unwrap().addr, made2["address"].as_str().unwrap());
+    // never over a wallet that is there
+    assert!(err(b.call("wallet.import", &json!({"text": copy, "password": "copy pw"}))).contains("already"));
+    b.close();
+
+    // a wallet with a passphrase: the copy keeps the words' bytes, and the words come back the same
+    let (p3, q3) = (root.join("pp-here"), root.join("pp-there"));
+    let c = mini(&p3);
+    c.set_copy_dir(copies.clone());
+    let made3 = c.call("wallet.create", &json!({"password": "pp pw", "passphrase": "extra words"}));
+    let saved = std::fs::read_to_string(c.call("wallet.backup", &json!({}))["path"].as_str().unwrap()).unwrap();
+    c.close();
+    let d = mini(&q3);
+    let r = d.call("wallet.import", &json!({"text": saved, "password": "pp pw"}));
+    assert_eq!(r["address"], made3["address"], "{r}");
+    let shown = d.call("wallet.words", &json!({"password": "pp pw"}));
+    assert_eq!((shown["passphrase"].as_bool(), &shown["words"]), (Some(true), &made3["words"]));
+    d.close();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_forgotten_password_comes_back_with_the_words_and_a_password_can_change() {
     let dir = std::env::temp_dir().join(format!("goose-app-rekey-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1316,4 +1390,97 @@ fn a_battery_spell_does_not_end_a_heat_pause() {
     assert_eq!(look_on(&mut w, &mut held, false, false), Want::Off);
     assert_eq!(look_on(&mut w, &mut held, true, false), Want::Run);
     let _ = std::fs::remove_dir_all(&boinc.dir);
+}
+
+/// A wallet is paid by one Kessler user at most (08 section 2): asking to link another user while one pays it is refused,
+/// because it could never be confirmed. A settings file that asked before keeps saying "linked", and the tick forgets it.
+#[test]
+fn a_second_kessler_user_is_refused_while_one_pays() {
+    let dir = std::env::temp_dir().join(format!("goose-app-second-user-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    assert_eq!(b.call("wallet.create", &json!({"password": null}))["ok"], Value::Bool(true));
+    b.set_science_seen(json!({"user_id": "4242", "move_to": null}));
+    let s = b.call("science.link", &json!({"user_id": 777}));
+    assert_eq!(s["ok"], Value::Bool(false), "{s}");
+    assert!(s["error"].as_str().unwrap_or_default().contains("one Kessler user at most"), "{s}");
+    let s = b.call("science.status", &json!({}));
+    assert_eq!((s["link"].as_str(), s["linked"].as_bool(), s["user"].as_str()), (Some("linked"), Some(true), Some("4242")), "{s}");
+    // the same user, or stop asking, is fine
+    assert_eq!(b.call("science.link", &json!({"user_id": 4242}))["link"], "linked");
+    assert_eq!(b.call("science.link", &json!({"user_id": null}))["link"], "linked");
+    // a settings file from before this asked for user 777 while 4242 pays: still linked, with the reason in the note
+    b.close();
+    let f = dir.join("settings.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    v["sci_user"] = json!(777);
+    std::fs::write(&f, v.to_string()).unwrap();
+    let b = mini(&dir);
+    assert_eq!(b.call("wallet.unlock", &json!({"password": null}))["ok"], Value::Bool(true));
+    b.set_science_seen(json!({"user_id": "4242", "move_to": null}));
+    let s = b.call("science.status", &json!({}));
+    assert_eq!((s["link"].as_str(), s["linked"].as_bool()), (Some("linked"), Some(true)), "{s}");
+    // the tick forgot 777: nothing is sent for it later
+    let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    assert_eq!(v["sci_user"], 0, "{v}");
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The note for a settings file that asked before: shown until the tick looks.
+#[test]
+fn an_older_ask_keeps_showing_linked_with_the_reason_until_the_tick_looks() {
+    let dir = std::env::temp_dir().join(format!("goose-app-older-ask-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    assert_eq!(b.call("wallet.create", &json!({"password": null}))["ok"], Value::Bool(true));
+    b.close();
+    let f = dir.join("settings.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    v["sci_user"] = json!(777);
+    std::fs::write(&f, v.to_string()).unwrap();
+    let b = mini(&dir);
+    // locked: the wallet cannot take a look, so the chain's entry is only stored
+    b.set_science_seen(json!({"user_id": "4242", "move_to": null}));
+    let s = b.call("science.status", &json!({}));
+    assert_eq!((s["link"].as_str(), s["linked"].as_bool()), (Some("linked"), Some(true)), "{s}");
+    assert!(s["link_note"].as_str().unwrap().contains("user 777 cannot be linked here"), "{s}");
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// While the paying user moves to the person's other wallet, as allowed, another user may be asked for (sent once the
+/// move is done); the moving user itself is never asked for again, and a wanted user that is never sent is forgotten.
+#[test]
+fn another_user_may_be_asked_for_while_the_paying_one_moves_away_as_allowed() {
+    let dir = std::env::temp_dir().join(format!("goose-app-moving-away-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    assert_eq!(b.call("wallet.create", &json!({"password": null}))["ok"], Value::Bool(true));
+    let f = dir.join("settings.json");
+    let wanted = || -> Value { serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap()["sci_user"].clone() };
+    let keys = goose_wallet::keys::Keys::from_secret(&[9u8; 32]);
+    let other = keys.address();
+    let hex = goose_rules::codec::to_hex(&keys.addr);
+    // a move nobody allowed: 777 is refused, as while the user stays
+    b.set_science_seen(json!({"user_id": "4242", "move_to": hex}));
+    let s = b.call("science.link", &json!({"user_id": 777}));
+    assert_eq!(s["ok"], Value::Bool(false), "{s}");
+    assert_eq!(b.call("science.allow_move", &json!({"to": other}))["allow_move_to"], other.as_str());
+    // allowed: 777 is accepted, kept by the tick while 4242 is still on its way out, and shown once the move is done
+    let s = b.call("science.link", &json!({"user_id": 777}));
+    assert_eq!(s["link"], "linked", "{s}");
+    b.set_science_seen(json!({"user_id": "4242", "move_to": hex}));
+    assert_eq!(wanted(), 777);
+    b.set_science_seen(Value::Null);
+    assert_eq!(b.call("science.status", &json!({}))["link"], "waiting for the code");
+    assert_eq!(wanted(), 777);
+    // the wanted user is the one moving away as allowed: forgotten
+    assert_eq!(b.call("science.link", &json!({"user_id": 4242}))["link"], "waiting for the code");
+    b.set_science_seen(json!({"user_id": "4242", "move_to": hex}));
+    assert_eq!(wanted(), 0);
+    let s = b.call("science.status", &json!({}));
+    assert_eq!((s["link"].as_str(), s["linked"].as_bool()), (Some("linked"), Some(true)), "{s}");
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
 }

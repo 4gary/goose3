@@ -11,8 +11,8 @@
    Settings has "Run my own node": settings.set {own_node} takes about 2.5 s here, flips app.info's edition, and a node
    that was just switched on is "catching up" for 9 s. &nodefail=1 makes that switch fail with words.
    &temp=<degrees>|none (the GPU's temperature; none = unknown) &boinc=down (BOINC is not running, so no task runs) or deaf (the installed BOINC runs but does not take the wallet's stop).
-   The Kessler@Home link: &link=none|waiting|linked|move|switch (switch = user 4242 pays this wallet and user 777 is asked
-   for instead) &fetchers=0 (no fetchers on this network, so a link waits for ever). science.link {user_id} goes to
+   The Kessler@Home link: &link=none|waiting|linked|move|switch (switch = user 4242 pays this wallet and user 777 was asked
+   for by an older wallet: the wallet forgets 777 at its first look and nothing is sent for it) &fetchers=0 (no fetchers on this network, so a link waits for ever). science.link {user_id} goes to
    "waiting for the code"; after 5 s the fetchers answer "code not seen yet" and after 20 s the chain shows the link.
    gooseMock.linkShows() links at once; gooseMock.move(to) makes someone ask to move the account (to the first address of
    gooseMock.addresses unless told) and sends the science_move event; gooseMock.moveGone() ends it. The dev bar has
@@ -120,7 +120,7 @@
     const hours = Array.from({ length: 24 }, (_, i) => { const t = h0 - (23 - i) * 3600, cur = i === 23, seconds = cur ? Math.max(60, now() - t) : 3600, rate = 300000 + 90000 * Math.sin(i / 3.2) + 12000 * i;
       return { t, seconds, work: Math.round(rate * seconds), blocks: i % 6 === 2 ? 1 : 0, expected: Math.round(seconds / 3600 * 24) / 24 * 0.9 }; });
     const blocks = Array.from({ length: 8 }, (_, i) => ({ height: st.height - i * 9, time: now() - 600 - i * 3100, address: mix[i === 2 ? 0 : (i % mix.length)], you: i === 2, effort: [0.62, 1.4, 0.8, 2.35, 1.0, 0.31, 1.15, 0.9][i], reward: 220000000 }));
-    return { reward: 220000000, miners_part: 43560000, hours, luck_24h: { blocks: 4, expected: 3.6 }, recent_blocks: blocks, paid_today: { blocks: 2, miners: 87120000 } };
+    return { reward: 220000000, miners_part: 43560000, hours, luck_24h: { blocks: 4, expected: 3.6 }, recent_blocks: blocks, paid_today: { blocks: 2, miners: 87120000 }, vault: { height: st.height - 9, time: now() - 4100, set_aside: 53400000 } };
   }
   const POOL = 'the goose pool', POOL_URL = 'https://pool.goosecoin.test'; st.settings.pool_url = O.mode === 'alone' ? '' : POOL_URL;
 
@@ -150,20 +150,21 @@
   /* The link, in the wallet's own words (the same sentences as the backend's link_words). */
   const CODE = '[goose:tqcqociekjbhlbvd]';
   function linkWords() {
-    const s = st.sci, code = st.wallet === 'open' ? CODE : null, sw = !!s.want && s.seen != null && s.seen !== s.want;
-    if (s.seen != null && !sw) {
+    const s = st.sci, code = st.wallet === 'open' ? CODE : null;
+    // the tick forgets a wanted user that is never to be sent: another user pays this wallet and stays, or the wanted user is the one moving away as allowed
+    if (s.want && s.seen != null && ((s.seen !== s.want) !== !!(s.moveTo && s.moveTo === s.allow))) { s.want = 0; s.timers.forEach(clearTimeout); s.timers = []; s.heard = ''; }
+    if (s.seen != null) {
       if (s.moveTo && s.moveTo === s.allow) return ['linked', String(s.seen), code, `Kessler@Home user ${s.seen} is moving to your other wallet, as you allowed. This wallet does not cancel it.`];
       if (s.moveTo) return ['move waiting', String(s.seen), code, 'Someone who knows your Kessler@Home password asked to move your science pay to another wallet. This wallet cancels it. Change your Kessler password.'];
       return ['linked', String(s.seen), code, `Kessler@Home user ${s.seen} pays this wallet. You can take the code out of your Kessler name now.`];
     }
     if (!s.want) return ['none', null, code, `Link your Kessler@Home account: ${code ? `put ${code} anywhere in your Kessler user name, then enter your Kessler user ID here` : 'open your wallet to see the code for your Kessler user name'}.`];
-    let n = sw ? `Kessler@Home user ${s.seen} pays this wallet now; you asked to link user ${s.want} instead. ` : '';
-    n += `Put ${code || 'the code'} anywhere in your Kessler@Home user name. The link can take up to about four and a half hours to show, and a new Kessler account has to finish its first task first.`;
+    let n = `Put ${code || 'the code'} anywhere in your Kessler@Home user name. The link can take up to about four and a half hours to show, and a new Kessler account has to finish its first task first.`;
     n += " If this Kessler account pays another wallet now and that wallet is still running, it cancels this move unless you first give it this wallet's address (Science, Allow a move), and after a cancel the next try waits 7 days.";
     if (!O.fetchers) n += ' The fetchers that confirm links are not running on this network yet, so the link waits.'; else if (s.heard) n += ` Last answer: ${s.heard}.`;
     return ['waiting for the code', String(s.want), code, n];
   }
-  const linkShows = () => { const s = st.sci; s.timers.forEach(clearTimeout); s.timers = []; s.seen = s.want || s.seen || 4242; s.moveTo = null; s.heard = ''; };
+  const linkShows = () => { const s = st.sci; s.timers.forEach(clearTimeout); s.timers = []; s.seen = s.seen != null && !(s.moveTo && s.moveTo === s.allow) ? s.seen : s.want || 4242; s.moveTo = null; s.heard = ''; };
   function linkMove(to) { const s = st.sci; if (s.seen == null || (s.want && s.want !== s.seen)) linkShows(); s.moveTo = to || others[0]; if (s.moveTo !== s.allow) emit('science_move', { user: String(s.seen) }); }
   /* ---- updates: a made-up release log, in the wallet's own words (the same sentences as the backend's update.rs) ---- */
   const RUNNING = '0.1.0', NEWER = '0.1.1', LOOK_GAP = 60000;
@@ -246,6 +247,9 @@
     'app.touch': () => ({}),   // the real wallet counts the idle lock from here; the mock never locks by itself
     'wallet.words': a => { need('open'); if (st.protected && a.password !== st.password) throw err('That is not the password. The words stay hidden.');
       return { words: (st.words || WORDS.slice(0, 24)).join(' '), passphrase: st.passphrase, warnings: ['Anyone who sees these words can spend your GOOSE.'] }; },
+    'wallet.backup': () => { need('open'); if (!st.protected) throw err('add a password first: a copy without one would hold your key in plain sight'); return { path: 'C:/Users/you/Documents/goose3-key-copy-mdeq7k2a.key' }; },
+    'wallet.import': a => { need('none'); if (typeof a.text !== 'string' || !a.text.includes('goosecoin-3 key')) throw err('this is not a key file');
+      if (a.password == null) throw err("type the copy's password"); if (a.password !== 'goose') throw err('wrong password, or the key file was changed'); st.address = fakeAddr(4242); return { address: st.address, warnings: born('goose', null) }; },
     'wallet.recover': a => { need('locked'); const w = String(a.words || '').trim().toLowerCase().split(/\s+/);
       if (w.length !== 24) throw err(`24 words are needed, not ${w.length}`); if (st.words && w.join(' ') !== st.words.join(' ')) throw err('these words open a different wallet, not the one on this PC: nothing changed');
       if (st.passphrase && !a.passphrase) throw err('this wallet has a passphrase: type it with the words');
@@ -314,6 +318,7 @@
     'science.link': a => { need('open'); const s = st.sci, v = a.user_id; let u = 0;
       if (v != null) { u = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN;
         if (!(Number.isInteger(u) && u >= 1 && u <= 4294967295)) throw err('a Kessler user ID is a whole number, 1 or more (it is on your Kessler account page)'); }
+      if (u && s.seen != null && u !== s.seen && !(s.moveTo && s.moveTo === s.allow)) throw err(`Kessler@Home user ${s.seen} pays this wallet, and a wallet is paid by one Kessler user at most: link user ${u} to another wallet`);
       s.timers.forEach(clearTimeout); s.timers = []; s.want = u; s.heard = '';
       if (u && u !== s.seen && O.fetchers) s.timers = [setTimeout(() => { s.heard = 'code not seen yet'; }, 5000), setTimeout(linkShows, 20000)];
       return science(); },
