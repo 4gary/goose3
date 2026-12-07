@@ -20,7 +20,7 @@ use goose_rules::hash::{address_of, is_reserved, Addr, Hash};
 use goose_rules::params::Params;
 use goose_rules::pow::work_of_target;
 
-use super::poolstore::{PoolStore, StatsReader};
+use super::poolstore::{BlockInfo, PoolStore, StatsReader};
 use super::rx::Checker;
 use crate::core::Core;
 use crate::net::guard::log;
@@ -162,6 +162,10 @@ pub struct Status {
     pub sessions: usize,
     pub faults: u64,
     pub window: Vec<(Addr, usize)>,
+    /// The reward of the next block (base units), as of the last template; 0 before the first.
+    pub reward: u64,
+    /// An estimate of the next block's split: the miners that would be paid and their weights (PP-3, PP-4).
+    pub pay: Vec<(Addr, u64)>,
 }
 
 struct Session {
@@ -250,7 +254,10 @@ pub struct Pool {
     heard: bool,
     /// The last answer of `/pool/stats` and its time: asked again within STATS_CACHE seconds, it is reused.
     pub stats_cache: Option<(u64, Value)>,
+    reward: u64, // of the next block, as of the last `refresh`
     addr_last: HashMap<Addr, u64>,
+    /// The split of the newest template: what a block found now pays the miners (empty before the first template).
+    last_split: Vec<(Addr, u32)>,
 }
 
 fn random_bits(n: usize) -> Vec<u8> {
@@ -316,7 +323,9 @@ impl Pool {
             hashes: 0,
             heard: false,
             stats_cache: None,
+            reward: 0,
             addr_last: HashMap::new(),
+            last_split: Vec::new(),
             params,
             operator,
             name: name.to_string(),
@@ -535,14 +544,44 @@ impl Pool {
     }
 
     // ------------------------------------------------------------------ templates (PW-1, PW-2)
-    /// PP-1 to PP-4: the members of the next block from the window.
-    fn split(&self, core: &Core) -> Vec<(Addr, u32)> {
-        let p = &self.params;
-        let mut counts: HashMap<Addr, (u64, i64)> = HashMap::new(); // addr -> (shares, first seq)
+    /// The window's counts: addr -> (shares, first seq).
+    fn window_counts(&self) -> HashMap<Addr, (u64, i64)> {
+        let mut counts: HashMap<Addr, (u64, i64)> = HashMap::new();
         for (seq, a) in &self.win {
             let e = counts.entry(*a).or_insert((0, *seq));
             e.0 += 1;
         }
+        counts
+    }
+
+    /// The split a block found now pays, for `/pool/stats`: the newest template's own split (so the newcomers PP-2
+    /// leaves out are not counted). Before the first template, or when the core refused the split and the block
+    /// pays the operator alone, it is an estimate without the core: the window's miners by share count (ties by
+    /// first share, as `split` does) cut to MAX_SPLIT, each with its weight.
+    fn pay_estimate(&self) -> Vec<(Addr, u64)> {
+        if !self.last_split.is_empty() {
+            return self.last_split.iter().map(|(a, w)| (*a, *w as u64)).collect();
+        }
+        let p = &self.params;
+        let counts = self.window_counts();
+        let mut all: Vec<Addr> = counts.keys().copied().collect();
+        all.sort_by_key(|a| (std::cmp::Reverse(counts[a].0), counts[a].1));
+        all.truncate(p.max_split as usize);
+        all.into_iter()
+            .map(|a| (a, counts[&a].0.clamp(1, p.max_weight.max(1))))
+            .collect()
+    }
+
+    /// The reward of the next block on this tip (the formula of `next_reward` in `GET /status`).
+    fn reward_of(&self, core: &Core) -> u64 {
+        let p = &self.params;
+        p.max_supply.saturating_sub(core.tip.state.mined) / p.emission_k.max(1)
+    }
+
+    /// PP-1 to PP-4: the members of the next block from the window.
+    fn split(&self, core: &Core) -> Vec<(Addr, u32)> {
+        let p = &self.params;
+        let counts = self.window_counts();
         let mut known: Vec<Addr> = Vec::new();
         let mut new: Vec<Addr> = Vec::new();
         for a in counts.keys() {
@@ -571,6 +610,7 @@ impl Pool {
     /// The one template for all sessions: new when the tip changed and at most every TEMPLATE_SECONDS.
     fn refresh(&mut self, core: &mut Core, now: u64) -> Result<(), Fault> {
         let tip = core.tip.clone();
+        self.reward = self.reward_of(core);
         if self.tpls.last().is_some_and(|t| t.tip_id != tip.id) {
             self.tpls.clear();
         }
@@ -594,6 +634,7 @@ impl Pool {
             split.clear();
             t = core.template(self.operator, &split, now, 0)?;
         }
+        self.last_split = split.clone();
         let (Some(hdr), Some(body)) = (t.header, t.body) else {
             log::error(&format!("no template: {}", t.code.unwrap_or_default()));
             self.template_faults += 1;
@@ -805,6 +846,10 @@ impl Pool {
             }
             return no("low_share", "the hash does not meet the share target");
         }
+        // the share's work and its worth in blocks, and the reward, all before the block moves the tip
+        let share_work = to_f64(&work_of_target(&U512::from_be32(&share)));
+        let expected = share_work / to_f64(&work_of_target(&U512::from_be32(&target))).max(1.0);
+        let reward = self.reward_of(core);
         let mut taken = false;
         if let Some(ti) = ti.filter(|_| h[..] <= target[..] && self.ready(core)) {
             taken = self.offer(core, ti, &hdr, addr, now)?; // PS-3, P-3: no block while not ready
@@ -824,7 +869,14 @@ impl Pool {
         // in again. A block the core has taken is still announced, as it is on the chain whatever the
         // pool's file says; its share is then not in the window, and the block count on disk stays one
         // behind the count of this run
-        let seq = match self.store.add_share(&addr, now, taken, active) {
+        let seq = match self.store.add_share(
+            &addr,
+            now,
+            taken.then_some(BlockInfo { height, reward }),
+            active,
+            share_work,
+            expected,
+        ) {
             Ok(s) => Some(s),
             Err(e) => {
                 log::error(&format!("the pool could not write a share: {}", e.0));
@@ -832,7 +884,7 @@ impl Pool {
                     self.unrecord(&sid, tid, nonce);
                     return no("busy", "the pool cannot write its shares now");
                 }
-                self.faults += 1;
+                self.faults += 1; // no pool_blocks row and no round reset either: the next block's effort then counts both rounds
                 log::error(&format!(
                     "the pool found the block at height {height} but could not write it or its share; the block is announced"
                 ));
@@ -855,8 +907,7 @@ impl Pool {
             s.shares += 1;
             s.last_ok = now;
         }
-        self.rate
-            .push_back((now, to_f64(&work_of_target(&U512::from_be32(&share))), addr));
+        self.rate.push_back((now, share_work, addr));
         if self.rate.len() > 20_000 {
             self.rate.pop_front();
         }
@@ -1001,6 +1052,8 @@ impl Pool {
             sessions: self.sessions.len(),
             faults: self.faults,
             window,
+            reward: self.reward,
+            pay: if with_rates { self.pay_estimate() } else { Vec::new() },
         }
     }
 
