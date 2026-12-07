@@ -685,7 +685,9 @@ pub fn pool_stats(n: &Arc<Node>) -> W<(u16, Value)> {
 /// (blocks found today and the miners' part of them, base units). Each listed miner has `cut`: the fraction of
 /// `miners_part` it would get if a block were found now. That is an ESTIMATE from the pay window's share counts
 /// (the pool has no core here): it ignores which addresses are new to the chain, and the template in work may
-/// differ. It is null for a miner outside the top MAX_SPLIT of the window.
+/// differ. It is null for a miner outside the top MAX_SPLIT of the window. `pool.vault` (issue 147) is
+/// `{height, time, set_aside}` of the last payout day the pool saw (what moved from the vault into held tranches,
+/// 0 for none), or null before one.
 pub fn stats_json(
     now: u64,
     name: &str,
@@ -739,13 +741,16 @@ pub fn stats_json(
         .map(|b| json!({"height": b.height, "time": b.t, "addr": crate::hex(&b.addr), "effort": r4(b.effort), "reward": b.reward}))
         .collect();
     let miners_part = (st.reward - st.reward / 100) / 5;
+    let vault = st
+        .vault
+        .map(|v| json!({"height": v.height, "time": v.time, "set_aside": v.set_aside}));
     json!({"ok": true, "coin": "GOOSE", "name": name, "time": now,
            "pool": {"hashrate": st.hashrate.round() as u64, "miners": st.members, "sessions": st.sessions,
                     "miners_all_time": s.miners_all, "window_shares": st.shares,
                     "shares": three(s.shares), "blocks": three(s.blocks), "blocks_found": st.blocks_found,
                     "reward": st.reward, "miners_part": miners_part, "hours": hours,
                     "luck_24h": {"blocks": lb, "expected": r4(le)}, "recent_blocks": recent,
-                    "paid_today": {"blocks": s.today.0, "miners": s.today.2}},
+                    "paid_today": {"blocks": s.today.0, "miners": s.today.2}, "vault": vault},
            "miners": miners})
 }
 

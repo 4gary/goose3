@@ -1908,13 +1908,21 @@ impl Backend {
     fn science_status(&self) -> R {
         use crate::science::Want;
         let w = self.science_step(false);
-        let (paused_until, pause_on_battery, temp_limit_c, gpu_pct) = {
+        let (paused_until, pause_on_battery, temp_limit_c, gpu_pct, held) = {
             let i = lock(&self.inner);
             let s = &i.settings;
-            (s.paused_until, s.pause_on_battery, s.temp_limit_c, s.gpu_pct)
+            (s.paused_until, s.pause_on_battery, s.temp_limit_c, s.gpu_pct, s.science_held)
         };
         let t = now();
         let sc = lock(&self.science);
+        // A stop the wallet could not make: the BOINC installed on this PC runs but does not answer the wallet. An
+        // off or a pause whose lasting stop BOINC already took (`science_held`) stays made while BOINC is silent;
+        // battery and heat holds are timed, so they need BOINC to answer.
+        let stop_unsure = w != Want::Run
+            && !(held && matches!(w, Want::Off | Want::Paused))
+            && sc.client == "installed"
+            && !sc.boinc.is_empty()
+            && !matches!(sc.boinc.as_str(), "connected" | "BOINC is not running" | "the wallet is closing");
         let gpu = match w {
             Want::Off => "off",
             Want::Run => "on",
@@ -1928,6 +1936,24 @@ impl Backend {
             // no task runs on the GPU but some are here: say why (BOINC holds them, or one starts in a moment)
             // and what the CPU guard has to say comes first
             Want::Run => sc.cpu_note().or_else(|| sc.waiting_note()).unwrap_or_default(),
+            // off or paused, but the BOINC on this PC did not take the wallet's stop: the screen must not say science
+            // is stopped as if it were. A battery or heat hold keeps its own words in front.
+            w if stop_unsure => format!(
+                "{}The wallet could not stop BOINC's GPU work: {}. BOINC may still be using the GPU: stop it in BOINC \
+                 Manager.",
+                match w {
+                    Want::Battery => format!("{} ", w.words()),
+                    // the card's temperature is measured only while it can be read now
+                    Want::Hot if sc.temp_c.is_some() => format!("{} ", w.words()),
+                    Want::Hot => "Paused: the GPU was above your temperature limit. ".to_string(),
+                    _ => String::new(),
+                },
+                sc.boinc.trim_end_matches('.')
+            ),
+            Want::Hot if sc.temp_c.is_none() => "Paused: the GPU was above your temperature limit, and its \
+                temperature cannot be read now. Science goes on once a reading shows the card has cooled; turning \
+                science off and on again ends the pause."
+                .to_string(),
             w => w.words().to_string(),
         };
         drop(sc);
@@ -1946,7 +1972,7 @@ impl Backend {
         Ok(
             json!({"gpu": gpu, "paused_until": if paused_until > t { json!(paused_until) } else { Value::Null },
                   "pause_on_battery": pause_on_battery, "temp_limit_c": temp_limit_c, "gpu_pct": gpu_pct, "gpu_pct_live": sc.client == "bundled" && lock(&self.throttle).working(),
-                  "on_battery": crate::power::on_battery(), "temp_c": sc.temp_c, "boinc": sc.boinc,
+                  "on_battery": crate::power::on_battery(), "temp_c": sc.temp_c, "boinc": sc.boinc, "stop_unsure": stop_unsure,
                   "tasks_hour": sc.finished_within(3600, now()), "tasks_day": sc.finished_within(86_400, now()),
                   "running": sc.running, "progress": sc.progress.map(|p| (p * 1000.0).round() / 1000.0), "linked": link == "linked" || link == "move waiting", "user": user,
                   "link": link, "code": code, "link_note": link_note, "allow_move_to": self.allowed_move(),
