@@ -309,7 +309,7 @@ impl Runner {
         ids.insert(p.chain_id(), p.genesis_height);
         for b in &blocks {
             ids.insert(
-                p.h("block", &b[..194]),
+                p.h("block", &b[..p.header_len()]),
                 u64::from_le_bytes(b[2..10].try_into().unwrap()),
             );
         }
@@ -358,7 +358,7 @@ impl Runner {
             now = now.max(u64::from_le_bytes(b[42..50].try_into().unwrap()));
         }
         if parent == "pending" {
-            let hb = blocks[(height - p.genesis_height - 1) as usize][..194].to_vec();
+            let hb = blocks[(height - p.genesis_height - 1) as usize][..p.header_len()].to_vec();
             let r = core.offer_headers(&None, &[hb], now).unwrap();
             assert_eq!(r.status, "accepted");
         } else if parent == "invalid" {
@@ -371,8 +371,8 @@ impl Runner {
             Err(e) => return json!({"error": e.to_string()}),
         };
         let mut got = Map::new();
-        let bid = if blk.len() >= 194 {
-            Some(p.h("block", &blk[..194]))
+        let bid = if blk.len() >= p.header_len() {
+            Some(p.h("block", &blk[..p.header_len()]))
         } else {
             None
         };

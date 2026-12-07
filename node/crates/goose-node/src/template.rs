@@ -1,6 +1,7 @@
 //! Building a block (07 §3), from chain3/goosenode/template.py.
 //!
-//! [`build_template`] returns the 186 bytes of a header that lacks only its nonce, and the body
+//! [`build_template`] returns the 186 bytes of a header that lacks only its nonce (format 1; in format 2
+//! the whole 190 bytes with a zero nonce, because the nonce sits at byte 39), and the body
 //! bytes. It reads the tip and the waiting list; it does not change the chain. An entry that no
 //! longer passes when it is tried is taken out of the waiting list (P-5). A template that the rules
 //! refuse is a fault of the node: it is never handed out. A split that the rules refuse is not a
@@ -10,7 +11,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use goose_rules::block::template_state;
-use goose_rules::codec::{body_root, Body, Header};
+use goose_rules::codec::{body_root, Body, Header, HEADER_XMRIG};
 use goose_rules::errors::ApplyError;
 use goose_rules::hash::Addr;
 use goose_rules::state::{state_root, View};
@@ -186,7 +187,12 @@ pub fn build_template(
     };
     hdr.state_root = state_root(&p, &ns);
     Ok(Template {
-        header: Some(hdr.encode()[..HEADER_NO_NONCE].to_vec()),
+        header: Some(if p.header_format == HEADER_XMRIG {
+            // format 2: the nonce is inside the header, so the whole 190 bytes, its nonce zero
+            hdr.encode_for(HEADER_XMRIG).map_err(|e| Fault(e.0.into()))?
+        } else {
+            hdr.encode()[..HEADER_NO_NONCE].to_vec()
+        }),
         body: Some(body.encode()),
         code: None,
         error: None,

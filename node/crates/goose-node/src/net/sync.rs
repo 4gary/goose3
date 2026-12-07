@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
 
-use goose_rules::codec::HEADER_LEN;
 
 use crate::{Id, Res};
 
@@ -580,7 +579,7 @@ fn catch_up(n: &Arc<Node>, url: &str) -> S<()> {
     let mut refetched = false;
     while !s.stopping() && n.clock.mono() < deadline {
         let mut spec = ListSpec::new("headers", HEADER_BATCH as usize);
-        spec.exact = Some(HEADER_LEN);
+        spec.exact = Some(n.params.header_len());
         let mut out = get_lists(n, url, &format!("/p2p/headers?from={frm}&count={HEADER_BATCH}"), HEADERS_ANSWER_MAX, &[spec])?;
         let hbs = hexlist_of(&mut out, "headers", "a header that is not hex")?;
         if hbs.is_empty() {
@@ -737,7 +736,7 @@ fn bodies(n: &Arc<Node>, url: &str) -> S<()> {
                     "GET",
                     &format!("/p2p/block?id={}", crate::hex(bid)),
                     None,
-                    2 * (n.params.max_body_bytes as usize + HEADER_LEN) + 4096,
+                    2 * (n.params.max_body_bytes as usize + n.params.header_len()) + 4096,
                     true,
                 )?;
                 if let Some(out) = out {
@@ -773,8 +772,8 @@ fn asks_over(n: &Arc<Node>, url: &str, ids: Vec<Id>) {
 /// wanted is not the chain that was wanted: nothing is taken from it.
 fn run_blocks(n: &Arc<Node>, url: &str, h0: u64, wanted: &[Id]) -> S<Vec<Id>> {
     let mut spec = ListSpec::new("blocks", 4096);
-    spec.item_min = HEADER_LEN;
-    spec.item_max = Some(n.params.max_body_bytes as usize + HEADER_LEN);
+    spec.item_min = n.params.header_len();
+    spec.item_max = Some(n.params.max_body_bytes as usize + n.params.header_len());
     let target = format!("/p2p/blocks?from={h0}&bytes={BODY_RUN_BYTES}");
     let out = call_lists(n, url, "GET", &target, None, BLOCKS_ANSWER_MAX, true, &[spec])?;
     let Some(mut out) = out else { return Ok(Vec::new()) };
@@ -782,7 +781,7 @@ fn run_blocks(n: &Arc<Node>, url: &str, h0: u64, wanted: &[Id]) -> S<Vec<Id>> {
     let mut got: Vec<Id> = Vec::new();
     let mut last: Option<(bool, Vec<u8>)> = None;
     for b in lst {
-        let bid = n.params.h("block", &b[..HEADER_LEN]);
+        let bid = n.params.h("block", &b[..n.params.header_len()]);
         if !wanted.contains(&bid) && got.is_empty() {
             break;
         }
@@ -799,8 +798,8 @@ fn run_blocks(n: &Arc<Node>, url: &str, h0: u64, wanted: &[Id]) -> S<Vec<Id>> {
 }
 
 fn offer_block_value(n: &Arc<Node>, url: &str, v: &Value, relay: bool) -> S<Res> {
-    let maxlen = n.params.max_body_bytes as usize + HEADER_LEN;
-    let b = wire::hexbytes(v, "block", None, Some(maxlen), HEADER_LEN).map_err(|_| bad_answer("a block that is not hex"))?;
+    let maxlen = n.params.max_body_bytes as usize + n.params.header_len();
+    let b = wire::hexbytes(v, "block", None, Some(maxlen), n.params.header_len()).map_err(|_| bad_answer("a block that is not hex"))?;
     offer_block(n, url, &b, relay)
 }
 

@@ -561,7 +561,7 @@ fn send(node: &Node, url: &str, action: &Action) -> Option<Reply> {
             let w = (|| -> Option<WorkReply> {
                 Some(WorkReply {
                     job: Some(session_text(r.get("job")?, "job", 80).ok()?),
-                    header: Some(wire::hexbytes(r.get("header")?, "header", Some(194), None, 1).ok()?),
+                    header: Some(wire::hexbytes(r.get("header")?, "header", Some(node.params.header_len()), None, 1).ok()?),
                     target: Some(wire::id32(r.get("target")?, "target").ok()?),
                     share_target: Some(wire::id32(r.get("share_target")?, "share_target").ok()?),
                     height: Some(wire::decimal(r.get("height")?, "height", 20, Some(u64::MAX)).ok()?),

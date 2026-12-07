@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
-use goose_rules::codec::HEADER_LEN;
 use goose_rules::params::{Params, REORG_LIMIT};
 use goose_rules::state::State;
 
@@ -186,7 +185,7 @@ fn blocks_get(n: &Arc<Node>, req: &Request) -> Ans {
 
 fn headers_post(n: &Arc<Node>, req: &Request) -> Ans {
     let mut spec = ListSpec::new("headers", n.lim.headers_max);
-    spec.exact = Some(194);
+    spec.exact = Some(n.params.header_len());
     spec.min_items = 1;
     let hs = body_lists(n, req, &["headers"], &[spec])?.take("headers")?;
     let peer = n.peer_id(&req.addr);
@@ -206,7 +205,7 @@ fn headers_post(n: &Arc<Node>, req: &Request) -> Ans {
 
 fn block_post(n: &Arc<Node>, req: &Request) -> Ans {
     let a = body(n, req, &["block"])?;
-    let b = wire::hexbytes(&a["block"], "block", None, Some(n.params.max_body_bytes as usize + HEADER_LEN), 1)?;
+    let b = wire::hexbytes(&a["block"], "block", None, Some(n.params.max_body_bytes as usize + n.params.header_len()), 1)?;
     let peer = n.peer_id(&req.addr);
     let now = n.clock.now();
     let b2 = b.clone();
@@ -533,7 +532,7 @@ fn api_block(n: &Arc<Node>, req: &Request) -> Ans {
     Ok((
         200,
         json!({
-            "ok": true, "id": hex(&bid), "height": h.to_string(), "header": hex(&b[..HEADER_LEN]),
+            "ok": true, "id": hex(&bid), "height": h.to_string(), "header": hex(&b[..n.params.header_len()]),
             "block": hex(&b), "confirmations": (tip.height + 1).saturating_sub(h).to_string(),
         }),
     ))

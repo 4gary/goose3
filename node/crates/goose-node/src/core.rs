@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use goose_rules::bigint::U512;
 use goose_rules::block::{self, apply_block_ex, check_header_opts, check_unparented, ParentIs};
-use goose_rules::codec::{self, Header, Tx, HEADER_LEN};
+use goose_rules::codec::{self, Header, Tx};
 use goose_rules::difficulty::HeaderChain;
 use goose_rules::errors::{ApplyError, BlockError, Outcome};
 use goose_rules::hash::Addr;
@@ -215,11 +215,6 @@ fn u33(w: &U512) -> Vec<u8> {
     out
 }
 
-fn target_of(raw: &[u8]) -> [u8; 32] {
-    let mut t = [0u8; 32];
-    t.copy_from_slice(&raw[50..82]);
-    t
-}
 
 /// What the rules said about a block or a header.
 enum Verdict<T> {
@@ -285,7 +280,7 @@ impl Core {
                 height: p.genesis_height,
                 time: p.genesis_time,
                 work: U512::ZERO,
-                header: p.genesis_header().to_vec(),
+                header: p.genesis_header(),
                 state: first.clone(),
             }),
             max_unit: U512::ZERO,
@@ -312,7 +307,7 @@ impl Core {
                 s
             }
         };
-        if state_root_fresh(p, &state)[..] != p.genesis_header()[146..178] {
+        if state_root_fresh(p, &state)[..] != crate::hdrfmt::state_root_of(&p.genesis_header(), p.header_format)[..] {
             return Err(Fault(
                 "the first state does not have the root of the first block".into(),
             ));
@@ -574,7 +569,7 @@ impl Core {
         if self.version_work <= tip.work {
             return None;
         }
-        let lead = unit_work(&target_of(&tip.header)).mul_u64(self.limits.version_lead);
+        let lead = unit_work(&crate::hdrfmt::target_of(&tip.header, crate::hdrfmt::fmt_of(&tip.header))).mul_u64(self.limits.version_lead);
         if self.version_work > tip.work.add(&lead) {
             Some("blocking")
         } else {
@@ -802,10 +797,10 @@ impl Core {
 
     /// Length, decoding and 02 §2.1 to §2.3.
     fn pre(&self, hb: &[u8]) -> Result<(Header, Id), Res> {
-        if hb.len() < HEADER_LEN {
+        if hb.len() < self.params.header_len() {
             return Err(self.res("not_a_block", Some("E_SIZE"), None));
         }
-        if hb.len() > HEADER_LEN {
+        if hb.len() > self.params.header_len() {
             return Err(self.res("malformed", Some("HEADER_SIZE"), None));
         }
         check_unparented(&self.params, hb).map_err(|e| self.res("invalid_header", Some(e.code.as_str()), None))
@@ -935,7 +930,7 @@ impl Core {
         let mut j = i;
         while j < hbs.len() && added < self.limits.orphans_per_peer {
             let (b2, p2) = if j > i {
-                if hbs[j].len() != HEADER_LEN {
+                if hbs[j].len() != self.params.header_len() {
                     break;
                 }
                 let Ok((h2, b2)) = check_unparented(&self.params, &hbs[j]) else {
@@ -1151,7 +1146,7 @@ impl Core {
                 json!(crate::hex(&fork.id)),
                 None,
             );
-            let bid = codec::block_id(&p, &hbs[i][..HEADER_LEN]);
+            let bid = codec::block_id(&p, &hbs[i][..p.header_len()]);
             return Ok((1, Res::new("refused_deep").code("REORG_LIMIT").id(bid)));
         }
         // (2) 02 §2 on the whole sequence, without any proof of work
@@ -1161,7 +1156,7 @@ impl Core {
         let mut j = i;
         while j < hbs.len() && run.len() < self.limits.max_headers_per_offer {
             let hb = &hbs[j];
-            if hb.len() != HEADER_LEN {
+            if hb.len() != p.header_len() {
                 break;
             }
             let Ok((hdr, bid)) = check_unparented(&p, hb) else {
@@ -1343,11 +1338,11 @@ impl Core {
     fn offer_block_inner(&mut self, peer: &Peer, bb: &[u8], now: u64) -> R<Res> {
         self.body_follows = false; // also after a call that ended in a panic
         self.resume_pending(now)?;
-        if bb.len() < HEADER_LEN {
+        if bb.len() < self.params.header_len() {
             let r = self.res("not_a_block", Some("E_SIZE"), None);
             return Ok(self.finish(r));
         }
-        let (hb, body) = bb.split_at(HEADER_LEN);
+        let (hb, body) = bb.split_at(self.params.header_len());
         let bid = match self.pre(hb) {
             Ok((_, b)) => b,
             Err(r) => return Ok(self.finish(r)),
@@ -1404,7 +1399,7 @@ impl Core {
         if rec.status == st::VALID || self.store.has_body(&rec.id)? {
             return Ok(Res::new("known").id(rec.id));
         }
-        let hdr = Header::decode(&rec.raw).map_err(|e| Fault(e.0.into()))?;
+        let hdr = Header::decode_for(&rec.raw, self.params.header_format).map_err(|e| Fault(e.0.into()))?;
         match block::check_body(&self.params, &hdr, body) {
             Ok(_) => {}
             Err(ApplyError::Block(e)) => return Ok(self.res("wrong_body", Some(e.code.as_str()), Some(rec.id))),
@@ -1721,7 +1716,7 @@ impl Core {
         if !jumped && !rec.height.is_multiple_of(self.limits.fresh_root_every.max(1)) {
             return Ok(());
         }
-        if state_root_fresh(&self.params, state)[..] != rec.raw[146..178] {
+        if state_root_fresh(&self.params, state)[..] != crate::hdrfmt::state_root_of(&rec.raw, self.params.header_format)[..] {
             return Err(Fault(format!(
                 "the state after block {} at height {}, worked out from nothing, does not have the root \
                  its header commits to: the node's remembered state hashes cannot be trusted",
@@ -1857,7 +1852,7 @@ impl Core {
                 if self.limits.reorg_refused(&own, &self.max_unit) {
                     return Ok(lowest);
                 }
-                if !self.limits.reorg_refused(&own, &unit_work(&target_of(&raw))) {
+                if !self.limits.reorg_refused(&own, &unit_work(&crate::hdrfmt::target_of(&raw, crate::hdrfmt::fmt_of(&raw)))) {
                     lowest = h;
                 }
             }
@@ -2280,7 +2275,7 @@ impl Core {
 
     /// For tests: the bid of header bytes.
     pub fn bid(&self, hb: &[u8]) -> Id {
-        codec::block_id(&self.params, &hb[..HEADER_LEN])
+        codec::block_id(&self.params, &hb[..self.params.header_len()])
     }
 }
 
@@ -2356,7 +2351,7 @@ mod tests {
             extranonce: 0,
             nonce: 0,
         };
-        while !pow::meets_target(&pow::pow_hash(&p, &h.encode()), &h.target) {
+        while !pow::meets_target_for(&p, &pow::pow_hash(&p, &h.encode()), &h.target) {
             h.nonce += 1;
         }
         core.slice = Some(0);

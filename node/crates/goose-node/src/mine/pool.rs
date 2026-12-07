@@ -243,13 +243,14 @@ pub struct PendingShare {
     target: Hash,
     share: Hash,
     tip: Id,
+    fmt: u8,
 }
 
 impl PendingShare {
     /// The hash is a block's (P-3): its step 3 goes ahead of other entries, so a busy node does not
     /// lose it.
     pub fn is_block(&self, h: &Hash) -> bool {
-        h[..] <= self.target[..]
+        goose_rules::pow::meets_target_fmt(h, &self.target, self.fmt)
     }
 }
 
@@ -653,7 +654,9 @@ impl Pool {
     fn refresh(&mut self, core: &mut Core, now: u64) -> Result<(), Fault> {
         let tip = core.tip.clone();
         let vault = tip.state.balance(&VAULT);
-        let parent = goose_rules::codec::Header::decode(&tip.header).ok().map(|h| h.prev);
+        let parent = goose_rules::codec::Header::decode_for(&tip.header, self.params.header_format)
+            .ok()
+            .map(|h| h.prev);
         if let Some(n) = vault_note(self.seen, tip.height, parent, vault, self.params.day_blocks, now) {
             self.vault_last = Some(n);
             if let Err(e) = self.store.put_vault_last(&n) {
@@ -706,8 +709,7 @@ impl Pool {
             }
         }
         self.tid += 1;
-        let mut target = [0u8; 32];
-        target.copy_from_slice(&hdr[50..82]);
+        let target = crate::hdrfmt::target_of(&hdr, self.params.header_format);
         let limit = U512::from_be32(&self.params.pow_limit);
         let share = U512::from_be32(&target).mul_u64(self.lim.shares_per_block).min(limit); // PW-3
         self.tpls.push(Template {
@@ -727,7 +729,15 @@ impl Pool {
         Ok(())
     }
 
-    fn header(t: &Template, xn: u64, nonce: u64) -> Vec<u8> {
+    fn header(&self, t: &Template, xn: u64, nonce: u64) -> Vec<u8> {
+        let fmt = self.params.header_format;
+        if fmt == goose_rules::codec::HEADER_XMRIG {
+            // format 2: the whole header; the session's extranonce, then the nonce (its high half rolls it)
+            let mut b = t.base.clone();
+            let at = crate::hdrfmt::extranonce_at(fmt);
+            b[at..at + 8].copy_from_slice(&xn.to_le_bytes());
+            return crate::hdrfmt::with_nonce(&b, fmt, nonce);
+        }
         let mut h = t.base[..178].to_vec();
         h.extend_from_slice(&xn.to_le_bytes());
         h.extend_from_slice(&nonce.to_le_bytes());
@@ -752,7 +762,7 @@ impl Pool {
         let t = self.tpls.last().unwrap();
         Ok(Ok(Work {
             job: format!("{:x}.{}", t.tid, sid),
-            header: Self::header(t, xn, 0),
+            header: self.header(t, xn, 0),
             target: t.target,
             share_target: t.share,
             height: t.height,
@@ -818,7 +828,7 @@ impl Pool {
         s.checking += 1;
         seen.insert(i, nonce);
         let (xn, addr, peer) = (s.xn, s.addr, s.peer.clone());
-        let hdr = Self::header(&self.tpls[ti], xn, nonce);
+        let hdr = self.header(&self.tpls[ti], xn, nonce);
         let t = &self.tpls[ti];
         Ok(Ok(PendingShare {
             sid,
@@ -831,6 +841,7 @@ impl Pool {
             target: t.target,
             share: t.share,
             tip: t.tip_id,
+            fmt: self.params.header_format,
         }))
     }
 
@@ -868,6 +879,7 @@ impl Pool {
             target,
             share,
             tip,
+            fmt,
         } = p;
         let lim = self.lim.clone();
         if !self.sessions.contains_key(&sid) {
@@ -877,7 +889,7 @@ impl Pool {
         // the template, if it is still current: a block is offered only on it
         let ti = self.tpls.iter().position(|t| t.tid == tid && t.tip_id == tip && tip == core.tip.id);
         self.hashes += 1;
-        if h[..] > share[..] {
+        if !goose_rules::pow::meets_target_fmt(&h, &share, fmt) {
             // PS-2: a bad share
             let s = self.sessions.get_mut(&sid).unwrap();
             s.bad.push_back(now);
@@ -908,7 +920,7 @@ impl Pool {
         let expected = share_work / to_f64(&work_of_target(&U512::from_be32(&target))).max(1.0);
         let reward = self.reward_of(core);
         let mut taken = false;
-        if let Some(ti) = ti.filter(|_| h[..] <= target[..] && self.ready(core)) {
+        if let Some(ti) = ti.filter(|_| goose_rules::pow::meets_target_fmt(&h, &target, fmt) && self.ready(core)) {
             taken = self.offer(core, ti, &hdr, addr, now)?; // PS-3, P-3: no block while not ready
         }
         // time at work for `/pool/stats`: the gap since this address's last share (all its sessions count once)

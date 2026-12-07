@@ -68,3 +68,33 @@ fn a_new_job_replaces_the_old_one() {
     assert!(m.hashrate() > 0.0);
     m.stop();
 }
+
+/// Format 2 (goosecoin-3-xmrig): a 190-byte header with its u32 nonce at 39; every share the miner
+/// reports gives, once `hdrfmt::finish` puts the nonce in, the hash the rules compute.
+#[test]
+fn format_2_nonce_sits_at_byte_39() {
+    let p = Arc::new(Params::new(Values::network("goosecoin-3-xmrig").unwrap()).unwrap());
+    assert_eq!(p.header_len(), 190);
+    let m = Miner::new(p.clone());
+    m.set_threads(2);
+    let mut hdr = vec![7u8; 190];
+    hdr[2..10].copy_from_slice(&5u64.to_le_bytes());
+    hdr[39..43].copy_from_slice(&[0; 4]);
+    m.set_job("j2".into(), &hdr, [0u8; 32], Some([0xff; 32]));
+    let end = Instant::now() + Duration::from_secs(120);
+    let mut got = Vec::new();
+    while got.len() < 4 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+        got.extend(m.poll());
+    }
+    assert!(got.len() >= 4, "only {} hashes", got.len());
+    for (_, nonce, hash, block) in got.iter().take(4) {
+        assert!(!block);
+        let h = goose_node::hdrfmt::finish(&hdr, 2, *nonce);
+        assert_eq!(h.len(), 190);
+        assert_eq!(*hash, pow::pow_hash(&p, &h), "nonce {nonce}");
+    }
+    m.clear_job();
+    m.set_threads(0);
+    m.stop();
+}

@@ -80,10 +80,12 @@ impl SoloMining {
         };
         self.serial += 1;
         let jid = self.serial;
-        let mut target = [0u8; 32];
-        target.copy_from_slice(&h[50..82]);
+        let fmt = core.params.header_format;
+        let target = crate::hdrfmt::target_of(&h, fmt);
         let mut header = h.clone();
-        header.extend_from_slice(&[0u8; 8]);
+        if fmt != goose_rules::codec::HEADER_XMRIG {
+            header.extend_from_slice(&[0u8; 8]); // format 1: the template lacks its nonce
+        }
         self.jobs.insert(jid, (h, b));
         self.jobs.retain(|k, _| *k + KEEP_JOBS > jid);
         self.tip_id = Some(tip_id);
@@ -102,11 +104,10 @@ impl SoloMining {
             let Some((h, b)) = jid.parse::<u64>().ok().and_then(|j| self.jobs.get(&j)) else {
                 continue;
             };
-            if h[10..42] != core.tip.id[..] {
+            if crate::hdrfmt::prev_of(h, core.params.header_format) != core.tip.id {
                 continue; // built on a tip that is gone: worth nothing
             }
-            let mut blk = h.clone();
-            blk.extend_from_slice(&nonce.to_le_bytes());
+            let mut blk = crate::hdrfmt::finish(h, core.params.header_format, nonce);
             blk.extend_from_slice(b);
             let res = core.offer_block(&None, &blk, now)?;
             if res.status == "accepted" {

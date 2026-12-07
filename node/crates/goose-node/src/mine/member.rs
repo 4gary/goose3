@@ -477,8 +477,7 @@ impl PoolMember {
         self.behind_since = None;
         self.over(&["pool_work", "pool_behind"]);
         let h = r.header.unwrap();
-        let mut prev = [0u8; 32];
-        prev.copy_from_slice(&h[10..42]);
+        let prev = crate::hdrfmt::prev_of(&h, self.params.header_format);
         if knows_parent(core, &prev)? {
             self.ahead = None;
             self.gave_up = None;
@@ -517,19 +516,19 @@ impl PoolMember {
     /// the pool saw the other first) is taken: a race, not a fault.
     fn check_work(&self, core: &Core, r: &WorkReply) -> Result<Verdict, Fault> {
         let p = &self.params;
-        let Some(h) = r.header.as_ref().filter(|h| h.len() == 194) else {
-            return Ok(Verdict::Bad("the header is not 194 bytes"));
+        let fmt = p.header_format;
+        let Some(h) = r.header.as_ref().filter(|h| h.len() == p.header_len()) else {
+            return Ok(Verdict::Bad("the header does not have the length of the network's format"));
         };
         let (Some(t), Some(s), Some(_)) = (r.target, r.share_target, r.job.as_ref().filter(|j| !j.is_empty())) else {
             return Ok(Verdict::Bad("target, share target or job have the wrong form"));
         };
         let height = u64::from_le_bytes(h[2..10].try_into().unwrap());
-        let mut prev = [0u8; 32];
-        prev.copy_from_slice(&h[10..42]);
+        let prev = crate::hdrfmt::prev_of(h, fmt);
         if r.height != Some(height) {
             return Ok(Verdict::Bad("the height does not match the header"));
         }
-        if h[50..82] != t[..] {
+        if crate::hdrfmt::target_of(h, fmt) != t {
             return Ok(Verdict::Bad("the target does not match the header"));
         }
         let limit = U512::from_be32(&p.pow_limit);

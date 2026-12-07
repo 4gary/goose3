@@ -9,6 +9,7 @@
 
 pub mod chainstats;
 pub mod core;
+pub mod hdrfmt;
 pub mod hold;
 pub mod limits;
 pub mod mine;

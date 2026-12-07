@@ -51,10 +51,8 @@ fn rules_pass_every_xmrig_header_vector() {
     run(env!("CARGO_BIN_EXE_goose-vectors"), "vectors-xmrig");
 }
 
-// The node core reads headers at 194 bytes today; part 3 of issue 159 makes it follow the network's
-// format. Until then core-vectors cannot run the format-2 folder: run this with --ignored after part 3.
+// The node core follows the network's header format (issue 159, part 3).
 #[test]
-#[ignore = "waits for the node core to follow HEADER_FORMAT (issue 159, part 3)"]
 fn node_core_passes_every_xmrig_header_vector() {
     run(env!("CARGO_BIN_EXE_core-vectors"), "vectors-xmrig");
 }

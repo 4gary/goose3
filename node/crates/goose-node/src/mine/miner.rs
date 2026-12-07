@@ -1,8 +1,9 @@
 //! The miner: threads that look for nonces (mine/miner.py). It knows nothing of pools, peers or
 //! the core.
 //!
-//! `set_job(job_id, header, target, share)`: 194 bytes with any nonce; only the last 8 bytes change
-//! (01 §5). A new job replaces the old one at once: a thread compares the job's number after every
+//! `set_job(job_id, header, target, share)`: a whole header with any nonce (format 1: 194 bytes, the last 8
+//! change; format 2: 190 bytes, the 4 bytes at 39 change, and when that u32 range runs out the extranonce
+//! rolls, see `hdrfmt::with_nonce`) (01 §5). A new job replaces the old one at once: a thread compares the job's number after every
 //! hash and so drops the old header within one hash. `poll()` gives what was found since the last
 //! call: (job_id, nonce, hash, is_block), for every hash that meets the share target (the target when
 //! none was given).
@@ -14,6 +15,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use goose_rules::codec::{HEADER_XMRIG, XMRIG_NONCE_AT};
 use goose_rules::hash::{prefix, Hash};
 use goose_rules::params::{Params, POW_TEST};
 use goose_rules::pow;
@@ -32,7 +34,7 @@ pub type Found = (String, u64, Hash, bool);
 
 struct Job {
     job_id: String,
-    base: Vec<u8>, // the 186 bytes before the nonce
+    base: Vec<u8>, // the whole header, its nonce bytes zero
     target: Hash,
     share: Hash,
     key: Option<Hash>,
@@ -155,19 +157,34 @@ fn work(m: &Inner, retire: &AtomicBool, marks: &Mutex<VecDeque<(f64, u64)>>) {
             });
         }
         let h = hasher.as_mut().unwrap();
+        let fmt = m.params.header_format;
         let mut buf = job.base.clone();
-        buf.extend_from_slice(&[0u8; 8]);
-        let mut nonce = random_u64();
+        let xn_at = crate::hdrfmt::extranonce_at(fmt);
+        let xn0 = u64::from_le_bytes(buf[xn_at..xn_at + 8].try_into().unwrap());
+        // format 2: a u32 nonce that carries into the high half on wrap, which rolls the extranonce
+        let mut nonce = if fmt == HEADER_XMRIG { random_u64() & 0xffff_ffff } else { random_u64() };
+        let mut rolled = true;
         let mut n: u64 = 0;
         while m.gen.load(Ordering::Relaxed) == gen && !retire.load(Ordering::Relaxed) && !m.stop.load(Ordering::Relaxed)
         {
-            buf[186..194].copy_from_slice(&nonce.to_le_bytes());
+            if fmt == HEADER_XMRIG {
+                buf[XMRIG_NONCE_AT..XMRIG_NONCE_AT + 4].copy_from_slice(&(nonce as u32).to_le_bytes());
+                if rolled {
+                    buf[xn_at..xn_at + 8].copy_from_slice(&xn0.wrapping_add(nonce >> 32).to_le_bytes());
+                    rolled = false;
+                }
+            } else {
+                buf[186..194].copy_from_slice(&nonce.to_le_bytes());
+            }
             let d = h.hash(&buf);
             n += 1;
-            if d[..] <= job.share[..] {
-                m.push_found((job.job_id.clone(), nonce, d, d[..] <= job.target[..]));
+            if pow::meets_target_fmt(&d, &job.share, fmt) {
+                m.push_found((job.job_id.clone(), nonce, d, pow::meets_target_fmt(&d, &job.target, fmt)));
             }
             nonce = nonce.wrapping_add(1);
+            if fmt == HEADER_XMRIG && nonce as u32 == 0 {
+                rolled = true; // the u32 range ran out: the next extranonce
+            }
             if n & 15 == 0 {
                 hashes += 16;
                 let now = m.t0.elapsed().as_secs_f64();
@@ -206,10 +223,11 @@ impl Miner {
     }
 
     // ------------------------------------------------------------------ jobs
-    /// `header`: 194 bytes; `target` and `share` big-endian (the share target is the target when None).
+    /// `header`: a whole header (194 bytes in format 1, 190 in format 2); `target` and `share` big-endian (the
+    /// share target is the target when None).
     pub fn set_job(&self, job_id: String, header: &[u8], target: Hash, share: Option<Hash>) {
-        assert_eq!(header.len(), 194, "a header is 194 bytes");
         let m = &self.inner;
+        assert_eq!(header.len(), m.params.header_len(), "a header has the length of the network's format");
         let height = u64::from_le_bytes(header[2..10].try_into().unwrap());
         let key = if m.params.pow_algo == POW_TEST {
             None
@@ -218,7 +236,7 @@ impl Miner {
         };
         let job = Arc::new(Job {
             job_id,
-            base: header[..186].to_vec(),
+            base: header.to_vec(),
             target,
             share: share.unwrap_or(target),
             key,

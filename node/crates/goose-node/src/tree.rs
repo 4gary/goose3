@@ -37,10 +37,9 @@ pub struct Hdr {
 
 impl Hdr {
     pub fn from_row(r: Row) -> Hdr {
-        let mut t = [0u8; 8];
-        t.copy_from_slice(&r.raw[42..50]);
-        let mut target = [0u8; 32];
-        target.copy_from_slice(&r.raw[50..82]);
+        let fmt = crate::hdrfmt::fmt_of(&r.raw);
+        let t = crate::hdrfmt::time_of(&r.raw, fmt);
+        let target = crate::hdrfmt::target_of(&r.raw, fmt);
         Hdr {
             id: r.id,
             height: r.height,

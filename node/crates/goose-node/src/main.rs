@@ -24,7 +24,7 @@ use goose_rules::params::Params;
 
 const DEFAULT_PORT: u16 = 8470;
 /// The networks this node starts; goosecoin-3 too once it is pinned (see `build`).
-const NETS: [&str; 3] = ["goosecoin-3", "goosecoin-3-test", "goosecoin-3-rehearsal"];
+const NETS: [&str; 4] = ["goosecoin-3", "goosecoin-3-test", "goosecoin-3-rehearsal", "goosecoin-3-xmrig"];
 
 const USAGE: &str = "usage: goosenode --net NAME --data FOLDER [--listen HOST:PORT] [--public] [--peer ADDRESS]...
   [--first-state FILE] [--checkpoint HEIGHT:ID]... [--min-work N] [--proxy ADDRESS_OR_RANGE]...
@@ -196,7 +196,7 @@ fn build(a: &Args) -> Result<Plan, Usage> {
     if net == "goosecoin-3" && goose_rules::pinned::pin_of(net) == Some(goose_rules::pinned::Pinned::NotYet) {
         return usage(
             "this build does not have the goosecoin-3 values pinned (06 §1), so this node does not start on it. \
-             Use goosecoin-3-test or goosecoin-3-rehearsal.",
+             Use goosecoin-3-test, goosecoin-3-rehearsal or goosecoin-3-xmrig.",
         );
     }
     if !NETS.contains(&net) {

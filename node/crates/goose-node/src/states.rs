@@ -135,8 +135,7 @@ impl States {
     pub fn load_file(&mut self, p: &Params, st: &Store, rec: &Hdr) -> Option<Arc<State>> {
         let (height, name) = self.files.get(&rec.id)?.clone();
         let _ = height;
-        let mut root = [0u8; 32];
-        root.copy_from_slice(&rec.raw[146..178]);
+        let root = crate::hdrfmt::state_root_of(&rec.raw, crate::hdrfmt::fmt_of(&rec.raw));
         let res = std::fs::read(st.state_path(&name))
             .map_err(|e| e.to_string())
             .and_then(|data| statefile::read_state(p, &data, Some(&root)).map_err(|e| e.to_string()))
