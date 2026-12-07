@@ -784,6 +784,7 @@ impl Backend {
             "science.sign_in" => self.science_sign_in(args),
             "science.sign_out" => self.science_sign_out(),
             "science.join_team" => self.science_join_team(),
+            "science.sign_in_key" => self.science_sign_in_key(args),
             "science.use_installed_account" => self.science_use_installed_account(),
             "app.quit" => {
                 self.close();
@@ -2172,6 +2173,24 @@ impl Backend {
             password: pw,
             link,
         })
+    }
+
+    /// `science.sign_in_key {key}`: the person pasted their Kessler@Home account key (e.g. `570_` and 32 hex digits).
+    /// The format is checked here; the key goes straight into the job and is never put in an answer, an error or a log.
+    fn science_sign_in_key(&self, a: &Value) -> R {
+        let key = zeroize::Zeroizing::new(a.get("key").and_then(Value::as_str).map(str::trim).unwrap_or("").to_string());
+        if key.is_empty() {
+            return Err("paste the account key from your Kessler@Home account".into());
+        }
+        if !crate::kessler::is_key(&key) {
+            return Err("that does not look like a Kessler@Home account key: it is made of digits and the letters a to f, e.g. 570_ and 32 more".into());
+        }
+        let unlinked = lock(&self.inner).settings.sci_user == 0 && {
+            let l = lock(&self.link);
+            l.viewed && l.seen.as_ref().is_none_or(|s| s["user_id"].is_null())
+        };
+        let link = self.keys().ok().filter(|_| unlinked).map(|k| goose_wallet::link::code(&k));
+        self.start_account_job(crate::account::Job::SignInKey { key, link })
     }
 
     /// `science.sign_out`: science off, then the bundled client lets go of the account.

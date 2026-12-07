@@ -80,6 +80,9 @@ pub enum Job {
     /// Use the Kessler@Home account that a BOINC installed on this PC already has (`file`: its account file,
     /// from `science::installed_account_file`), after the person said yes. `link`: as for `SignIn`.
     UseInstalled { file: std::path::PathBuf, link: Option<String> },
+    /// The person pasted their Kessler@Home account key (checked with `kessler::is_key` before the job starts).
+    /// It is used like the key read from an account file: handed to the client, kept nowhere. `link`: as above.
+    SignInKey { key: Zeroizing<String>, link: Option<String> },
     SignOut,
     JoinTeam,
 }
@@ -226,6 +229,11 @@ impl Account {
             Job::UseInstalled { file, link } => {
                 self.say("Reading the account from your BOINC...");
                 let key = key_from_account_file(&file, "the Kessler@Home account in your BOINC could not be read")?;
+                let web = lock(&self.web).clone();
+                self.finish_sign_in(watch, &*web, &key, link)
+            }
+            Job::SignInKey { key, link } => {
+                self.say("Asking Kessler@Home...");
                 let web = lock(&self.web).clone();
                 self.finish_sign_in(watch, &*web, &key, link)
             }

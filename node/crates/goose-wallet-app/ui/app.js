@@ -1071,8 +1071,29 @@
     <label class="lab" for="k-pw">Password</label><input class="field" id="k-pw" type="password" autocomplete="off">
     <p class="err" id="k-err" role="alert"></p>
     <button class="btn go big" id="k-go">Sign in</button>
+    <p class="hint" style="margin:0"><button class="btn sm" type="button" data-act="sx-signinkey">I have an account key instead</button></p>
     <p class="hint" style="margin:0">Signing in does not turn science on. The wallet never makes or changes a Kessler account.</p></form>`,
     () => { $$('#k-email,#k-pw').forEach(i => { i.value = ''; }); }); };
+  /* Signing in with the account key (like 570_ and 32 hex digits) that the person copied from their Kessler@Home account page.
+     It goes to science.sign_in_key once and nowhere else: never kept in the screens' state, storage, the URL or the console;
+     the field is a password field and is wiped when the sheet closes. */
+  ACT['sx-signinkey'] = () => { if (SX.signing) return toast('Signing in to Kessler@Home', 'One moment. The wallet is still at it.', 4000, 'calm'); openSheet('Sign in with an account key', `<form data-form="sx-signinkey" novalidate>
+    <p>Paste the account key from your Kessler@Home account page. It looks like 570_ followed by 32 letters and digits. The wallet uses it once to sign in, then drops it: it is never saved and never logged.</p>
+    <label class="lab" for="k-key">Account key</label><input class="field" id="k-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <p class="err" id="k-kerr" role="alert"></p>
+    <button class="btn go big" id="k-kgo">Sign in</button>
+    <p class="hint" style="margin:0">Signing in does not turn science on. The wallet never makes or changes a Kessler account.</p></form>`,
+    () => { const i = $('#k-key'); if (i) i.value = ''; }); };
+  IN['k-key'] = () => { const e = $('#k-kerr'); if (e) e.textContent = ''; };
+  FORMS['sx-signinkey'] = async f => {
+    const inp = $('#k-key'), btn = $('#k-kgo'), err = $('#k-kerr'); if (btn.disabled || SX.signing) return;
+    const key = inp.value.trim();
+    if (!key) { err.textContent = 'Paste the account key of your Kessler@Home account.'; return; }
+    SX.signing = true; inp.value = ''; btn.disabled = true; btn.textContent = 'Signing in…'; err.textContent = '';
+    try { setSci(await call('science.sign_in_key', { key })); if (f.isConnected) closeSheet(); if (S.tab === 'science') sciUpd(); else if (S.tab === 'settings') setUpd(); sxWatch(); }
+    catch (e) { if (f.isConnected) { if (!coded(e)) err.textContent = dot(cap(e && e.message)) + ' Paste the key again.'; btn.disabled = false; btn.textContent = 'Sign in'; inp.focus(); } }
+    SX.signing = false;
+  };
   /* The question about the Kessler account the person's own BOINC already has. Only a yes reads it: the wallet then
      takes the account key from that BOINC's file for this one job and keeps no copy; that BOINC is not changed. */
   ACT['sx-useinstalled'] = () => { if (SX.signing) return toast('Signing in to Kessler@Home', 'One moment. The wallet is still at it.', 4000, 'calm'); openSheet('Use the Kessler account from your BOINC?', `<p>The BOINC on this PC is signed in to Kessler@Home. The wallet can read that account's key once, give it to the science client that comes with the wallet, and join team 79. It keeps no copy, and your BOINC is not changed.</p>

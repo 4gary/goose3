@@ -342,6 +342,14 @@
       setTimeout(() => { if (pw === 'wrong') { s.acct = 'failed'; s.setup = 'Kessler@Home says the email or the password is wrong.'; return; }
         s.acct = 'signed in'; s.acctName = email.split('@')[0].slice(0, 20) || 'goose-fan'; s.team = 'joined'; s.setup = ''; }, 2500);
       return science(); },
+    'science.sign_in_key': a => { const s = st.sci;
+      if (O.client !== 'bundled') throw err('This wallet has no BOINC of its own on this PC.');
+      const k = String(a.key || '').trim();
+      if (!/^(\d{1,12}_)?[0-9a-f]{32}$/.test(k)) throw err('That does not look like a Kessler@Home account key.');
+      if (s.acct === 'working') throw err('A sign-in is running. Wait for it to end.');
+      s.acct = 'working'; s.setup = 'Asking Kessler@Home...';
+      setTimeout(() => { s.acct = 'signed in'; s.acctName = 'goose-fan'; s.team = 'joined'; s.setup = ''; }, 2500);
+      return science(); },
     'science.use_installed_account': () => { const s = st.sci;
       if (O.client !== 'bundled') throw err('This wallet has no BOINC of its own on this PC.');
       if (!O.installed) throw err('no Kessler@Home account in the BOINC on this PC could be read: sign in here instead');
