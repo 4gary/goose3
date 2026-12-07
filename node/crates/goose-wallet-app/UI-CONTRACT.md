@@ -236,16 +236,25 @@ wallet has no network listener for any of this.
 - "See all" on the Wallet tab opens a sheet with every activity line and a filter row: All, Received (a line that came in
   while the wallet was closed counts as received), Sent, Mined, Pool, Vault. One pick at a time; the sheet opens on All.
   Payouts of one block (mined, pool, vault, and a receipt with no sender) show as one "Block payouts" line with the total; it opens to its parts. A send, or a receipt with a sender, is always its own line (and opens the Explorer). The filter only chooses which `wallet.activity` lines show; the "Not spendable yet" lines under it stay.
-- The Mine tab is mining only and only shows: the raid scene in a 360 px frame (Full view opens it over the window), the
-  mining tiles (speed, shares and blocks this session, earned this session, mined today) with the CPU threads, the chain
-  strip with the newest blocks, and a goose pool card from `pool.stats` (what mining brought this wallet today, this week
-  and all time is summed in the page from `wallet.activity`, mined and pool lines). It has no mining button (the bar has
-  the switch) and no science card.
+- Science and Mine share one layout of three top panels: the scene card (the picture, Full view, "What am I looking
+  at?", and a "Right now on this PC's ..." caption under it), the numbers card (one big number, four tiles, and the
+  effort slider as its last row: CPU threads on Mine, GPU effort on Science), and a controls band of four cells whose
+  first cell is the big on / off button (52 px, the whole cell wide, the same spot on both tabs).
+- The Mine tab is mining only: the raid scene and its caption (what the CPU does now), the mining tiles (speed, shares
+  and blocks this session, earned this session, mined today) with the CPU threads, the controls band (Start mining /
+  Stop mining, which sends `mining.set` as the bar's switch does, so the two always agree; "Start with the wallet", the
+  `start_mining` setting; where it mines, goose pool with its address or solo), the chain strip with the newest blocks,
+  and a goose pool card from `pool.stats` (what mining brought this wallet today, this week and all time is summed in
+  the page from `wallet.activity`, mined and pool lines). It has no science card.
 - The Science tab is Kessler@Home only: while a setup step is left, one strip of four dots (client, account, team,
   linked) with "Finish setup", which opens the steps in Settings; the GPU now (the scene, the task's progress, the GPU's
-  temperature), team 79's place from `pool.team`, the science vault for this wallet, and one controls card (on / off,
-  pause, on battery, heat limit). While the account is not linked, one line says this work may not be paid. Numbers the
-  wallet does not have yet are marked COMING. The link card stays under Science projects.
+  temperature, tasks an hour), the science vault for this wallet, the GPU effort slider (`gpu_pct`, 30 to 100, with
+  − and +; it moves with the bar's slider, never turns science on or ends a pause, and says in one line when the
+  wallet only keeps it: `gpu_pct_live` false, or no BOINC), one controls band (Turn science on / off in the big
+  button, which reads "Resume now" while paused; pause, with "Turn science off" while paused; on battery; heat limit),
+  then a team 79 row from `pool.team` (place, place by recent credit, team credit a day, credit to the next place).
+  While the account is not linked, one line says this work may not be paid. Numbers the wallet does not have yet are
+  marked COMING. The link card stays under Science projects.
 - The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.

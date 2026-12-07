@@ -475,6 +475,7 @@ body[data-tab=wallet] .top{position:sticky;top:0;z-index:5}
 .raid.full .raid-scene{height:100%}
 .raid.full .raid-key{top:22px;--edge:32px}
 .raid.full .raid-key .real{max-height:calc(100vh - 70px)}
+.mv-hero .raid:not(.full){background:none}
 /* the tiles: big speed with its sparkline, four small numbers, the CPU threads */
 .mv-tiles{display:flex;flex-direction:column;gap:10px;padding:14px 16px}
 .mt{min-width:0}
@@ -721,7 +722,11 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sx-gpu{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:12px}
 .sx-rule{display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 14px;border-radius:18px;background:var(--paper)}
 .sx-rule h3{margin:0;font:800 20px/1.15 var(--display);letter-spacing:-.02em}
-.sx-sw .btn{align-self:flex-start;margin-top:auto}
+.sx-sw .btn{align-self:stretch;margin-top:auto}   /* the big on / off: 52 px, the whole cell wide, the same spot on Science and Mine */
+.sx-sw .btn+.mut{margin-top:0}
+.sx-rule.span2{grid-column:span 2}
+.mv-url{align-self:flex-start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 12.5px/1.2 var(--mono);padding:4px 11px}
+.sx-rule .mut .link{font-size:inherit}
 .sx-rule .eyebrow b{font-weight:500;color:var(--ink)}
 .sx-rule .sw-t{margin:0;align-self:flex-start}
 .sx-rule .sw-t input{box-shadow:inset 0 0 0 2px var(--line-d)}
@@ -729,7 +734,7 @@ body[data-tab=science] .top{position:sticky;top:0;z-index:5;box-shadow:8px 0 0 v
 .sx-rule .mut{margin-top:auto}
 @media (max-width:1000px){.sx-gpu{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:760px){.sx-hero{height:auto}.sx-hero .raid:not(.full){flex:none;height:clamp(220px,62vw,300px)}}
-@media (max-width:520px){.sx-gpu{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:520px){.sx-gpu{grid-template-columns:minmax(0,1fr)}.sx-rule.span2{grid-column:auto}}
 
 /* ---- the Settings tab (the old wallet's settings.css). Top to bottom: the hero (the one key block: two dials and
    three presets), the "looks after itself" checklist, a row of links, Security with Backups and Updates beside it,
