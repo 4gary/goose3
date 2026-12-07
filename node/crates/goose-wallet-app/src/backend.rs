@@ -272,7 +272,7 @@ fn pool_blocks(v: &Value, mine: Option<&str>) -> Vec<Value> {
         let address = goose_wallet::addr::encode(&a);
         let height = whole(&b["height"]).filter(|h| *h > 0)?;
         Some(json!({"height": height, "time": count(&b["time"]), "you": mine == Some(address.as_str()), "address": address,
-            "effort": amount(&b["effort"]), "reward": whole(&b["reward"])}))
+            "effort": amount(&b["effort"]).filter(|e| *e <= 1000.0), "reward": whole(&b["reward"])}))
     };
     v.as_array().map(|a| a.iter().filter_map(one).take(POOL_BLOCKS_MAX).collect()).unwrap_or_default()
 }

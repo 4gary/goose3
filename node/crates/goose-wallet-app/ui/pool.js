@@ -52,7 +52,7 @@ const GOOSE_POOL = (() => {
       + (prog != null ? `<span class="pm g"><i style="width:${pct(prog)}"></i></span>` : '') + `<span class="ps">${run ? 'your GPU: task ' + (prog != null ? pct(prog) + ' done' : 'running') : 'your GPU: no science task now'}</span>`);
     set('#pStrip', !s ? st('GOOSE POOL', '–', P.err ? 'not answering' : 'asking…') : st('MINERS ONLINE', x.num(s.miners), `${x.num(s.sessions)} connection${s.sessions === 1 ? '' : 's'}`) + st('BLOCKS TODAY', x.num(s.blocks.day), `${x.num(s.blocks_found)} all time`) + st('LUCK, 24 H', luck(s), 'found against expected')
       + st('PAY WINDOW', x.num(s.window_shares), 'newest shares') + st('YOU', `${myHp[0]}<small>${myHp[1]}</small>`, m && s.shares.day ? (m.shares.day / s.shares.day * 100).toFixed(1) + '% of today\'s shares' : 'no shares today', 'me')
-      + st('NEXT CUT', cut != null ? cut : '–', 'your part of a block', 'me') + st('YOUR UPTIME', m ? pct(m.uptime.day) : '–', m ? pct(m.uptime.week) + ' over 7 days' : 'today', 'me') + paid(s));
+      + st('NEXT CUT', cut != null ? cut : '–', 'GOOSE, your part of a block', 'me') + st('YOUR UPTIME', m ? pct(m.uptime.day) : '–', m ? pct(m.uptime.week) + ' over 7 days' : 'today', 'me') + paid(s));
     const rows = s ? s.list.filter(r => r.shares.day > 0).sort((a, b) => b.shares.day - a.shares.day).slice(0, 40) : [];
     set('#pMinersK', s ? `MINERS · ${x.num(s.miners)} ONLINE · ${x.num(s.miners_all_time)} EVER` : 'MINERS');
     set('#pMiners', rows.length ? rows.map(r => `<button class="lr${r.you ? ' me' : ''}" data-act="pool-miner" data-a="${x.esc(r.address)}"><i class="av" style="background:${hue(r.address)}"></i><span class="ad">${r.you ? 'You' : `<i>${x.esc(r.address.slice(0, 9))}</i><u>…${x.esc(r.address.slice(-4))}</u>`}</span><span>${x.num(r.shares.day)} sh</span><span class="sp">${speed(r)}</span><span class="ut">${pct(r.uptime.day)}</span><span class="blk">${x.num(r.blocks.day)} blk</span></button>`).join('')
@@ -67,13 +67,13 @@ const GOOSE_POOL = (() => {
     set('#pBlocks', bl.length ? bl.map(blockRow).join('') : `<p class="pnote">${s ? 'No pool blocks recorded yet.' : P.err ? 'The goose pool is not answering.' : 'Asking the goose pool…'}</p>`);
     set('#pBlocksN', bl.length ? '% = effort, under 100 is lucky' : '');
     const sp = speedRows(s);
-    set('#pSpeedD', sp.length > 1 && sp[0].r > 0 ? ((d, u) => `<span class="${u ? 'up' : 'dn'}">${u ? '▲' : '▼'} ${Math.abs(d).toFixed(Math.abs(d) < 10 ? 1 : 0)}%</span>`)((sp[sp.length - 1].r / sp[0].r - 1) * 100, sp[sp.length - 1].r >= sp[0].r) : '–');
+    set('#pSpeedD', sp.length > 1 && sp[0].r > 0 ? ((d, u) => `<span class="${u ? 'up' : 'dn'}">${u ? '▲' : '▼'} ${Math.abs(d) > 999 ? '>999' : Math.abs(d).toFixed(Math.abs(d) < 10 ? 1 : 0)}%</span>`)((sp[sp.length - 1].r / sp[0].r - 1) * 100, sp[sp.length - 1].r >= sp[0].r) : '–');
     drawSpeed(sp); drawRank(t);
   }
   // LUCK: blocks found against blocks expected in the last 24 hours; a dash until enough were expected to mean something
   function luck(s) { const l = s.luck_24h; return l && typeof l.expected === 'number' && l.expected >= 0.5 ? Math.round(l.blocks / l.expected * 100) + '%' : '–'; }
   // PAID TODAY: what the pool's blocks of this UTC day paid to miners; "0" when it answers and none were found
-  function paid(s) { const p = s.paid_today, x = P.x; return st('PAID TODAY', p ? (p.miners > 0 ? x.goose(p.miners) : '0') : '–', 'to miners' + (p && p.blocks > 0 ? ` · ${x.num(p.blocks)} block${p.blocks === 1 ? '' : 's'}` : '')); }
+  function paid(s) { const p = s.paid_today, x = P.x; return st('PAID TODAY', p ? (p.miners > 0 ? x.goose(p.miners) : '0') : '–', 'GOOSE to miners' + (p && p.blocks > 0 ? ` · ${x.num(p.blocks)} block${p.blocks === 1 ? '' : 's'}` : '')); }
   // one pool block: its height, who found it, its effort (1 is the work expected: under 100% is lucky) and when
   function blockRow(b) {
     const x = P.x, e = typeof b.effort === 'number' ? Math.round(b.effort * 100) : null, a = String(b.address || '');

@@ -639,7 +639,7 @@
       : st('Miners now', num(p.miners), `${num(p.miners_all_time)} ever`) + st('Pool speed', `${esc(hv)} <small>${hu}</small>`, S.pErr ? 'its last numbers' : 'all miners together')
       + st('Pay window', num(p.window_shares), 'newest shares') + st('Pool blocks', num(p.blocks.day), `today · ${num(p.blocks.all)} all time`)
       + st('Your shares today', me ? num(me.shares.day) : '0', me && p.shares.day ? (me.shares.day / p.shares.day * 100).toFixed(1) + '% of the pool\'s' : 'none today')
-      + st('Your uptime', me ? pct(me.uptime.day) : '–', me ? pct(me.uptime.week) + ' over 7 days' : 'today') + st('Next pool block pays you', nextCut(p) != null ? nextCut(p) : '–', 'your part of a block');
+      + st('Your uptime', me ? pct(me.uptime.day) : '–', me ? pct(me.uptime.week) + ' over 7 days' : 'today') + st('Next pool block pays you', nextCut(p) != null ? nextCut(p) : '–', 'GOOSE, your part of a block');
     if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
     put('p-day', g4(minedSince(dayStart()))); put('p-week', g4(minedSince(dayStart(6)))); put('p-all', g4(minedSince(0)));
     ['p-day', 'p-week', 'p-all'].forEach(k => put(k + '-d', 'GOOSE'));
