@@ -37,7 +37,10 @@ fn only_a_dev_flag_takes_a_released_wallet_onto_the_xmrig_net() {
     let e = check_net("goosecoin-3", NET, false).unwrap_err();
     assert!(e.contains("--dev-test-net") && e.contains(NET), "{e}");
     assert!(check_net("goosecoin-3", NET, true).is_ok());
-    assert!(check_net("goosecoin-3-test", NET, false).is_ok(), "a build that is not pinned refuses nothing");
+    assert!(
+        check_net("goosecoin-3-test", NET, false).is_ok(),
+        "a build that is not pinned refuses nothing"
+    );
 }
 
 #[test]
