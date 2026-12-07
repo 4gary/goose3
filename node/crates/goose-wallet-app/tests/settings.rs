@@ -708,6 +708,53 @@ fn a_restart_into_an_update_carries_science_on_as_it_was_and_never_turns_it_on()
     assert!(!restart_ok(false, false, false));
 }
 
+/// Issue 213: a restart into an update gives the GPU back only where the wallet's own quit stopped it. The person
+/// stopped BOINC's GPU in BOINC Manager ("GPU never" or "Snooze GPU") with the wallet's switch still on: the new
+/// start leaves it stopped. With the GPU running, the wallet's own stop is undone. With no restart note (or an old
+/// one), nothing is given back.
+#[cfg(unix)]
+#[test]
+fn a_restart_into_an_update_never_undoes_a_stop_made_in_boinc_manager() {
+    use goose_wallet_app::backend::RESTART_FILE;
+    for case in ["manager-never", "snooze", "running", "no-note", "old-note"] {
+        let dir = std::env::temp_dir().join(format!("goose-app-213-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let boinc = fake_boinc(&format!("213-{case}"));
+        let b = mini_on(&dir, &boinc);
+        assert_eq!(b.call("science.set", &json!({"gpu": "on"}))["gpu"], "on");
+        match case {
+            "manager-never" => boinc.person_sets("never"),
+            "snooze" => boinc.person_snoozes(3600),
+            _ => {}
+        }
+        b.close_for_restart();
+        let note = dir.join(RESTART_FILE);
+        let v: Value = serde_json::from_slice(&std::fs::read(&note).unwrap()).unwrap();
+        let ours = matches!(case, "running" | "no-note" | "old-note");
+        assert_eq!(v["science"], ours, "{case}: {v}");
+        match case {
+            "no-note" => std::fs::remove_file(&note).unwrap(),
+            "old-note" => std::fs::write(&note, json!({"time": 1, "mining": false, "science": true}).to_string()).unwrap(),
+            _ => {}
+        }
+        let before = boinc.sets().len();
+        let b = mini_on(&dir, &boinc);
+        b.science_tick();
+        b.call("science.status", &json!({}));
+        let after: Vec<String> = boinc.sets()[before..].to_vec();
+        if case == "running" {
+            assert_eq!(after.last().map(String::as_str), Some("auto"), "{case}: {after:?}");
+            assert_eq!(boinc.mode(), "according to prefs", "{case}");
+        } else {
+            assert!(after.iter().all(|m| m != "auto"), "{case}: the GPU was given back: {after:?}");
+            assert_eq!(boinc.mode(), "never", "{case}");
+        }
+        b.close();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&boinc.dir);
+    }
+}
+
 #[test]
 fn the_gpu_work_dial_is_kept_checked_and_never_turns_science_on() {
     let dir = std::env::temp_dir().join(format!("goose-app-gpu-pct-{}", std::process::id()));
