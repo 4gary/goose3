@@ -45,7 +45,13 @@ pub struct State {
 /// The account key in a BOINC account file (`account_kesslerathome.org.xml`), read for one job and kept nowhere.
 /// Errs with words for a file that is not there, cannot be read or is not one the wallet understands.
 pub fn key_from_account_file(path: &std::path::Path, missing: &str) -> Result<Zeroizing<String>, String> {
-    let text = Zeroizing::new(std::fs::read_to_string(path).map_err(|_| missing.to_string())?);
+    use std::io::Read;
+    // a plain file of a sensible size only: never a link (it could lead anywhere), a pipe or a device
+    let plain = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file());
+    let mut text = Zeroizing::new(String::new());
+    if !plain || std::fs::File::open(path).and_then(|f| f.take(64 * 1024).read_to_string(&mut text)).is_err() || text.len() >= 64 * 1024 {
+        return Err(missing.to_string());
+    }
     let i = text.find("<authenticator>").ok_or(missing)? + "<authenticator>".len();
     let j = text[i..].find("</authenticator>").ok_or("the account file is not one the wallet understands")? + i;
     let key = text[i..j].trim().to_string();

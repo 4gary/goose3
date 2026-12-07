@@ -74,7 +74,7 @@ its own folder and on its own port).
   `--no_info_fetch`, the 15 GB disk cap and the GPU-only CPU guard from the settings the wallet writes), and
   the same rules: started only while science is on or paused (or for a Kessler sign-in or sign-out), stopped
   when science is turned off and when the wallet quits. Off and pause are never overridden; only the person's
-  turn-on or resume gives the GPU back. The wallet never reads another BOINC's password file or account files.
+  turn-on or resume gives the GPU back. The wallet never reads another BOINC's password file. The one thing it reads from an installed BOINC is the Kessler@Home account file, read-only, for one job, and only after the person has said yes to "use the Kessler account from your BOINC?" (it keeps no copy of the key; before the yes it only checks that the file can be opened).
 - **It ends with the wallet, even if the wallet is killed.** The client is started as
   `setpriv --pdeathsig KILL -- boinc ...` (util-linux's `setpriv` sets the signal, then becomes the client, so
   the process is the client itself). The kernel then kills the client when the wallet's process is gone: a

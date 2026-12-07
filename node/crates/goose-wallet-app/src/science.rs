@@ -200,7 +200,9 @@ pub fn installed_account_file(other_dirs: Option<&[PathBuf]>) -> Option<PathBuf>
 fn installed_account_file_in(dirs: &[PathBuf]) -> Option<PathBuf> {
     dirs.iter()
         .map(|d| d.join(format!("account_{}.xml", crate::kessler::HOST)))
-        .find(|f| std::fs::File::open(f).is_ok_and(|h| h.metadata().is_ok_and(|m| m.is_file())))
+        // a plain file only (never a link, a pipe or a device: opening one of those could wait for ever), then
+        // one this account may open
+        .find(|f| std::fs::symlink_metadata(f).is_ok_and(|m| m.file_type().is_file()) && std::fs::File::open(f).is_ok())
 }
 
 /// `boinccmd` by its full path only (a bare name would also find a program of that name in the wallet's

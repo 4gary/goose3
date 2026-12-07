@@ -1776,6 +1776,14 @@ impl Backend {
         let (link, user, code, link_note) = self.link_words();
         let note = if note.is_empty() { link_note.clone() } else { note };
         let acct = self.account_view();
+        // looked up before the science lock is held again: nothing that touches the disk waits inside it
+        let installed_account = {
+            let (offer, dirs) = {
+                let sc = lock(&self.science);
+                (sc.client == "bundled" && !self.signed_in_locked(&sc), sc.installed_dirs.clone())
+            };
+            offer && crate::science::installed_account_file(dirs.as_deref()).is_some()
+        };
         let sc = lock(&self.science);
         Ok(
             json!({"gpu": gpu, "paused_until": if paused_until > t { json!(paused_until) } else { Value::Null },
@@ -1787,7 +1795,7 @@ impl Backend {
                   "team": 79, "note": note, "client": sc.client, "account": acct.0, "account_name": acct.1,
                   "team_state": acct.2, "setup_note": acct.3,
                   // a BOINC the person installed has a Kessler account this wallet could use (asked about first)
-                  "installed_account": sc.client == "bundled" && !self.signed_in_locked(&sc) && crate::science::installed_account_file(sc.installed_dirs.as_deref()).is_some()}),
+                  "installed_account": installed_account}),
         )
     }
 
@@ -1867,7 +1875,11 @@ impl Backend {
     /// wallet's own client, joins team 79 and links as a sign-in does. A missing or unreadable file changes
     /// nothing: the person signs in as before.
     fn science_use_installed_account(&self) -> R {
-        let file = crate::science::installed_account_file(lock(&self.science).installed_dirs.as_deref())
+        if self.signed_in() {
+            return Err("this wallet is signed in to Kessler@Home already: sign out first to use another account".into());
+        }
+        let dirs = lock(&self.science).installed_dirs.clone();
+        let file = crate::science::installed_account_file(dirs.as_deref())
             .ok_or("no Kessler@Home account in the BOINC on this PC could be read: sign in here instead")?;
         let unlinked = lock(&self.inner).settings.sci_user == 0 && {
             let l = lock(&self.link);

@@ -384,9 +384,14 @@ fn an_installed_boincs_account_is_used_only_when_asked_and_leaves_no_secret_behi
     let r = b.call("science.use_installed_account", &json!({}));
     assert_eq!(r["ok"], false, "{r}");
 
-    // a file that is not an account file is offered (it opens) but refused in words when used
+    // a link or a pipe in that place is not an account file: nothing is offered
     std::fs::create_dir_all(&theirs).unwrap();
     let file = theirs.join("account_kesslerathome.org.xml");
+    std::os::unix::fs::symlink("/dev/null", &file).unwrap();
+    assert_eq!(b.call("science.status", &json!({}))["installed_account"], false);
+    std::fs::remove_file(&file).unwrap();
+
+    // a file that is not an account file is offered (it opens) but refused in words when used
     std::fs::write(&file, "<account>nothing here</account>").unwrap();
     assert_eq!(b.call("science.status", &json!({}))["installed_account"], true);
     let r = b.call("science.use_installed_account", &json!({}));
@@ -407,6 +412,10 @@ fn an_installed_boincs_account_is_used_only_when_asked_and_leaves_no_secret_behi
     assert_eq!(s["installed_account"], false, "signed in: no more asking: {s}");
     assert_eq!(std::fs::read(&file).unwrap(), before, "their BOINC's file is only read");
     assert!(f.read("cmd.log").contains("project_attach"));
+
+    // signed in already: a second account is refused until the person signs out
+    let r = b.call("science.use_installed_account", &json!({}));
+    assert_eq!(r["ok"], false, "{r}");
 
     // the key is where BOINC keeps it, in no answer and in no file the wallet wrote
     let mut files = vec![];
