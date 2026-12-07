@@ -221,7 +221,7 @@ wallet has no network listener for any of this.
 | `science_move` | `{user}` once when the chain shows someone asking to move this wallet's Kessler account to another wallet: the wallet cancels it by itself every 5 minutes; the screen tells the person to change their Kessler password |
 | `refused` | `{id, code}` when a send on its way is now refused by the chain (it will not land; its GOOSE stays) |
 | `update` | what `update.check` gives, when it changes |
-| `locked` | `{why: "idle"}` when the idle lock locked the wallet: the screens go back to the unlock screen |
+| `locked` | `{why: "idle"}` when the idle lock locked the wallet: the screens go back to the unlock screen and show a toast, "Locked after 15 minutes without use." (the time is `idle_lock_minutes`) |
 | `tray` | `{first: true}` once, the first time the window is closed to the tray (never again, also after a restart: `tray_hint_seen` in settings.json): the screens show a toast saying the wallet is still running and how to quit it. The window stays on screen for 5 seconds so that it can be read, then goes to the tray |
 
 ## Rules for the screens
@@ -247,7 +247,7 @@ wallet has no network listener for any of this.
   temperature), team 79's place from `pool.team`, the science vault for this wallet, and one controls card (on / off,
   pause, on battery, heat limit). While the account is not linked, one line says this work may not be paid. Numbers the
   wallet does not have yet are marked COMING. The link card stays under Science projects.
-- The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
+- The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve (an older pool, or a number it has not read yet) shows as a dash with a plain line under it, never as COMING: a dash means "not known".
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.
 - Never show a full secret anywhere but the words screen; never put a password or the words in a URL,
