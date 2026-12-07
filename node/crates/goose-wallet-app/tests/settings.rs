@@ -1008,3 +1008,159 @@ fn a_look_with_check_writes_no_setting() {
     assert_eq!(std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777, 0o700);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn full(dir: &std::path::Path) -> std::sync::Arc<Backend> {
+    quiet(
+        Backend::open(Config {
+            edition: Some(Edition::Full),
+            data: dir.to_path_buf(),
+            net: "goosecoin-3-test".into(),
+            test_params: vec![],
+            genesis_time: None,
+            peers: vec![],
+            pool_url: None, // mining alone: no pool, no network
+            allow_private_peers: false,
+        })
+        .unwrap(),
+    )
+}
+
+/// The idle lock is the person's choice: off by default (nothing locks, however long), and with it on, 15
+/// minutes without use lock the wallet exactly as the Lock button does, and not before. A touch starts the
+/// 15 minutes again, the switch is saved, and a wrong value changes nothing.
+#[test]
+fn the_idle_lock_is_off_by_default_and_locks_after_fifteen_minutes_when_on() {
+    let dir = std::env::temp_dir().join(format!("goose-app-idle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = mini(&dir);
+    let s = b.call("settings.get", &json!({}));
+    assert_eq!(
+        (s["idle_lock"].clone(), s["idle_lock_minutes"].clone()),
+        (Value::Bool(false), json!(15)),
+        "{s}"
+    );
+    assert_eq!(
+        b.call("wallet.create", &json!({"password": "hunter22", "passphrase": null}))["ok"],
+        Value::Bool(true)
+    );
+    let state = || b.call("app.info", &json!({}))["wallet"].clone();
+    // off: a day without use locks nothing
+    b.set_idle_for(24 * 3600);
+    b.tick();
+    assert_eq!(state(), "open");
+    // on: the time counts from the switch
+    assert_eq!(
+        b.call("settings.set", &json!({"idle_lock": "yes"}))["ok"],
+        Value::Bool(false)
+    );
+    assert_eq!(b.call("settings.get", &json!({}))["idle_lock"], Value::Bool(false));
+    assert_eq!(
+        b.call("settings.set", &json!({"idle_lock": true}))["idle_lock"],
+        Value::Bool(true)
+    );
+    b.tick();
+    assert_eq!(state(), "open");
+    // not before 15 minutes
+    b.set_idle_for(14 * 60 + 50);
+    b.tick();
+    assert_eq!(state(), "open");
+    // a touch starts the 15 minutes again: without it this tick would lock
+    b.set_idle_for(15 * 60);
+    assert_eq!(b.call("app.touch", &json!({}))["ok"], Value::Bool(true));
+    b.tick();
+    assert_eq!(state(), "open");
+    let _ = b.take_events();
+    b.set_idle_for(15 * 60);
+    b.tick();
+    assert_eq!(state(), "locked");
+    let ev = b.take_events();
+    assert!(ev.iter().any(|(n, v)| n == "locked" && v["why"] == "idle"), "{ev:?}");
+    // the password opens it again, and the 15 minutes start again
+    assert_eq!(
+        b.call("wallet.unlock", &json!({"password": "hunter22"}))["ok"],
+        Value::Bool(true)
+    );
+    b.tick();
+    assert_eq!(state(), "open");
+    // the switch is saved
+    b.close();
+    drop(b);
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved["idle_lock"], Value::Bool(true), "{saved}");
+    let b = mini(&dir);
+    assert_eq!(b.call("settings.get", &json!({}))["idle_lock"], Value::Bool(true));
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Locking by the idle lock stops mining like the Lock button, and leaves GPU science as the person set it.
+#[test]
+fn the_idle_lock_stops_mining_like_lock_and_leaves_science_alone() {
+    let dir = std::env::temp_dir().join(format!("goose-app-idle-mine-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = full(&dir);
+    assert_eq!(
+        b.call("wallet.create", &json!({"password": "hunter22", "passphrase": null}))["ok"],
+        Value::Bool(true)
+    );
+    assert_eq!(
+        b.call("settings.set", &json!({"idle_lock": true}))["ok"],
+        Value::Bool(true)
+    );
+    assert_eq!(
+        b.call("mining.set", &json!({"on": true, "threads": 1}))["ok"],
+        Value::Bool(true)
+    );
+    assert_eq!(b.call("mining.status", &json!({}))["on"], Value::Bool(true));
+    let gpu = b.call("science.status", &json!({}))["gpu"].clone();
+    b.set_idle_for(15 * 60);
+    b.tick();
+    assert_eq!(b.call("app.info", &json!({}))["wallet"], "locked");
+    assert_eq!(
+        b.call("science.status", &json!({}))["gpu"],
+        gpu,
+        "the idle lock touched science"
+    );
+    // locked and opened again: mining stays off until the person turns it on (start_mining is off)
+    assert_eq!(
+        b.call("wallet.unlock", &json!({"password": "hunter22"}))["ok"],
+        Value::Bool(true)
+    );
+    assert_eq!(
+        b.call("mining.status", &json!({}))["on"],
+        Value::Bool(false),
+        "mining carried on after the lock"
+    );
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A wallet with no password has nothing to lock: the idle lock leaves it open and mining carries on.
+#[test]
+fn the_idle_lock_leaves_a_wallet_with_no_password_alone() {
+    let dir = std::env::temp_dir().join(format!("goose-app-idle-nopw-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = full(&dir);
+    assert_eq!(
+        b.call("wallet.create", &json!({"password": null, "passphrase": null}))["ok"],
+        Value::Bool(true)
+    );
+    assert_eq!(
+        b.call("settings.set", &json!({"idle_lock": true}))["ok"],
+        Value::Bool(true)
+    );
+    assert_eq!(
+        b.call("mining.set", &json!({"on": true, "threads": 1}))["ok"],
+        Value::Bool(true)
+    );
+    b.set_idle_for(24 * 3600);
+    b.tick();
+    assert_eq!(b.call("app.info", &json!({}))["wallet"], "open");
+    assert_eq!(b.call("mining.status", &json!({}))["on"], Value::Bool(true));
+    assert_eq!(
+        b.call("settings.set", &json!({"idle_lock": false}))["idle_lock"],
+        Value::Bool(false)
+    );
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}

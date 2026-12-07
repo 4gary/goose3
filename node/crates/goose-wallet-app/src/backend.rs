@@ -6,7 +6,7 @@
 //!   every balance (g's pick, 12-02), and mines for the pool with [`crate::light`].
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -47,6 +47,9 @@ pub const LINKS: [&str; 3] = [
 ];
 /// A pool sign-in lasts this long and is signed again an hour before it ends.
 pub const SIGNIN_HOURS: u64 = 6;
+/// With the idle lock on (optional, off by default), the wallet locks after this long without use. Locking
+/// stops mining, like the Lock button.
+pub const IDLE_LOCK_SECONDS: u64 = 15 * 60;
 
 /// A start on `net` when a plain start joins `default_net`: a program that joins goosecoin-3 by itself refuses
 /// every other network (the test and rehearsal networks) unless the person said `--dev-test-net`, so a released
@@ -122,6 +125,8 @@ pub struct Backend {
     restart_mining: AtomicBool,
     /// The science thread could not be started: the tick looks at science instead.
     science_in_tick: AtomicBool,
+    /// When the person last used the wallet (`app.touch`, or opening it): the idle lock counts from here.
+    last_touch: AtomicU64,
     /// The wallet's own updates: the public release log and the day's wait (crate::update).
     update: Arc<crate::update::Updater>,
     link: Arc<Mutex<Link>>,
@@ -209,6 +214,9 @@ struct Inner {
 pub const ON_ITS_WAY_MAX: usize = 16;
 /// `pool.stats` lists this many miners at most (and always this wallet's own line).
 pub const POOL_LIST_MAX: usize = 200;
+/// `pool.science` hands on this many GPUs at most, each model name at most `POOL_GPU_CHARS` characters.
+pub const POOL_SCIENCE_MAX: usize = 100;
+pub const POOL_GPU_CHARS: usize = 64;
 /// `pool.team` hands on this many of the newest daily samples.
 pub const POOL_DAYS_MAX: usize = 60;
 /// `pool.stats` hands on this many hourly rows (newest last) and this many recent pool blocks (newest first).
@@ -289,6 +297,67 @@ fn pool_extras(p: &Value, mine: Option<&str>) -> Value {
         "recent_blocks": pool_blocks(&p["recent_blocks"], mine),
         "paid_today": paid.is_object().then(|| json!({"blocks": count(&paid["blocks"]), "miners": count(&paid["miners"])})),
         "vault": vault})
+}
+
+/// The body of a ready `GET /pool/science`: at most `POOL_SCIENCE_MAX` GPUs, the fastest first, objects only.
+fn pool_science_page(o: &Value) -> Value {
+    let mut ws: Vec<Value> = o["workers"].as_array().map(|a| a.iter().filter(|w| w.is_object()).map(pool_worker).collect()).unwrap_or_default();
+    ws.sort_by(|a, b| b["credit_hour"].as_f64().unwrap_or(0.0).total_cmp(&a["credit_hour"].as_f64().unwrap_or(0.0)));
+    ws.truncate(POOL_SCIENCE_MAX);
+    json!({"ready": true, "team": crate::kessler::TEAM, "time": count(&o["time"]), "updated": count(&o["updated"]),
+        "count": count(&o["count"]).max(ws.len() as u64), "workers": ws})
+}
+
+/// One science GPU of the pool's list: numbers and a bounded model name, nothing else the pool says.
+fn pool_worker(w: &Value) -> Value {
+    // a model name is plain text from a short allowlist (the same as the pool's), cut short; anything else reads null
+    let gpu: String = w["gpu"].as_str().unwrap_or("").chars().take(POOL_GPU_CHARS).collect();
+    let gpu = gpu.trim();
+    let gpu = if gpu.chars().all(|c| c.is_ascii_alphanumeric() || " ._()+-/".contains(c)) { gpu } else { "" };
+    let speed = w["credit_hour"].as_f64().filter(|x| x.is_finite() && *x >= 0.0).map_or(0.0, |x| (x.min(1e12) * 10.0).round() / 10.0);
+    json!({"gpu": (!gpu.is_empty()).then_some(gpu), "credit": count(&w["credit"]), "credit_hour": speed,
+        "last_seen": w["last_seen"].as_u64().map(|_| count(&w["last_seen"]))})
+}
+
+#[cfg(test)]
+mod pool_science_tests {
+    use super::{pool_science_page, pool_worker, POOL_GPU_CHARS, POOL_SCIENCE_MAX};
+    use serde_json::json;
+
+    #[test]
+    fn a_science_gpu_is_numbers_and_a_short_name() {
+        let w = pool_worker(&json!({"gpu": "NVIDIA GeForce RTX 4070", "credit": 5120, "credit_hour": 812.349, "last_seen": 1796000000, "id": 7, "name": "x"}));
+        assert_eq!(w, json!({"gpu": "NVIDIA GeForce RTX 4070", "credit": 5120, "credit_hour": 812.3, "last_seen": 1796000000}));
+        let long = pool_worker(&json!({"gpu": format!("A B{}", "x".repeat(500)), "credit": -1, "credit_hour": -3, "last_seen": null}));
+        assert_eq!(long["gpu"].as_str().unwrap().chars().count(), POOL_GPU_CHARS);
+        assert!(long["gpu"].as_str().unwrap().starts_with("A Bx"));
+        assert_eq!((long["credit"].clone(), long["credit_hour"].clone(), long["last_seen"].clone()), (json!(0), json!(0.0), json!(null)));
+        for bad in [json!({"gpu": null}), json!({"gpu": "  "}), json!({"gpu": 5})] {
+            assert!(pool_worker(&bad)["gpu"].is_null(), "{bad}");
+        }
+        // only A-Za-z0-9 and " ._()+-/" pass: a bidi override, a zero-width space, accents, a newline read null
+        for bad in ["RTX\u{202e}4070", "RTX\u{200b}4070", "Radeon RX 7900 XTX\u{e9}", "caf\u{e9}", "A\nB", "<b>x</b>"] {
+            assert!(pool_worker(&json!({"gpu": bad}))["gpu"].is_null(), "{bad:?}");
+        }
+        assert_eq!(pool_worker(&json!({"gpu": "AMD Radeon RX 7900 XTX (gfx1100)/x+y_z-1.0"}))["gpu"], "AMD Radeon RX 7900 XTX (gfx1100)/x+y_z-1.0");
+    }
+
+    #[test]
+    fn a_ready_science_page_is_cut_sorted_and_bounded() {
+        let mut ws: Vec<_> = (0..150).map(|i| json!({"gpu": format!("G{i}"), "credit_hour": i})).collect();
+        ws.insert(3, json!("junk"));
+        ws.push(json!(null));
+        let p = pool_science_page(&json!({"ready": true, "time": 1796000100, "updated": 1796000200, "count": 7, "workers": ws}));
+        let list = p["workers"].as_array().unwrap();
+        assert_eq!(list.len(), POOL_SCIENCE_MAX);
+        assert_eq!((list[0]["gpu"].clone(), list[99]["gpu"].clone()), (json!("G149"), json!("G50")));
+        assert_eq!((p["ready"].clone(), p["time"].clone(), p["updated"].clone()), (json!(true), json!(1796000100u64), json!(1796000200u64)));
+        assert_eq!(p["count"], json!(100), "count is never less than the list");
+        let big = pool_science_page(&json!({"ready": true, "count": 4000, "workers": [{"credit_hour": 1}]}));
+        assert_eq!((big["count"].clone(), big["workers"].as_array().unwrap().len()), (json!(4000), 1));
+        let none = pool_science_page(&json!({"ready": true, "workers": "nope"}));
+        assert_eq!((none["workers"].clone(), none["count"].clone()), (json!([]), json!(0)));
+    }
 }
 
 #[cfg(test)]
@@ -627,6 +696,7 @@ impl Backend {
             science_resume: AtomicBool::new(science_again),
             restart_mining: AtomicBool::new(mining_again),
             science_in_tick: AtomicBool::new(false),
+            last_touch: AtomicU64::new(now()),
             update,
             link: Arc::new(Mutex::new(Link::default())),
             sending: Mutex::new(()),
@@ -650,6 +720,10 @@ impl Backend {
             "wallet.restore" => self.restore(args),
             "wallet.unlock" => self.unlock(args),
             "wallet.lock" => self.lock(),
+            "app.touch" => {
+                self.touch();
+                Ok(json!({}))
+            }
             "wallet.words" => self.words(args),
             "wallet.balance" => self.balance(),
             "wallet.check_address" => self.check_address(args),
@@ -666,6 +740,7 @@ impl Backend {
             "chain.tx" => self.chain_tx(args),
             "pool.stats" => self.pool_stats(),
             "pool.team" => self.pool_team(),
+            "pool.science" => self.pool_science(),
             "report.send" => self.report_send(args),
             "settings.get" => self.settings_get(),
             "settings.set" => self.settings_set(args),
@@ -901,6 +976,7 @@ impl Backend {
         let start = {
             let mut i = lock(&self.inner);
             i.keys = Some(keys);
+            self.last_touch.store(now(), Ordering::SeqCst);
             i.last = None;
             i.signin_until = 0;
             i.settings.start_mining
@@ -1513,6 +1589,18 @@ impl Backend {
             "first": day(&o["first"]), "history": history}))
     }
 
+    /// `pool.science`: the pool's `GET /pool/science` (the GPUs on team 79 and their speed), numbers and a bounded
+    /// GPU model text only. A pool that has no such call yet, or has not read the numbers, reads `ready` false.
+    fn pool_science(&self) -> R {
+        let Some(o) = self.pool_page("/pool/science")? else {
+            return Ok(json!({"ready": false, "missing": true}));   // an older pool without the call
+        };
+        if o["ready"] != json!(true) {
+            return Ok(json!({"ready": false}));
+        }
+        Ok(pool_science_page(&o))
+    }
+
     /// `report.send`: a bug report to this wallet's own goose pool (`POST /pool/report`, issue #107). The body holds
     /// the typed text, this wallet's version and the system name, nothing else: no address, key, balance or setting.
     fn report_send(&self, a: &Value) -> R {
@@ -1556,7 +1644,8 @@ impl Backend {
         let s = &i.settings;
         Ok(
             json!({"threads": s.threads, "max_threads": max_threads(), "proxy": s.proxy, "pool_url": s.pool_url,
-                  "start_mining": s.start_mining, "mining_toasts": s.mining_toasts, "own_node": s.own_node}),
+                  "start_mining": s.start_mining, "mining_toasts": s.mining_toasts, "idle_lock": s.idle_lock,
+                  "idle_lock_minutes": IDLE_LOCK_SECONDS / 60, "own_node": s.own_node}),
         )
     }
 
@@ -1580,6 +1669,7 @@ impl Backend {
         };
         let start_mining = flag("start_mining")?;
         let mining_toasts = flag("mining_toasts")?;
+        let idle_lock = flag("idle_lock")?;
         let own_node = flag("own_node")?;
         let threads = a
             .get("threads")
@@ -1618,6 +1708,12 @@ impl Backend {
         }
         if let Some(s) = mining_toasts {
             lock(&self.inner).settings.mining_toasts = s;
+        }
+        if let Some(l) = idle_lock {
+            lock(&self.inner).settings.idle_lock = l;
+            if l {
+                self.touch(); // the time counts from the switch, not from the last use before it
+            }
         }
         if let Some(t) = threads {
             let on = lock(&self.inner).mining_on;
@@ -2210,6 +2306,29 @@ impl Backend {
         }
     }
 
+    /// The person used the wallet just now: the idle lock counts from here.
+    fn touch(&self) {
+        self.last_touch.store(now(), Ordering::SeqCst);
+    }
+
+    /// The idle lock is on, the wallet has a password to lock with, and nobody used it for IDLE_LOCK_SECONDS.
+    /// A wallet with no password has nothing to lock: it stays as it is and mining carries on.
+    /// Never while a send is being made: the send reads the keys again after it asks the node for its quote.
+    fn idle_lock_due(&self) -> bool {
+        let Ok(_no_send) = self.sending.try_lock() else { return false };
+        lock(&self.inner).settings.idle_lock
+            && now().saturating_sub(self.last_touch.load(Ordering::SeqCst)) >= IDLE_LOCK_SECONDS
+            && std::fs::read_to_string(&self.file)
+                .ok()
+                .and_then(|t| keyfile::read_head(&t).ok())
+                .is_none_or(|h| h.protected)
+    }
+
+    /// Makes the last use `secs` ago. For tests.
+    pub fn set_idle_for(&self, secs: u64) {
+        self.last_touch.store(now().saturating_sub(secs), Ordering::SeqCst);
+    }
+
     /// Looks at science more often than `science::EVERY`. For tests.
     pub fn set_science_every(&self, t: std::time::Duration) {
         lock(&self.science).every = Some(t);
@@ -2233,6 +2352,12 @@ impl Backend {
             self.event("update", self.update.status());
         }
         let Ok(keys) = self.keys() else { return };
+        // the idle lock: as the Lock button does (mining stops; science is not touched), then the screens hear
+        if self.idle_lock_due() {
+            let _ = self.lock();
+            self.event("locked", json!({"why": "idle"}));
+            return;
+        }
         // the pool sign-in is signed again an hour before it ends
         let (on, until) = {
             let i = lock(&self.inner);
@@ -2637,8 +2762,13 @@ impl Backend {
 
     /// Points the science look at another control port than BOINC's own. For tests: a test run must
     /// never change the GPU mode of a real BOINC on the PC that runs it.
+    ///
+    /// Also drops the wallet's own client that `Bundle::find` found (on Linux, the distribution's): a
+    /// test must not start a real one. A test that wants a stand-in for it calls `set_science_bundle` after this.
     pub fn set_science_port(&self, port: u16) {
-        lock(&self.science).port = Some(port);
+        let mut s = lock(&self.science);
+        s.port = Some(port);
+        s.bundle = None;
     }
 
     /// Uses another `boinccmd` than the installed one. For tests (a stand-in that records its calls).

@@ -105,7 +105,7 @@
       { kind: 'sent', amount_goose: '30', other: others[2], id: 'tx-09f3', height: 42990, time: now() - 172800, status: 'in block 42990' },
     ],
     mining: { on: !fresh && q.get('mining') !== 'off', threads: 12, max_threads: 23, mode: O.mode, shares: 412, blocks: O.mode === 'alone' ? 3 : 0 },
-    settings: { proxy: '', start_mining: true, mining_toasts: false },
+    settings: { proxy: '', start_mining: true, mining_toasts: false, idle_lock: false },
     sci: { gpu: O.gpu, paused_until: O.gpu === 'paused' ? now() + 3 * 3600 : null, pause_on_battery: true, temp_limit_c: 80, gpu_pct: 100, gpu_pct_live: true, on_battery: O.battery,
       want: O.link === 'waiting' ? 4242 : O.link === 'switch' ? 777 : 0, seen: ['linked', 'move', 'switch'].includes(O.link) ? 4242 : null, moveTo: O.link === 'move' ? others[0] : null, allow: q.get('allow') === '1' ? others[1] : '', heard: '', timers: [],
       acct: O.client === 'bundled' && O.kessler !== 'none' ? 'signed in' : 'none', acctName: O.client === 'bundled' && O.kessler !== 'none' ? 'goose-fan' : null, team: O.kessler === 'in' ? 'joined' : 'not joined', setup: '' },
@@ -131,7 +131,7 @@
   const syncing = () => !mini() && Date.now() < st.syncUntil;
   const mstate = () => !st.mining.on ? 'stopped' : O.mstate || (syncing() ? 'waiting for the chain' : 'mining');
   const mining = () => { const m = st.mining, live = m.on && mstate() === 'mining'; return { on: m.on, threads: m.threads, max_threads: m.max_threads, hashrate: live ? Math.round(m.threads * 820 * (.97 + Math.random() * .06)) : 0, mode: m.mode, pool: m.mode === 'pool' ? POOL : null, shares: m.shares, blocks: m.blocks, state: mstate() }; };
-  const settings = () => ({ threads: st.mining.threads, max_threads: st.mining.max_threads, proxy: st.settings.proxy, pool_url: mini() ? POOL_URL : st.settings.pool_url, start_mining: st.settings.start_mining, mining_toasts: !!st.settings.mining_toasts, own_node: !mini() });
+  const settings = () => ({ threads: st.mining.threads, max_threads: st.mining.max_threads, proxy: st.settings.proxy, pool_url: mini() ? POOL_URL : st.settings.pool_url, start_mining: st.settings.start_mining, mining_toasts: !!st.settings.mining_toasts, idle_lock: !!st.settings.idle_lock, idle_lock_minutes: 15, own_node: !mini() });
   function science() {
     const s = st.sci; if (s.gpu === 'paused' && s.paused_until && s.paused_until <= now()) { s.gpu = 'off'; s.paused_until = null; }   // a pause that runs out reads "off" (UI-CONTRACT.md): science never starts again by itself
     const down = O.client === 'none' || O.boinc === 'down', boinc = O.client === 'none' ? 'BOINC was not found on this PC' : down ? 'BOINC is not running' : 'connected';
@@ -239,6 +239,7 @@
       st.balance = toBase('12.5'); return { address: st.address, warnings: born(pw, pp) }; },
     'wallet.unlock': a => { need('locked'); if (st.protected && a.password !== st.password) throw err('That is not the password. Try again.'); st.wallet = 'open'; return { address: st.address }; },
     'wallet.lock': () => { need('open'); st.wallet = 'locked'; return {}; },
+    'app.touch': () => ({}),   // the real wallet counts the idle lock from here; the mock never locks by itself
     'wallet.words': a => { need('open'); if (st.protected && a.password !== st.password) throw err('That is not the password. The words stay hidden.');
       return { words: (st.words || WORDS.slice(0, 24)).join(' '), passphrase: st.passphrase, warnings: ['Anyone who sees these words can spend your GOOSE.'] }; },
     'wallet.balance': () => { need('open'); return balance(); },
@@ -265,6 +266,10 @@
       return { time: now(), hashrate: 312400, miners: list.length, sessions: list.length + 2, miners_all_time: 58, window_shares: 437, blocks_found: 7400 + st.height, shares: { day: 18240, week: 96512, all: 141880 }, blocks: { day, week: 5120 + day, all: 7400 + st.height }, list, ...(q.get('pool') === 'old' ? {} : poolMore()) }; },
     'pool.team': () => { if (q.get('team') === '0') return { ready: false }; const day = Math.floor(now() / 86400), rk = [58, 55, 51, 49, 44, 41, 37], history = rk.map((rank, i) => ({ day: day - 6 + i, rank, teams: 80, credit: 11504327 - (6 - i) * 900000 })).slice(q.get('team') === '1' ? -1 : 0);
       return { ready: true, team: 79, rank: 37, rank_recent: 28, teams: 80, credit: 11504327, recent_credit: 910075, gap_ahead: 1231711, created: 1795981784, updated: now() - 1260, first: history[0], history }; },
+    // the GPUs on team 79, in the shape of pool.science (sorted by credit an hour). &gpus=0: the pool has not read them yet
+    'pool.science': () => { const gq = q.get('gpus'); if (gq === '0') return { ready: false }; if (gq === 'missing') return { ready: false, missing: true }; if (gq === 'none') return { ok: true, team: 79, ready: true, time: now(), updated: now(), count: 0, workers: [] }; if (gq === 'err') throw err('the goose pool did not answer'); const d0 = Math.floor(now() / 86400) * 86400,
+        w = [['NVIDIA GeForce RTX 4090', 1284000.4, 41200000, 0], ['NVIDIA GeForce RTX 4070 Ti SUPER', 912300, 18800000, 0], ['AMD Radeon RX 7900 XTX', 640250.7, 9210000, 1], ['NVIDIA GeForce RTX 3060', 218400, 12400000, 0], ['NVIDIA GeForce GTX 1660 SUPER', 96.4, 3120000, 3], [null, 41.9, 880000, null], ['Intel Arc A770', 12.3, 140000, 6]].map(([gpu, h, credit, d]) => ({ gpu, credit: Math.round(credit), credit_hour: h, last_seen: d == null ? null : d0 - d * 86400 }));
+      return { ok: true, team: 79, ready: true, time: now(), updated: now() - 1260, count: 143, workers: w }; },
     'mining.set': a => { if (typeof a.on !== 'boolean') throw err('mining.set needs on: true or false.'); st.mining.on = a.on; if (a.threads != null) st.mining.threads = Math.max(1, Math.min(st.mining.max_threads, a.threads | 0)); return mining(); },
     'chain.status': () => ({ height: st.height, synced: !syncing(), peers: mini() ? null : syncing() ? 3 : 8, source: mini() ? POOL_URL : 'your node', block_seconds: 30, tip_time: st.tip }),
     // the Explorer's reads: made-up blocks, the same shapes as the real wallet (UI-CONTRACT.md "The chain")
@@ -286,6 +291,7 @@
       if (a.proxy != null) { const p = String(a.proxy).trim(); if (p && !/^(socks5|http):\/\/[^\s:/]+:\d{1,5}$/.test(p)) throw err('A proxy looks like socks5://host:port or http://host:port.'); st.settings.proxy = p; }
       if (a.start_mining != null) st.settings.start_mining = !!a.start_mining;
       if (a.mining_toasts != null) { if (typeof a.mining_toasts !== 'boolean') throw err('mining_toasts is true or false.'); st.settings.mining_toasts = a.mining_toasts; }
+      if (a.idle_lock != null) { if (typeof a.idle_lock !== 'boolean') throw err('idle_lock is true or false.'); st.settings.idle_lock = a.idle_lock; }
       if (a.own_node != null) { if (typeof a.own_node !== 'boolean') throw err('own_node is true or false.');
         if (O.nodefail && a.own_node) throw err('Your own node could not start: its port is already in use on this PC. The wallet stays in light mode.');
         if (a.own_node === mini()) { if (!a.own_node && !st.settings.pool_url) throw err('light mode needs a goose pool: type its address in the Mine tab first'); O.edition = a.own_node ? 'full' : 'mini'; O.mode = st.mining.mode = a.own_node ? fullMode : 'pool'; st.syncUntil = a.own_node ? Date.now() + 9000 : 0; if (st.wallet === 'open') setTimeout(() => emit('balance', balance()), 0); } }
