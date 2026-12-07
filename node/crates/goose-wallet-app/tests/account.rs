@@ -430,3 +430,46 @@ fn an_installed_boincs_account_is_used_only_when_asked_and_leaves_no_secret_behi
     assert!(!f.read("client.log").contains(KEY));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A pasted account key signs in like the one read from a BOINC account file: format checked at once, the key is
+/// in no error, answer or file the wallet writes.
+#[test]
+fn a_pasted_account_key_signs_in_and_is_kept_nowhere() {
+    let dir = std::env::temp_dir().join(format!("goose-app-pastekey-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let f = Fake::new("pastekey", Kind::Good, 31992);
+    let site = site(true);
+    let b = wallet(&dir, &f, site.clone(), 31992);
+
+    // refused at once, and the refusal does not repeat what was typed
+    for bad in ["", "   ", "not a key", "570_xyz", "570_00112233445566778899aabbccddee"] {
+        let r = b.call("science.sign_in_key", &json!({"key": bad}));
+        assert_eq!(r["ok"], false, "{r}");
+        if !bad.trim().is_empty() {
+            assert!(!r.to_string().contains(bad), "{r}");
+        }
+    }
+    assert!(!f.read("cmd.log").contains("project_attach"));
+
+    // the form the Kessler site shows: user id, underscore, 32 hex digits (whitespace around it is dropped)
+    let pasted = format!("  570_{KEY}\n");
+    let r = b.call("science.sign_in_key", &json!({"key": pasted}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["account"], "working", "{r}");
+    let again = b.call("science.sign_in_key", &json!({"key": KEY}));
+    assert_eq!(again["ok"], false, "one at a time: {again}");
+    let s = finish(&b);
+    assert_eq!((s["account"].as_str(), s["team_state"].as_str()), (Some("signed in"), Some("joined")), "{s}");
+    assert_eq!(s["gpu"], "off", "signing in does not turn science on");
+    assert!(f.read("cmd.log").contains("project_attach"));
+    assert!(!s.to_string().contains(KEY), "{s}");
+    assert!(!f.read("client.log").contains(KEY));
+
+    let mut files = vec![];
+    files_under(&dir, &mut files);
+    for p in files.iter() {
+        let text = String::from_utf8_lossy(&std::fs::read(p).unwrap()).to_string();
+        assert!(!text.contains(KEY), "{} holds the key", p.display());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
