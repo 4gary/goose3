@@ -166,6 +166,8 @@ textarea.field{resize:vertical}
 .paperpad .lab{font:400 11.5px/1.2 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 .mono-wrap{font:500 14px/1.5 var(--mono);word-break:break-all;-webkit-user-select:all;user-select:all}
 .addr{font:500 13px/1.5 var(--mono);word-break:break-all;background:var(--white);border:2px solid var(--line);border-radius:14px;padding:11px 14px;-webkit-user-select:all;user-select:all}
+.qrbox{display:flex;justify-content:center;margin:2px 0 4px}
+.qr{width:min(220px,60vw);height:auto;border:2px solid var(--line);border-radius:14px;background:#fff}
 .said{font:500 14px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow:auto}
 .proofbox{margin:0;background:var(--white);border:2px solid var(--line);border-radius:14px;padding:9px 11px;height:112px;flex:none;overflow:auto;font:500 11.5px/1.5 var(--mono);color:var(--mute);white-space:pre-wrap;word-break:break-all;-webkit-user-select:all;user-select:all}
 .proofbox:focus{outline:none;border-color:var(--ink)}
