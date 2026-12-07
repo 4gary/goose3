@@ -3,8 +3,24 @@
 How to build and run the wallet on Linux, with GPU science through the distribution's BOINC client. There is no
 Linux download yet: you build it from this repository.
 
-Tried on Ubuntu 24.04, Debian, Fedora 42, Arch Linux and openSUSE Tumbleweed, all under WSL2 with an NVIDIA
-card. A PC with Linux installed directly has not been tried.
+Tested on 7 December 2026 on Ubuntu 24.04, Debian 13, Fedora 42, Arch Linux and openSUSE Tumbleweed, all under
+WSL2 with an NVIDIA card. A PC with Linux installed directly has not been tried.
+
+The test (`node/crates/goose-wallet-app/tests/distro_client.rs`) runs the distribution's own BOINC client as the
+wallet's own. "Gone" is how long the client lives on after the wallet stops it.
+
+| Distribution (BOINC) | Test | Gone after science off | After wallet closed | After `kill -9` | GPU found |
+|---|---|---|---|---|---|
+| Ubuntu 24.04 (7.24.1) | pass | 0.99 s | 0.51 s | under 1 ms | yes, with `/usr/lib/wsl/lib` |
+| Debian 13 (8.0.4) | pass | 0.86 s | 0.50 s | under 1 ms | yes, with `/usr/lib/wsl/lib` |
+| Fedora 42 (8.x) | pass | 0.78 s | 0.50 s | under 1 ms | yes, with `/usr/lib/wsl/lib` |
+| Arch Linux (8.2.15) | pass | 0.71 s | 0.51 s | under 1 ms | yes |
+| openSUSE Tumbleweed (8.2.15) | pass | 0.61 s | 0.51 s | under 1 ms | yes |
+
+Under WSL2 the NVIDIA driver's libraries are in `/usr/lib/wsl/lib`. Without that folder on `LD_LIBRARY_PATH`
+BOINC reports "No usable GPUs found" (seen on Ubuntu, Debian and Fedora); the wallet adds it for its own client.
+BOINC 8.2 starts about two dozen helper processes with the same command line for its first seconds, so the test
+counts one client as one root process.
 
 ## 1. Packages
 
