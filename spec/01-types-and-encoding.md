@@ -152,7 +152,7 @@ around it:
 | 0 | 2 | `version` | u16 | as in format 1 |
 | 2 | 8 | `height` | u64 | as in format 1 |
 | 10 | 29 | `prev` bytes 0 to 28 | bytes[29] | the first 29 bytes of the parent's block id |
-| 39 | 4 | `nonce` | u32 | free for the miner |
+| 39 | 4 | `nonce` | u32 | free for the miner; little-endian like every integer (§1), as XMRig writes it |
 | 43 | 3 | `prev` bytes 29 to 31 | bytes[3] | the last 3 bytes of the parent's block id |
 | 46 | 8 | `time` | u64 | as in format 1 |
 | 54 | 32 | `target` | bytes[32] | as in format 1, **big-endian** |

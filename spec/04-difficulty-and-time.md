@@ -14,9 +14,11 @@ valid work  : le(pow_hash) <= be(header.target)                 (HEADER_FORMAT 2
 ```
 
 - With `HEADER_FORMAT` 2 the work check is Monero's (g, 2026-12-07): the 32 bytes of `pow_hash` are
-  read as one little-endian number, so its last 8 bytes are its top 64 bits. A miner such as XMRig
-  that tests only those 8 bytes against the top 64 bits of a target finds every hash that meets
-  the target, and a few that the full comparison then refuses. The target, the work of §4, the
+  read as one little-endian number, so its last 8 bytes are its top 64 bits. XMRig keeps a hash
+  only when those 8 bytes, as a u64, are strictly below the 64-bit target it is given. A pool that
+  gives it `(target >> 192) + 1` (as 8 bytes, 16 hex characters, little-endian; this cannot
+  overflow, since `POW_LIMIT` is far below `MAX`) therefore sees every hash that meets the target,
+  and a few that the full comparison then refuses (policy, not a rule). The target, the work of §4, the
   retarget of §2 and `POW_LIMIT` are the same in both formats.
 
 - The key depends only on the network and the epoch number, so it is known in advance. A miner

@@ -86,7 +86,7 @@ def test_layout_puts_the_nonce_where_xmrig_writes_it():
 
 def test_work_check_is_moneros_and_xmrig_never_misses_a_block():
     """04 §1: le(hash) <= be(target). XMRig compares only the last 8 hash bytes (little-endian, the top 64 bits)
-    with a 64-bit target; with the top 64 bits of our target it keeps every hash that meets the full target."""
+    with a 64-bit target, strictly; given (target >> 192) + 1 it keeps every hash that meets the full target."""
     rng = random.Random(2)
     for _ in range(20_000):
         h = rng.randbytes(32)
@@ -95,7 +95,8 @@ def test_work_check_is_moneros_and_xmrig_never_misses_a_block():
         assert full == (int.from_bytes(h, "little") <= t)
         top64 = struct.unpack("<Q", h[24:32])[0]
         if full:
-            assert top64 <= t >> 192
+            # XMRig keeps a hash only when top64 < target64 (strict); the pool gives it (t >> 192) + 1
+            assert top64 < (t >> 192) + 1
     h = bytes(31) + b"\x01"
     assert meets_target(h, (1 << 248).to_bytes(32, "big"), 2) and not meets_target(h, (1 << 247).to_bytes(32, "big"), 2)
     assert meets_target(h, (1).to_bytes(32, "big"), 1)

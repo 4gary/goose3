@@ -70,6 +70,8 @@ def template_state(params, state, parent, hdr, body):
     object may have kept from an earlier call: a producer that changed the lists after it took
     the body root gets E_BODY_ROOT, not a state for a body it did not mean. The producer puts
     those same bytes into the block (write them the same way, after the last change)."""
+    if hdr.fmt != params.HEADER_FORMAT:
+        raise ValueError("template_state: the header is not in this network's format (01 §5)")
     validity.check_header(params, hdr.encode(), parent, pow=False)
     fresh = codec.Body(body.split, body.snapshots, body.txs, body.sci_version)
     body = validity.check_body(params, hdr, fresh.encode())

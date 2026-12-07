@@ -76,7 +76,7 @@ Then the parent is looked up.
 
 | # | check | code |
 |---|---|---|
-| 3.1 | `be(pow_hash(header)) <= be(header.target)` (04 §1) | `E_POW` |
+| 3.1 | the work check of 04 §1 for the network's `HEADER_FORMAT`: `be(pow_hash(header)) <= be(header.target)` in format 1, `le(pow_hash(header)) <= be(header.target)` in format 2 | `E_POW` |
 
 Checks 2.x cost almost nothing and come first. Nothing in the body is looked at before the work
 is proven.
