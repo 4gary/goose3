@@ -16,11 +16,11 @@ use sha3::{Digest, Sha3_256};
 
 use goose_rules::bigint::U512;
 use goose_rules::crypto;
-use goose_rules::hash::{address_of, is_reserved, Addr, Hash};
+use goose_rules::hash::{address_of, is_reserved, Addr, Hash, VAULT};
 use goose_rules::params::Params;
 use goose_rules::pow::work_of_target;
 
-use super::poolstore::{BlockInfo, PoolStore, StatsReader};
+use super::poolstore::{BlockInfo, PoolStore, StatsReader, VaultNote};
 use super::rx::Checker;
 use crate::core::Core;
 use crate::net::guard::log;
@@ -152,6 +152,36 @@ pub const STATS_CACHE: u64 = 15;
 /// The most miners `/pool/stats` lists (those with the most shares).
 pub const STATS_MINERS: usize = 200;
 
+/// The tip as the pool last saw it (issue 147): its height, what the vault held and the reward of the next block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeenTip {
+    pub height: u64,
+    pub vault: u64,
+    pub reward: u64,
+}
+
+/// A read-only look at a payout day (spec 03 sections 2.5, 4.1 and 4.9; no rule of the chain is touched). The new tip
+/// (`height`, `vault` now) follows `prev` by one block, on a payout day (`height % day_blocks == 0`): that block gave
+/// the vault its part of the reward `prev.reward` (what is left after the 1% to the dev wallet, the 30% to the goose
+/// pool and the 20% to the miners; the rounding dust of the members' division is ignored, so the figure can be off by
+/// a few base units), and took the set-aside out. Set-aside = what the vault should hold without the payout, less
+/// what it holds. 0 means no payout that day. Any other step (a skipped block, a reorg, a day_blocks of 0) gives none.
+pub fn vault_note(prev: Option<SeenTip>, height: u64, vault: u64, day_blocks: u64, now: u64) -> Option<VaultNote> {
+    let prev = prev?;
+    if day_blocks == 0 || prev.height.checked_add(1) != Some(height) || !height.is_multiple_of(day_blocks) {
+        return None;
+    }
+    let dev = prev.reward / 100;
+    let rest = prev.reward - dev;
+    let gain = rest - rest * 3 / 10 - rest / 5;
+    let set_aside = prev.vault.saturating_add(gain).saturating_sub(vault);
+    Some(VaultNote {
+        height,
+        time: now,
+        set_aside,
+    })
+}
+
 pub struct Status {
     pub members: usize,
     pub shares: usize,
@@ -166,6 +196,8 @@ pub struct Status {
     pub reward: u64,
     /// An estimate of the next block's split: the miners that would be paid and their weights (PP-3, PP-4).
     pub pay: Vec<(Addr, u64)>,
+    /// What the vault set aside at the last payout day the pool saw (none before one).
+    pub vault: Option<VaultNote>,
 }
 
 struct Session {
@@ -258,6 +290,8 @@ pub struct Pool {
     addr_last: HashMap<Addr, u64>,
     /// The split of the newest template: what a block found now pays the miners (empty before the first template).
     last_split: Vec<(Addr, u32)>,
+    seen: Option<SeenTip>,
+    vault_last: Option<VaultNote>,
 }
 
 fn random_bits(n: usize) -> Vec<u8> {
@@ -293,6 +327,7 @@ impl Pool {
         }
         let store = PoolStore::open(data_dir, &params.chain_id(), lim.window)?;
         let (rows, blocks_found) = store.load()?;
+        let vault_last = store.get_vault_last()?;
         let xn = first_extranonce.unwrap_or_else(|| u64::from_le_bytes(random_bits(8).try_into().unwrap()));
         Ok(Pool {
             ctx: signin_context(&params),
@@ -326,6 +361,8 @@ impl Pool {
             reward: 0,
             addr_last: HashMap::new(),
             last_split: Vec::new(),
+            seen: None,
+            vault_last,
             params,
             operator,
             name: name.to_string(),
@@ -610,7 +647,20 @@ impl Pool {
     /// The one template for all sessions: new when the tip changed and at most every TEMPLATE_SECONDS.
     fn refresh(&mut self, core: &mut Core, now: u64) -> Result<(), Fault> {
         let tip = core.tip.clone();
+        let vault = tip.state.balance(&VAULT);
+        if let Some(n) = vault_note(self.seen, tip.height, vault, self.params.day_blocks, now) {
+            self.vault_last = Some(n);
+            if let Err(e) = self.store.put_vault_last(&n) {
+                // a note only: the pool goes on without it
+                log::error(&format!("the pool cannot note the vault's set-aside: {}", e.0));
+            }
+        }
         self.reward = self.reward_of(core);
+        self.seen = Some(SeenTip {
+            height: tip.height,
+            vault,
+            reward: self.reward,
+        });
         if self.tpls.last().is_some_and(|t| t.tip_id != tip.id) {
             self.tpls.clear();
         }
@@ -1054,6 +1104,7 @@ impl Pool {
             window,
             reward: self.reward,
             pay: if with_rates { self.pay_estimate() } else { Vec::new() },
+            vault: self.vault_last,
         }
     }
 
@@ -1076,5 +1127,55 @@ fn signed(s: &Session) -> Hello {
         session: s.id.clone(),
         extranonce: s.xn,
         until: s.until,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(height: u64, vault: u64, reward: u64) -> Option<SeenTip> {
+        Some(SeenTip { height, vault, reward })
+    }
+
+    // reward 1_000_000: dev 10_000, rest 990_000, pool 297_000, miners 198_000, vault gain 495_000
+
+    #[test]
+    fn a_payout_day_with_a_set_aside_notes_what_left_the_vault() {
+        let n = vault_note(seen(119, 2_000_000, 1_000_000), 120, 2_495_000 - 700_000, 120, 77).unwrap();
+        let want = VaultNote {
+            height: 120,
+            time: 77,
+            set_aside: 700_000,
+        };
+        assert_eq!(n, want);
+    }
+
+    #[test]
+    fn a_payout_day_where_the_vault_only_grew_notes_zero() {
+        let n = vault_note(seen(239, 2_000_000, 1_000_000), 240, 2_495_000, 120, 5).unwrap();
+        assert_eq!(n.set_aside, 0);
+        let n = vault_note(seen(239, 2_000_000, 1_000_000), 240, 2_600_000, 120, 5).unwrap();
+        assert_eq!(n.set_aside, 0, "more than expected is no set-aside");
+    }
+
+    #[test]
+    fn a_day_that_is_no_payout_day_notes_nothing() {
+        assert_eq!(vault_note(seen(120, 5, 1_000_000), 121, 400, 120, 1), None);
+        assert_eq!(vault_note(seen(118, 5, 1_000_000), 119, 400, 120, 1), None);
+    }
+
+    #[test]
+    fn a_skipped_block_a_reorg_a_first_look_or_no_day_notes_nothing() {
+        assert_eq!(vault_note(seen(118, 5, 1_000_000), 120, 4, 120, 1), None, "gap");
+        assert_eq!(vault_note(seen(120, 5, 1_000_000), 120, 4, 120, 1), None, "same height");
+        assert_eq!(vault_note(seen(125, 5, 1_000_000), 120, 4, 120, 1), None, "back");
+        assert_eq!(vault_note(None, 120, 4, 120, 1), None, "nothing seen before");
+        assert_eq!(vault_note(seen(119, 5, 1_000_000), 120, 4, 0, 1), None, "day_blocks 0");
+        assert_eq!(
+            vault_note(seen(u64::MAX, 5, 1_000_000), 0, 4, 120, 1),
+            None,
+            "no overflow"
+        );
     }
 }

@@ -784,6 +784,7 @@ fn a_fresh_pool_answers_empty_lists_and_zeros() {
     assert_eq!(p["paid_today"], serde_json::json!({"blocks": 0, "miners": 0}));
     assert_eq!(p["reward"], 0, "no template yet, so no reward is known");
     assert_eq!(p["miners_part"], 0);
+    assert_eq!(p["vault"], serde_json::Value::Null, "no payout day seen yet");
     assert_eq!(v["miners"], serde_json::json!([]));
     // after the pool's first tick it knows the reward of the next block
     e.ended(T0);
@@ -791,6 +792,28 @@ fn a_fresh_pool_answers_empty_lists_and_zeros() {
     let r = e.p.max_supply / e.p.emission_k;
     assert_eq!(v["pool"]["reward"], r);
     assert_eq!(v["pool"]["miners_part"], (r - r / 100) / 5);
+}
+
+#[test]
+fn the_last_vault_note_is_served_and_survives_a_restart() {
+    use goose_node::mine::poolstore::{PoolStore, VaultNote};
+    let mut e = env("hist-vault", lim(), &[]);
+    // a note made by an earlier run, written to the pool's file through a second handle
+    let note = VaultNote {
+        height: 240,
+        time: T0 + 5,
+        set_aside: 4_321,
+    };
+    PoolStore::open(&e.d.join("pool"), &e.p.chain_id(), lim().window)
+        .unwrap()
+        .put_vault_last(&note)
+        .unwrap();
+    e.restart(lim());
+    let v = stats_json(&mut e, T0 + 10);
+    assert_eq!(
+        v["pool"]["vault"],
+        serde_json::json!({"height": 240, "time": T0 + 5, "set_aside": 4_321})
+    );
 }
 
 #[test]
