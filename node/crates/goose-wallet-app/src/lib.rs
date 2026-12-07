@@ -36,13 +36,37 @@ pub fn open_url(url: &str) -> Result<(), String> {
     if !url.starts_with("https://") || url.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
         return Err("not a link the wallet opens".into());
     }
+    // by full path: a program started by bare name is looked for in the wallet's own folder first on Windows
+    let exe = browser_opener().ok_or("this PC has no program the wallet knows to open links with")?;
     #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("rundll32")
+    let r = std::process::Command::new(exe)
         .args(["url.dll,FileProtocolHandler", url])
         .spawn();
-    #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(not(target_os = "windows"))]
+    let r = std::process::Command::new(exe).arg(url).spawn();
     r.map(|_| ()).map_err(|e| format!("cannot open the browser: {e}"))
+}
+
+/// The system's own program that opens a link in the browser, by its full path (None: not found).
+fn browser_opener() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    let c: Vec<std::path::PathBuf> = {
+        let root = std::env::var_os("SystemRoot")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| "C:\\Windows".into());
+        vec![root.join("System32").join("rundll32.exe")]
+    };
+    #[cfg(target_os = "macos")]
+    let c: Vec<std::path::PathBuf> = vec!["/usr/bin/open".into()];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let c: Vec<std::path::PathBuf> = [
+        "/usr/bin/xdg-open",
+        "/bin/xdg-open",
+        "/usr/local/bin/xdg-open",
+        "/run/current-system/sw/bin/xdg-open",
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .collect();
+    c.into_iter().find(|p| p.is_file())
 }

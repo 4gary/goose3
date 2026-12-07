@@ -455,7 +455,7 @@
     if (SEND.quote && SEND.quote.reserved) { const ok = $('#s-res-ok'); if (!ok || !ok.checked) return; args.reserved_ok = true; }
     t.disabled = true; if (lab) lab.textContent = 'Signing…';
     try { const r = await call('wallet.send', args); if (r.id) S.pend.add(r.id);
-      sheetBody(`<svg class="done" viewBox="0 0 84 84" aria-hidden="true"><circle class="d-sh" cx="46" cy="46" r="36"/><circle class="d-fc" cx="42" cy="42" r="36"/><path d="M27 43l10.5 10.5L58 31"/></svg><h2 class="center sent">Sent</h2><p class="center donetxt"><b>${esc(fmt(r.amount_goose || SEND.amt, 0, 8))} GOOSE</b> is ${esc(r.status || 'on its way')}. It lands in the next block. The goose honks when it does, and Activity shows the block.</p><div class="btns" style="justify-content:center"><button class="btn go big" data-act="close" data-focus>Done</button></div>${dots(3)}`);
+      sheetBody(`<svg class="done" viewBox="0 0 84 84" aria-hidden="true"><circle class="d-sh" cx="46" cy="46" r="36"/><circle class="d-fc" cx="42" cy="42" r="36"/><path d="M27 43l10.5 10.5L58 31"/></svg><h2 class="center sent">Sent</h2><p class="center donetxt"><b>${esc(fmt(r.amount_goose || SEND.amt, 0, 8))} GOOSE</b> is ${esc(r.status || 'on its way')}. It lands in the next block. The goose honks when it does, and Activity shows the block.</p>${warnUL(r.warnings)}<div class="btns" style="justify-content:center"><button class="btn go big" data-act="close" data-focus>Done</button></div>${dots(3)}`);
       const d = $('.sheet [data-focus]'); if (d) d.focus();
       pullWallet(); }
     catch (e) { const m = $('#s-err'); if (m) m.textContent = e.message; if (t.isConnected) { t.disabled = false; if (lab) lab.textContent = 'Hold to send'; } }
@@ -624,6 +624,11 @@
     else { const v = $('#pa-in').value.trim() || PA.last || ''; if (!v) { t.checked = true; PA.bad = true; PA.msg = 'Type a goose pool address first.'; mineAddr(); return; } paSet(v, () => 'Saved. Mining uses this goose pool.'); } };
   IN['pa-in'] = () => { PA.dirty = true; PA.msg = ''; PA.bad = false; };
   ACT['pa-copy'] = t => { const u = S.settings && S.settings.pool_url; if (u) copyText(u, t); };
+  // GOOSE text of a whole number of base units from the pool (cut at 4 decimals, never rounded up)
+  const nextGoose = b => fmt(fromBase(BigInt(Number.isFinite(Number(b)) ? Math.max(0, Math.floor(Number(b))) : 0)), 2, 4);
+  // what this wallet would get of the next pool block now (its `cut` of what all miners get), as GOOSE text; null when
+  // the pool does not say or this wallet is not in the pay window
+  const nextCut = p => { const me = p && Array.isArray(p.list) ? p.list.find(r => r.you) : null; return me && typeof me.cut === 'number' && typeof p.miners_part === 'number' ? nextGoose(me.cut * p.miners_part) : null; };
   function minePool() {
     const p = S.pstats, m = S.mining, me = p && Array.isArray(p.list) ? p.list.find(r => r.you) : null, box = $('#mPool'); if (!box) return;
     const pct = f => Math.round(Math.min(1, Math.max(0, Number(f) || 0)) * 100) + '%';
@@ -634,7 +639,7 @@
       : st('Miners now', num(p.miners), `${num(p.miners_all_time)} ever`) + st('Pool speed', `${esc(hv)} <small>${hu}</small>`, S.pErr ? 'its last numbers' : 'all miners together')
       + st('Pay window', num(p.window_shares), 'newest shares') + st('Pool blocks', num(p.blocks.day), `today · ${num(p.blocks.all)} all time`)
       + st('Your shares today', me ? num(me.shares.day) : '0', me && p.shares.day ? (me.shares.day / p.shares.day * 100).toFixed(1) + '% of the pool\'s' : 'none today')
-      + st('Your uptime', me ? pct(me.uptime.day) : '–', me ? pct(me.uptime.week) + ' over 7 days' : 'today') + st('Next pool block pays you', '<span class="soon">COMING</span>', 'the pool does not say yet');
+      + st('Your uptime', me ? pct(me.uptime.day) : '–', me ? pct(me.uptime.week) + ' over 7 days' : 'today') + st('Next pool block pays you', nextCut(p) != null ? nextCut(p) : '–', 'GOOSE, your part of a block');
     if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
     put('p-day', g4(minedSince(dayStart()))); put('p-week', g4(minedSince(dayStart(6)))); put('p-all', g4(minedSince(0)));
     ['p-day', 'p-week', 'p-all'].forEach(k => put(k + '-d', 'GOOSE'));
@@ -694,7 +699,7 @@
   };
 
   /* ================= POOL: the whole goose pool, mining and science side by side (pool.js) ================= */
-  const PX = { S, call, esc, num, shortA, ago, hashParts, head, every, onLeave, openSheet, pullScience, $, RM };
+  const PX = { S, call, esc, num, shortA, ago, hashParts, head, every, onLeave, openSheet, pullScience, $, RM, goose: nextGoose, cut: nextCut };
   V.pool = () => GOOSE_POOL.view(PX);
   WIRE.pool = () => GOOSE_POOL.wire(PX);
   ACT['pool-miner'] = t => GOOSE_POOL.minerSheet(t);

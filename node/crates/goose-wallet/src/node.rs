@@ -58,9 +58,9 @@ impl NodeClient {
         )
         .map_err(|e| format!("the node did not answer: {e}"))?;
         if st != 200 {
-            let w = obj.get("error").and_then(Value::as_str).unwrap_or("?");
-            let d = obj.get("detail").and_then(Value::as_str).unwrap_or("");
-            return Err(format!("the node refused: {w} {d}"));
+            // only the node's short code is passed on (letters, digits, "_"; 32 at most), never its free text:
+            // what a node or pool writes must not show on the wallet's screens in the wallet's voice
+            return Err(format!("the node refused: {}", refusal_code(obj.get("error"))));
         }
         Ok(obj)
     }
@@ -112,5 +112,38 @@ impl NodeClient {
 
     pub fn post_tx(&self, tx: &[u8]) -> Result<Map<String, Value>, String> {
         self.call("POST", "/api/tx", Some(&json!({"tx": goose_rules::codec::to_hex(tx)})))
+    }
+}
+
+/// A node's error code as the wallet passes it on: letters, digits and "_" only, 32 at most ("?" for none).
+pub fn refusal_code(v: Option<&Value>) -> String {
+    let c: String = v
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(32)
+        .collect();
+    if c.is_empty() {
+        "?".into()
+    } else {
+        c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_short_code_of_a_refusal_is_passed_on() {
+        assert_eq!(refusal_code(Some(&json!("E_TX_NONCE"))), "E_TX_NONCE");
+        assert_eq!(
+            refusal_code(Some(&json!("not found <b>go to evil.example</b>\nnow"))),
+            "notfoundbgotoevilexamplebnow"
+        );
+        assert_eq!(refusal_code(Some(&json!("x".repeat(500)))).len(), 32);
+        assert_eq!(refusal_code(Some(&json!(7))), "?");
+        assert_eq!(refusal_code(None), "?");
     }
 }
