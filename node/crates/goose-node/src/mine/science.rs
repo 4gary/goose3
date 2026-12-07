@@ -11,11 +11,12 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
-use super::team::gunzip;
-pub use super::team::{Source, KEEP, MAX_XML, RETRY, TEAM};
+use super::team::{gunzip, Source, KEEP, MAX_XML, RETRY, TEAM};
 
-/// The host file is bigger than the others: about 1 MB packed for four thousand hosts.
+/// The most a packed file may be (both the user and the host file): about 1 MB for four thousand hosts.
 pub const MAX_PACKED: usize = 4 << 20;
+/// The most team hosts counted; the rest of the file is not read.
+const MAX_HOSTS: usize = 200_000;
 /// The most workers an answer lists, and the longest card name kept.
 const SHOWN: usize = 100;
 const GPU_LEN: usize = 48;
@@ -26,11 +27,10 @@ const HALF_LIFE: f64 = 7.0 * 86_400.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Worker {
-    pub id: u64,
-    pub user: u64,
     pub gpu: Option<String>,
     pub credit: u64,
     pub credit_hour: f64,
+    /// The last contact, rounded down to the start of its UTC day.
     pub last_seen: Option<u64>,
 }
 
@@ -100,49 +100,61 @@ fn team_users(xml: &[u8], team: u64) -> Option<std::collections::HashSet<u64>> {
     seen.then_some(ours)
 }
 
-/// All the team's workers (hosts whose user is on the team), fastest first, and the file's read at `now`.
-/// None when either file holds no entry that reads (damaged or not the export).
-pub fn workers(user_xml: &[u8], host_xml: &[u8], team: u64, now: u64) -> Option<Vec<Worker>> {
-    let users = team_users(user_xml, team)?;
+/// The fastest 100 workers (hosts whose user is in `users`), fastest first, and how many team hosts there
+/// are (at most 200,000 are counted), read at `now`. No user or host id is kept. None when the host file
+/// holds no entry that reads (damaged or not the export).
+fn top_workers(users: &std::collections::HashSet<u64>, host_xml: &[u8], now: u64) -> Option<(Vec<Worker>, usize)> {
     let text = String::from_utf8_lossy(host_xml);
-    let (mut seen, mut out) = (false, Vec::new());
+    let (mut seen, mut count, mut out) = (false, 0usize, Vec::new());
+    let order = |a: &Worker, b: &Worker| b.credit_hour.total_cmp(&a.credit_hour).then(b.credit.cmp(&a.credit));
     for part in text.split("<host>").skip(1) {
         let part = part.split("</host>").next().unwrap_or("");
-        let (Some(id), Some(user)) = (whole(part, "id"), whole(part, "userid")) else {
+        let (Some(_), Some(user)) = (whole(part, "id"), whole(part, "userid")) else {
             continue;
         };
         seen = true;
         if !users.contains(&user) {
             continue;
         }
+        count += 1;
         let at = num(part, "expavg_time").unwrap_or(0.0);
         out.push(Worker {
-            id,
-            user,
             gpu: gpu(part),
             credit: num(part, "total_credit").unwrap_or(0.0) as u64,
             credit_hour: per_hour(num(part, "expavg_credit").unwrap_or(0.0), at, now),
-            last_seen: whole(part, "rpc_time"),
+            last_seen: num(part, "rpc_time").map(|t| t as u64 / 86_400 * 86_400),
         });
+        if out.len() >= 4 * SHOWN {
+            out.select_nth_unstable_by(SHOWN - 1, order);
+            out.truncate(SHOWN);
+        }
+        if count >= MAX_HOSTS {
+            break;
+        }
     }
     if !seen {
         return None;
     }
-    out.sort_by(|a, b| b.credit_hour.total_cmp(&a.credit_hour).then(a.id.cmp(&b.id)));
-    Some(out)
+    out.sort_by(order);
+    out.truncate(SHOWN);
+    Some((out, count))
 }
 
-/// The listed part of the answer: at most 100 workers and how many there are.
-fn shown(all: &[Worker]) -> (Vec<Value>, usize) {
-    let list = all
-        .iter()
+/// `top_workers` for the two files' bytes (the user file is read only for the ids of the team's users).
+#[cfg(test)]
+pub fn workers(user_xml: &[u8], host_xml: &[u8], team: u64, now: u64) -> Option<(Vec<Worker>, usize)> {
+    top_workers(&team_users(user_xml, team)?, host_xml, now)
+}
+
+/// The listed part of the answer, as JSON.
+fn shown(all: &[Worker]) -> Vec<Value> {
+    all.iter()
         .take(SHOWN)
         .map(|w| {
-            json!({"id": w.id, "user": w.user, "gpu": w.gpu, "credit": w.credit,
+            json!({"gpu": w.gpu, "credit": w.credit,
                 "credit_hour": (w.credit_hour * 10.0).round() / 10.0, "last_seen": w.last_seen})
         })
-        .collect();
-    (list, all.len())
+        .collect()
 }
 
 #[derive(Default)]
@@ -151,7 +163,7 @@ struct Inner {
     tried: Option<u64>,
     good: bool,
     busy: bool,
-    last: Option<(u64, Vec<Value>, usize)>, // time of the read, the listed workers, all of them
+    last: Option<(u64, Vec<Value>, usize)>, // time of the read, the listed workers, the team's hosts
 }
 
 /// The pool's knowledge of the team's workers. Off (always "not ready", nothing fetched) until `watch`.
@@ -183,35 +195,35 @@ impl ScienceStats {
     }
 
     /// The end of a read: a good one replaces the answer, a failed one keeps the last.
-    pub fn done(&self, now: u64, got: Option<Vec<Worker>>) {
+    pub fn done(&self, now: u64, got: Option<(Vec<Worker>, usize)>) {
         let mut g = self.lock();
         (g.busy, g.good) = (false, got.is_some());
-        if let Some(all) = got {
-            let (list, n) = shown(&all);
-            g.last = Some((now, list, n));
+        if let Some((top, n)) = got {
+            g.last = Some((now, shown(&top), n));
         }
     }
 
     /// The answer of `GET /pool/science`.
-    pub fn answer(&self) -> Value {
+    pub fn answer(&self, now: u64) -> Value {
         match &self.lock().last {
             None => json!({"ok": true, "team": TEAM, "ready": false}),
             Some((t, list, n)) => {
-                json!({"ok": true, "team": TEAM, "ready": true, "updated": t, "workers": list, "count": n})
+                json!({"ok": true, "team": TEAM, "ready": true, "time": now, "updated": t, "workers": list, "count": n})
             }
         }
     }
 }
 
 /// One read of the two statistics files. None for any failure (logged in words).
-pub fn read(source: &Source, now: u64, lim: &crate::net::limits::NetLimits) -> Option<Vec<Worker>> {
+pub fn read(source: &Source, now: u64, lim: &crate::net::limits::NetLimits) -> Option<(Vec<Worker>, usize)> {
     let (scheme, host, port) = source;
-    let get = |path: &str, max: usize| match crate::net::client::fetch_bytes(scheme, host, *port, path, max, lim) {
+    let get = |path: &str| match crate::net::client::fetch_bytes(scheme, host, *port, path, MAX_PACKED, lim) {
         Ok((200, body, _)) => gunzip(&body, MAX_XML),
         _ => None,
     };
-    let got = get("/stats/user.gz", super::team::MAX_PACKED)
-        .and_then(|u| get("/stats/host.gz", MAX_PACKED).and_then(|h| workers(&u, &h, TEAM, now)));
+    // only the set of team user ids is kept; the user file is dropped before the host file is fetched
+    let users = get("/stats/user.gz").and_then(|u| team_users(&u, TEAM));
+    let got = users.and_then(|u| get("/stats/host.gz").and_then(|h| top_workers(&u, &h, now)));
     if got.is_none() {
         crate::net::guard::log::warn("the science statistics could not be read; the pool keeps what it has");
     }
@@ -239,7 +251,7 @@ mod tests {
     }
 
     fn misc(model: &str) -> String {
-        format!("<misc><![CDATA[{{\"gpus\":[{{\"model\":\"{model}\"}},{{\"model\":\"second\"}}]}}]]></misc><rpc_time>1999999000</rpc_time>")
+        format!("<misc><![CDATA[{{\"gpus\":[{{\"model\":\"{model}\"}},{{\"model\":\"second\"}}]}}]]></misc><rpc_time>1999999000.5</rpc_time>")
     }
 
     #[test]
@@ -252,12 +264,11 @@ mod tests {
             host(13, 4, "7", "48", NOW, ""),
             host(14, 9, "5", "999", NOW, "")
         );
-        let w = workers(&users(), h.as_bytes(), TEAM, NOW).unwrap();
-        let ids: Vec<_> = w.iter().map(|w| (w.id, w.user)).collect();
-        assert_eq!(ids, [(10, 1), (13, 4)]);
+        let (w, n) = workers(&users(), h.as_bytes(), TEAM, NOW).unwrap();
+        assert_eq!((w.len(), n), (2, 2));
         assert_eq!((w[0].credit, w[0].credit_hour), (1234, 10.0));
         assert_eq!(w[0].gpu.as_deref(), Some("GeForce RTX 2080 Ti"));
-        assert_eq!(w[0].last_seen, Some(1_999_999_000));
+        assert_eq!(w[0].last_seen, Some(1_999_987_200), "rounded down to the UTC day");
         // missing rpc_time and missing misc are null
         assert_eq!((w[1].last_seen, w[1].gpu.clone(), w[1].credit_hour), (None, None, 2.0));
     }
@@ -276,7 +287,7 @@ mod tests {
         assert_eq!(per_hour(-5.0, NOW as f64, NOW), 0.0);
         assert_eq!(per_hour(f64::NAN, NOW as f64, NOW), 0.0);
         let h = host(1, 1, "1", "240", NOW - 7 * 86_400, "");
-        let w = workers(&users(), format!("<hosts>{h}</hosts>").as_bytes(), TEAM, NOW).unwrap();
+        let (w, _) = workers(&users(), format!("<hosts>{h}</hosts>").as_bytes(), TEAM, NOW).unwrap();
         assert_eq!(w[0].credit_hour, 5.0);
     }
 
@@ -288,28 +299,35 @@ mod tests {
         }
         h += "</hosts>";
         let w = workers(&users(), h.as_bytes(), TEAM, NOW).unwrap();
-        assert!(w.windows(2).all(|p| p[0].credit_hour >= p[1].credit_hour));
-        assert_eq!((w.len(), w[0].credit_hour), (150, 50.0));
+        assert!(w.0.windows(2).all(|p| p[0].credit_hour >= p[1].credit_hour));
+        assert_eq!((w.0.len(), w.1, w.0[0].credit_hour), (100, 150, 50.0));
         let s = ScienceStats::default();
-        assert_eq!(s.answer(), json!({"ok": true, "team": 79, "ready": false}));
+        assert_eq!(s.answer(7), json!({"ok": true, "team": 79, "ready": false}));
         assert_eq!(s.due(5), None, "off until watched");
         s.watch(("http".into(), "127.0.0.1".into(), 9));
         assert!(s.due(100).is_some() && s.due(101).is_none(), "one read at a time");
         s.done(102, None);
-        assert_eq!(s.answer()["ready"], json!(false));
+        assert_eq!(s.answer(7)["ready"], json!(false));
         assert!(s.due(100 + RETRY - 1).is_none() && s.due(100 + RETRY).is_some());
         s.done(1000, Some(w));
-        let a = s.answer();
+        let a = s.answer(7);
         assert_eq!(
             (a["ready"].clone(), a["updated"].clone(), a["count"].clone()),
             (json!(true), json!(1000), json!(150))
         );
         assert_eq!(a["workers"].as_array().unwrap().len(), 100);
         assert_eq!(a["workers"][0]["credit_hour"], json!(50.0));
+        assert_eq!(a["time"], json!(7));
+        assert_eq!(
+            a["workers"][0].as_object().unwrap().len(),
+            4,
+            "no id and no user is served"
+        );
+        assert!(a["workers"][0].get("id").is_none() && a["workers"][0].get("user").is_none());
         // a failed read keeps what the pool has
         assert!(s.due(1000 + KEEP).is_some());
         s.done(5000, None);
-        assert_eq!(s.answer()["count"], json!(150));
+        assert_eq!(s.answer(7)["count"], json!(150));
     }
 
     #[test]
@@ -347,7 +365,7 @@ mod tests {
         assert_eq!(workers(&users(), &[0xff, 0xfe, b'<', b'h'], TEAM, NOW), None);
         // an entry that does not read is skipped; a team nobody is on is an empty list, not a failure
         let part = format!("<hosts><host><id>5</id></host>{}", host(2, 1, "1", "x", NOW, ""));
-        assert_eq!(workers(&users(), part.as_bytes(), TEAM, NOW).unwrap().len(), 1);
-        assert_eq!(workers(&users(), h.as_bytes(), 1234, NOW), Some(vec![]));
+        assert_eq!(workers(&users(), part.as_bytes(), TEAM, NOW).unwrap().1, 1);
+        assert_eq!(workers(&users(), h.as_bytes(), 1234, NOW), Some((vec![], 0)));
     }
 }

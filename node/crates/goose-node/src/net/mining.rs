@@ -728,7 +728,7 @@ pub fn pool_science(n: &Arc<Node>) -> (u16, Value) {
             n.science.done(now, None);
         }
     }
-    (200, n.science.answer())
+    (200, n.science.answer(now))
 }
 
 pub fn pool_hello(n: &Arc<Node>, a: &Map<String, Value>, peer: &str) -> W<(u16, Value)> {
