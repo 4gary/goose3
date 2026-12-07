@@ -321,7 +321,8 @@ PARAMS_HASH = H("params",
 ```
 
 `HEADER_FORMAT` is appended only when it is 2, so the hash of every format-1 network is the one it
-had before the parameter existed (g, 2026-12-07).
+had before the parameter existed (g, 2026-12-07). In a hash that also carries the `SCI_PROJECTS` rows (08a §2),
+the `HEADER_FORMAT` byte comes before them, and the rows stay at the very end.
 
 These are the launch values, 27 numbers and five further items (`MAX_BLACKLIST` and `MAX_NOTE` went with the blacklist, and `DEV_ADDR` came, on 2026-12-02). `GENESIS_HEIGHT` and
 `GENESIS_TIME` are not in this hash because the first block carries them in its own fields, and

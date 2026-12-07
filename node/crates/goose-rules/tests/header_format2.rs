@@ -167,3 +167,17 @@ fn header_format_is_hashed_only_when_it_is_2_and_is_checked() {
     assert!(v.set("HEADER_FORMAT", 2));
     assert_eq!(v.get("HEADER_FORMAT"), Some(2));
 }
+
+#[test]
+fn goosecoin_3_xmrig_takes_no_start_option_that_changes_a_value() {
+    use goose_rules::pinned::{check_built_in, Deliberate};
+    let p = Params::new(Values::network("goosecoin-3-xmrig").unwrap()).unwrap();
+    check_built_in(&p, Deliberate::default()).unwrap();
+    for d in [
+        Deliberate { params: true, ..Deliberate::default() },
+        Deliberate { genesis_time: true, ..Deliberate::default() },
+        Deliberate { first_state: true, ..Deliberate::default() },
+    ] {
+        assert!(check_built_in(&p, d).is_err(), "{d:?}");
+    }
+}

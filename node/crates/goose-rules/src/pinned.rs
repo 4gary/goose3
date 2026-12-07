@@ -140,9 +140,10 @@ fn differs(net: &str, what: &str, got: &str, pinned: &str, whose: &str) -> Param
     ))
 }
 
-/// goosecoin-3 starts only with its built-in values: no test parameter, first time or first state.
+/// goosecoin-3 and goosecoin-3-xmrig (06 §1: "no state file and no start option that changes a value")
+/// start only with their built-in values: no test parameter, first time or first state.
 fn launch_takes_no_change(net: &str, deliberate: Deliberate) -> Result<(), ParamError> {
-    if net == "goosecoin-3" && deliberate != Deliberate::default() {
+    if (net == "goosecoin-3" || net == "goosecoin-3-xmrig") && deliberate != Deliberate::default() {
         return Err(ParamError(format!(
             "{net} starts only with its built-in values: a test parameter, a first time or a first \
              state changed on purpose is refused on it"
@@ -162,7 +163,7 @@ pub fn check_built_in(p: &Params, deliberate: Deliberate) -> Result<(), ParamErr
 
 /// The comparison of [`check_built_in`], with the built-in values and their pinned constants given.
 ///
-/// 1. goosecoin-3 takes no change made on purpose.
+/// 1. goosecoin-3 and goosecoin-3-xmrig take no change made on purpose.
 /// 2. `built_in` is rebuilt into a first block and all three constants must equal `pin`, whatever was
 ///    changed on purpose.
 /// 3. The first block of `p`, the parameters this start really runs with, is rebuilt and each constant
