@@ -635,6 +635,11 @@ fn pool_team(n: &Arc<Node>, req: &Request) -> Ans {
     Ok(mining::pool_team(n))
 }
 
+fn pool_science(n: &Arc<Node>, req: &Request) -> Ans {
+    no_args(req)?;
+    Ok(mining::pool_science(n))
+}
+
 fn pool_work(n: &Arc<Node>, req: &Request) -> Ans {
     let a = q(req, &["session"])?;
     let s = mining::session_text(&Value::String(a["session"].clone()), "session", 64)?;
@@ -724,6 +729,12 @@ pub fn all(l: &NetLimits) -> Vec<Route> {
         {
             // where Kessler@Home team 79 stands: read by wallets and web pages, so that none asks Kessler itself
             let mut x = pool(r("GET", "/pool/team", pool_team, 0));
+            x.cors = true;
+            x
+        },
+        {
+            // how fast each worker of the team does science (read from the same public statistics)
+            let mut x = pool(r("GET", "/pool/science", pool_science, 0));
             x.cors = true;
             x
         },
