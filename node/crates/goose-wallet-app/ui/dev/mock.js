@@ -242,6 +242,13 @@
     'app.touch': () => ({}),   // the real wallet counts the idle lock from here; the mock never locks by itself
     'wallet.words': a => { need('open'); if (st.protected && a.password !== st.password) throw err('That is not the password. The words stay hidden.');
       return { words: (st.words || WORDS.slice(0, 24)).join(' '), passphrase: st.passphrase, warnings: ['Anyone who sees these words can spend your GOOSE.'] }; },
+    'wallet.recover': a => { need('locked'); const w = String(a.words || '').trim().toLowerCase().split(/\s+/);
+      if (w.length !== 24) throw err(`24 words are needed, not ${w.length}`); if (st.words && w.join(' ') !== st.words.join(' ')) throw err('these words open a different wallet, not the one on this PC: nothing changed');
+      if (st.passphrase && !a.passphrase) throw err('this wallet has a passphrase: type it with the words');
+      if (!st.passphrase && a.passphrase) throw err('this wallet has no passphrase: leave it empty');
+      const pw = secret(a.password, 'password'); st.wallet = 'open'; st.protected = pw != null; st.password = pw; return { address: st.address, warnings: [] }; },
+    'wallet.password': a => { need('open'); if (st.protected && a.password !== st.password) throw err('wrong password, or the key file was changed');
+      const n = secret(a.new_password, 'new password'); if (n == null) throw err('choose a new password'); st.protected = true; st.password = n; return { protected: true }; },
     'wallet.balance': () => { need('open'); return balance(); },
     'wallet.check_address': a => checked(a.to),
     'wallet.quote': a => { need('open'); return quote(a.to, a.amount, a.fee); },
@@ -266,6 +273,10 @@
       return { time: now(), hashrate: 312400, miners: list.length, sessions: list.length + 2, miners_all_time: 58, window_shares: 437, blocks_found: 7400 + st.height, shares: { day: 18240, week: 96512, all: 141880 }, blocks: { day, week: 5120 + day, all: 7400 + st.height }, list, ...(q.get('pool') === 'old' ? {} : poolMore()) }; },
     'pool.team': () => { if (q.get('team') === '0') return { ready: false }; const day = Math.floor(now() / 86400), rk = [58, 55, 51, 49, 44, 41, 37], history = rk.map((rank, i) => ({ day: day - 6 + i, rank, teams: 80, credit: 11504327 - (6 - i) * 900000 })).slice(q.get('team') === '1' ? -1 : 0);
       return { ready: true, team: 79, rank: 37, rank_recent: 28, teams: 80, credit: 11504327, recent_credit: 910075, gap_ahead: 1231711, created: 1795981784, updated: now() - 1260, first: history[0], history }; },
+    // the GPUs on team 79, in the shape of pool.science (sorted by credit an hour). &gpus=0: the pool has not read them yet
+    'pool.science': () => { const gq = q.get('gpus'); if (gq === '0') return { ready: false }; if (gq === 'missing') return { ready: false, missing: true }; if (gq === 'none') return { ok: true, team: 79, ready: true, time: now(), updated: now(), count: 0, workers: [] }; if (gq === 'err') throw err('the goose pool did not answer'); const d0 = Math.floor(now() / 86400) * 86400,
+        w = [['NVIDIA GeForce RTX 4090', 1284000.4, 41200000, 0], ['NVIDIA GeForce RTX 4070 Ti SUPER', 912300, 18800000, 0], ['AMD Radeon RX 7900 XTX', 640250.7, 9210000, 1], ['NVIDIA GeForce RTX 3060', 218400, 12400000, 0], ['NVIDIA GeForce GTX 1660 SUPER', 96.4, 3120000, 3], [null, 41.9, 880000, null], ['Intel Arc A770', 12.3, 140000, 6]].map(([gpu, h, credit, d]) => ({ gpu, credit: Math.round(credit), credit_hour: h, last_seen: d == null ? null : d0 - d * 86400 }));
+      return { ok: true, team: 79, ready: true, time: now(), updated: now() - 1260, count: 143, workers: w }; },
     'mining.set': a => { if (typeof a.on !== 'boolean') throw err('mining.set needs on: true or false.'); st.mining.on = a.on; if (a.threads != null) st.mining.threads = Math.max(1, Math.min(st.mining.max_threads, a.threads | 0)); return mining(); },
     'chain.status': () => ({ height: st.height, synced: !syncing(), peers: mini() ? null : syncing() ? 3 : 8, source: mini() ? POOL_URL : 'your node', block_seconds: 30, tip_time: st.tip }),
     // the Explorer's reads: made-up blocks, the same shapes as the real wallet (UI-CONTRACT.md "The chain")

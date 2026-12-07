@@ -185,11 +185,12 @@ fn mini_and_full_wallets_mine_and_send() {
     let me = ps["list"].as_array().unwrap().iter().find(|m| m["you"] == json!(true)).expect("this wallet is listed");
     assert_eq!(me["address"], made["address"], "{ps}");
     assert!(me["shares"]["day"].as_u64().unwrap() >= 1, "{ps}");
-    // this pool sends no history, luck or payout numbers (an older pool): they come through empty, never as errors
-    assert!(ps["reward"].is_null() && ps["miners_part"].is_null() && ps["luck_24h"].is_null() && ps["paid_today"].is_null(), "{ps}");
-    assert_eq!((ps["hours"].clone(), ps["recent_blocks"].clone(), me["cut"].clone()), (json!([]), json!([]), json!(null)), "{ps}");
+    // the pool now sends its history, luck and payout numbers (hours, recent blocks, this wallet's cut)
+    assert!(ps["reward"].is_number() && ps["hours"].is_array() && ps["recent_blocks"].is_array() && me["cut"].is_number(), "{ps}");
     // a pool that has not read where team 79 stands (a test chain's pool never asks) says so
     assert_eq!(ok(mini.call("pool.team", &json!({}))), json!({"ok": true, "ready": false}));
+    // and the same for the GPUs of team 79: a pool without the call (or one that has not read it) says not ready
+    assert_eq!(ok(mini.call("pool.science", &json!({})))["ready"], json!(false));
 
     // the Kessler link: the signed request goes to the fetcher, which says the code is not seen yet
     let st = ok(mini.call("science.link", &json!({"user_id": 4242})));
