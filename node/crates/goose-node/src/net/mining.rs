@@ -127,10 +127,11 @@ impl Node {
     }
 
     /// INTERFACE §2 `ready` as the mining part reads it: the core is ready (not catching up, no
-    /// version alarm: 07 §2, §5) AND a peer of this chain has answered within SILENCE_SECONDS, or
-    /// the node runs alone. Core thread.
+    /// version alarm: 07 §2, §5) AND the node is in step (`in_step`: a peer of this chain has
+    /// answered within SILENCE_SECONDS and none states a chain well ahead of ours), or the node runs
+    /// alone. Core thread.
     pub fn ready_to_build(&self, core: &Core) -> bool {
-        self.heard_recently() && core.ready()
+        self.in_step() && core.ready()
     }
 
     /// Core thread, after the core's tick: the pool's tick and mining alone.
@@ -153,7 +154,7 @@ impl Node {
                     }
                 }
             }
-            let ready = heard && core.ready();
+            let ready = self.in_step() && core.ready();
             let on = g.on;
             let res = match g.solo.as_mut() {
                 Some(solo) if on => solo.tick(core, now, ready)?,

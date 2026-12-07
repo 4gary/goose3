@@ -26,6 +26,10 @@ use super::server::Server;
 use super::sync::Sync;
 use super::wire::Refused;
 
+/// How many blocks a peer's stated chain may be ahead of ours before the node calls itself behind (a block
+/// just found elsewhere reaches us within a poll; that is not catching up).
+pub const BEHIND_BLOCKS: u64 = 3;
+
 /// With no answer at all since the start, `no_peers` is raised after this long (or the silence limit if shorter).
 pub const FIRST_CONTACT_SECONDS: f64 = 30.0;
 
@@ -532,6 +536,25 @@ impl Node {
         }
         let h = *self.heard.lock().unwrap();
         h.is_some_and(|h| self.clock.mono() - h <= self.lim.silence_seconds)
+    }
+
+    /// 07 §2 "catching up", as a node that was not given a minimum work or checkpoints sees it: an asked
+    /// peer that answered lately states a chain with more work than ours and at least BEHIND_BLOCKS
+    /// blocks more height. A peer that stated more work and gave no headers for it does not count. Not
+    /// for --alone.
+    pub fn behind_peers(&self) -> bool {
+        if self.alone {
+            return false;
+        }
+        let Some((height, work)) = self.peers.best_claim(self.lim.silence_seconds) else { return false };
+        let tip = self.tip();
+        work > tip.work && height >= tip.height.saturating_add(BEHIND_BLOCKS)
+    }
+
+    /// A peer has answered lately AND the node holds (nearly) the best chain its peers state: the
+    /// word "synced" and the gate for building blocks. `ready_now` (INTERFACE §2) stays as it was.
+    pub fn in_step(&self) -> bool {
+        self.heard_recently() && !self.behind_peers()
     }
 
     /// No answer from a peer for SILENCE_SECONDS (also since the start). Not for --alone.

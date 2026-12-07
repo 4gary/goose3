@@ -308,7 +308,13 @@ fn gone(n: &Arc<Node>, url: &str) {
     if let Some(s) = &n.sync {
         s.forget(url);
     }
-    let was = n.peers.with(url, |p| std::mem::replace(&mut p.connected, false)).unwrap_or(true);
+    let was = n
+        .peers
+        .with(url, |p| {
+            p.claim = None;
+            std::mem::replace(&mut p.connected, false)
+        })
+        .unwrap_or(true);
     if was {
         let peer = Some(url.to_string());
         let _ = job(n, Class::Control, move |c| {
@@ -461,8 +467,12 @@ fn poll(n: &Arc<Node>, url: &str) -> S<()> {
         gone(n, url);
         return Ok(());
     }
+    // the claim first: a reader that sees `heard` must also see how far ahead the peer says it is
+    n.peers.with(url, |p| {
+        p.info = Some((height.to_string(), work.to_decimal(), crate::hex(&tip_id)));
+        p.claim = Some((height, work));
+    });
     n.heard();
-    n.peers.with(url, |p| p.info = Some((height.to_string(), work.to_decimal(), crate::hex(&tip_id))));
     let now = n.clock.now();
     let connected = n.peers.with(url, |p| p.connected).unwrap_or(false);
     if !connected {
@@ -590,7 +600,6 @@ fn catch_up(n: &Arc<Node>, url: &str) -> S<()> {
             penalise(n, url, 20);
             return Ok(());
         }
-        n.peers.with(url, |p| p.empty = 0);
         let now = n.clock.now();
         let peer = Some(url.to_string());
         let res = match n.offer_headers(&peer, hbs.clone(), now, 30.0, None, &|| s.stopping()) {
@@ -598,6 +607,24 @@ fn catch_up(n: &Arc<Node>, url: &str) -> S<()> {
             Err(_) => return Err(Stop::Skip),
         };
         after_peer(n, url, &res, "headers", &[], true);
+        // Issue 209: a peer's stated work holds this node back (`in_step`) only while the peer backs it. New
+        // headers back it. Headers the node already holds back it only while bodies are still to come.
+        if res.status == "accepted" {
+            n.peers.with(url, |p| p.empty = 0);
+        } else if res.status == "known" {
+            // bodies are still to come for headers THIS peer gave: the work it states is real, not a claim
+            let (params, batch, who) = (n.params.clone(), hbs.clone(), peer.clone());
+            let pending = job(n, Class::Reads, move |c| {
+                Ok(batch.iter().any(|h| {
+                    c.missing.get(&goose_rules::codec::block_id(&params, h)).is_some_and(|m| m.from.contains_key(&who))
+                }))
+            })?;
+            if !pending {
+                n.peers.with(url, |p| p.empty += 1);
+                return Ok(());
+            }
+            n.peers.with(url, |p| p.empty = 0);
+        }
         if !matches!(res.status, "accepted" | "known") {
             // `dropped`: what of the branch is in this batch has no more work than the tip. If the
             // batch was full and began with headers the node holds, the branch starts later: ask once
@@ -608,6 +635,8 @@ fn catch_up(n: &Arc<Node>, url: &str) -> S<()> {
                 frm += known;
                 continue;
             }
+            // headers that carry no more work than the tip back no claim of more
+            n.peers.with(url, |p| p.empty += 1);
             return Ok(());
         }
         bodies(n, url)?;

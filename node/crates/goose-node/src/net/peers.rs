@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use indexmap::IndexMap;
+use goose_rules::bigint::U512;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Value};
 
@@ -52,6 +53,8 @@ pub struct Peer {
     pub last_ok: Option<f64>,
     /// height, work, tip as the peer stated them last (decimal, decimal, hex)
     pub info: Option<(String, String, String)>,
+    /// the same height and work as numbers, for judging whether we are behind this peer
+    pub claim: Option<(u64, U512)>,
     pub next_poll: f64,
     pub busy: bool,
     pub news: VecDeque<News>,
@@ -87,6 +90,7 @@ impl Peer {
             points: 0,
             last_ok: None,
             info: None,
+            claim: None,
             next_poll: now,
             busy: false,
             news: VecDeque::new(),
@@ -527,6 +531,21 @@ impl Peers {
     pub fn count(&self) -> usize {
         let g = self.g.lock().unwrap();
         g.active.len()
+    }
+
+    /// The most work any asked peer stated lately, with its height: only from peers that answered within
+    /// `fresh` seconds, were not told gone since, and are not resting on an unbacked claim (one that stated more work
+    /// and gave no headers for it must not hold the node back). None when no peer qualifies.
+    pub fn best_claim(&self, fresh: f64) -> Option<(u64, U512)> {
+        let mono = self.mono();
+        let g = self.g.lock().unwrap();
+        g.active
+            .iter()
+            .filter_map(|u| g.known.get(u))
+            .filter(|p| !p.other_chain && p.empty == 0)
+            .filter(|p| p.last_ok.is_some_and(|t| mono - t <= fresh))
+            .filter_map(|p| p.claim)
+            .max_by(|a, b| a.1.cmp(&b.1))
     }
 
     pub fn snapshot_list(&self) -> Vec<Value> {
