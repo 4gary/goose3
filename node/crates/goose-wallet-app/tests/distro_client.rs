@@ -17,6 +17,11 @@ use std::time::{Duration, Instant};
 /// dozen helper processes with the same command line for its first seconds, so a process whose parent is also
 /// one of them is not counted: one client is one root process.
 fn clients(data: &Path) -> Vec<u32> {
+    roots(data).into_iter().map(|r| r.0).collect()
+}
+
+/// The root processes of the client(s) started with `--dir <data>`, each as `(pid, parent pid)`.
+fn roots(data: &Path) -> Vec<(u32, u32)> {
     let want = data.to_str().unwrap();
     let mut found: Vec<(u32, u32)> = vec![];
     for e in std::fs::read_dir("/proc").unwrap().flatten() {
@@ -33,7 +38,7 @@ fn clients(data: &Path) -> Vec<u32> {
         }
     }
     let all: Vec<u32> = found.iter().map(|f| f.0).collect();
-    found.into_iter().filter(|f| !all.contains(&f.1)).map(|f| f.0).collect()
+    found.into_iter().filter(|f| !all.contains(&f.1)).collect()
 }
 
 fn until(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
@@ -107,7 +112,11 @@ fn the_distro_client_runs_as_the_wallets_own_and_ends_with_it() {
         look(&b);
         status(&b)["boinc"] == "connected"
     });
-    assert_eq!(clients(&data).len(), 1, "exactly one client");
+    // exactly one client root, and it is the wallet's own child (this test is the wallet's process): a client that
+    // was started by something else, or a second root, cannot hide behind the helper rule
+    let first = roots(&data);
+    assert_eq!(first.len(), 1, "exactly one client: {first:?}");
+    assert_eq!(first[0].1, std::process::id(), "the client is the wallet's own child: {first:?}");
     use std::os::unix::fs::PermissionsExt;
     let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(data.join("gui_rpc_auth.cfg")), 0o600);
@@ -133,7 +142,10 @@ fn the_distro_client_runs_as_the_wallets_own_and_ends_with_it() {
         look(&b);
         status(&b)["boinc"] == "connected"
     });
-    assert_eq!(clients(&data).len(), 1);
+    let second = roots(&data);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_eq!(second[0].1, std::process::id(), "{second:?}");
+    assert_ne!(second[0].0, first[0].0, "a new start is a new process, the old one is gone");
 
     // quit: the client is gone within 10 seconds
     let t = Instant::now();
