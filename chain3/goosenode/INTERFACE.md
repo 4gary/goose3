@@ -253,7 +253,7 @@ answer is kept for 15 s. It changes no rule of the chain.
 
 The pool's history (Rust node addition, issue 130) adds to `pool`: `reward` (base units of the next block) and
 `miners_part` (the miners' total of §4.1, `(r - r/100) // 5`); `hours`, the UTC hours of the last day that have
-shares, oldest last, each `{t (the hour's start), seconds (3600, or the time so far for the current hour),
+shares, oldest first, each `{t (the hour's start), seconds (3600, or the time so far for the current hour),
 work (hashes), blocks, expected (blocks the shares were worth)}`; `luck_24h` as `{blocks, expected}`, the sums
 over `hours`; `recent_blocks`, the newest 10 as `{height, time, addr, effort, reward}` (`effort` is the blocks
 worth of shares since the block before, 1.0 being average luck); and `paid_today` as `{blocks, miners}` (blocks

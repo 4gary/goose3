@@ -256,6 +256,8 @@ pub struct Pool {
     pub stats_cache: Option<(u64, Value)>,
     reward: u64, // of the next block, as of the last `refresh`
     addr_last: HashMap<Addr, u64>,
+    /// The split of the newest template: what a block found now pays the miners (empty before the first template).
+    last_split: Vec<(Addr, u32)>,
 }
 
 fn random_bits(n: usize) -> Vec<u8> {
@@ -323,6 +325,7 @@ impl Pool {
             stats_cache: None,
             reward: 0,
             addr_last: HashMap::new(),
+            last_split: Vec::new(),
             params,
             operator,
             name: name.to_string(),
@@ -551,10 +554,14 @@ impl Pool {
         counts
     }
 
-    /// An estimate of the next split for `/pool/stats`, without the core: the window's miners by share count
-    /// (ties by first share, as `split` does) cut to MAX_SPLIT, each with its weight. It does not know which
-    /// addresses are new to the chain (PP-2), so a block found now may leave out newcomers it counts.
+    /// The split a block found now pays, for `/pool/stats`: the newest template's own split (so the newcomers PP-2
+    /// leaves out are not counted). Before the first template, or when the core refused the split and the block
+    /// pays the operator alone, it is an estimate without the core: the window's miners by share count (ties by
+    /// first share, as `split` does) cut to MAX_SPLIT, each with its weight.
     fn pay_estimate(&self) -> Vec<(Addr, u64)> {
+        if !self.last_split.is_empty() {
+            return self.last_split.iter().map(|(a, w)| (*a, *w as u64)).collect();
+        }
         let p = &self.params;
         let counts = self.window_counts();
         let mut all: Vec<Addr> = counts.keys().copied().collect();
@@ -627,6 +634,7 @@ impl Pool {
             split.clear();
             t = core.template(self.operator, &split, now, 0)?;
         }
+        self.last_split = split.clone();
         let (Some(hdr), Some(body)) = (t.header, t.body) else {
             log::error(&format!("no template: {}", t.code.unwrap_or_default()));
             self.template_faults += 1;
@@ -876,7 +884,7 @@ impl Pool {
                     self.unrecord(&sid, tid, nonce);
                     return no("busy", "the pool cannot write its shares now");
                 }
-                self.faults += 1;
+                self.faults += 1; // no pool_blocks row and no round reset either: the next block's effort then counts both rounds
                 log::error(&format!(
                     "the pool found the block at height {height} but could not write it or its share; the block is announced"
                 ));

@@ -41,8 +41,8 @@ pub const HOUR: u64 = 3_600;
 /// Hours of `pool_hours` kept (8 days) and blocks of `pool_blocks` kept.
 const HOURS_KEPT: u64 = 8 * 24;
 const BLOCKS_KEPT: i64 = 200;
-/// What `StatsRead` returns: the hours back from now (so 25 hours with the current one) and the newest blocks.
-const HOURS_READ: u64 = 24;
+/// What `StatsRead` returns: the hours back from now (24 hours with the current one) and the newest blocks.
+const HOURS_READ: u64 = 23;
 const BLOCKS_READ: i64 = 10;
 
 /// A block the pool found: its height and the reward of the block (base units).
