@@ -2,7 +2,28 @@
 
 ## Unreleased
 
-- The wallet knows two seed nodes by name (the main seed and a second one on another host), so it still finds the chain if one is down. Wallet only, no chain change.
+## 1.7.0 (2026-12-07)
+
+Plain update, no chain change.
+
+- Receive shows a QR code of your address.
+- An address book: save, name and pick addresses when you send.
+- Mine and Science share the same three top panels, each with a big on/off button.
+- Mining is labelled RandomX, the Science tab comes after Mine, and the GPU and CPU tabs have their own icons.
+- Sign in to Kessler@Home by pasting your account key.
+- Linux: the wallet runs your distro's BOINC as its own science client, and the GPU work dial works there too.
+- Open the wallet with your 24 words after a forgotten password, and change the password.
+- Save a copy of the sealed key file, and open a wallet from one.
+- An optional idle lock (off by default, 15 minutes), with a message when it locks.
+- Closing the window keeps the wallet running in the tray; Quit stops everything, including science.
+- The Pool tab fills in with real numbers: miner speeds, VAULT PAID, luck, recent blocks and payouts.
+- The Science tab shows each GPU's speed, and clearer GPU labels, "last seen" and contract wording.
+- Science screens say when a stop did not reach BOINC, and a heat pause survives a failed reading.
+- One Kessler user per wallet address: a second link is refused, with a plain explanation of moves and the 7-day wait.
+- The wallet asks once before using the Kessler account from your own installed BOINC.
+- Mining payouts group into one Activity line per block, and mining pop-ups are off by default and smaller.
+- A built-in seed list (two seeds), so a fresh wallet finds peers sooner.
+- Plainer words in several places, and small fixes: send warnings shown, settings saved all or nothing, Sign out no longer sticks.
 
 ## 1.6.0 (2026-12-06)
 
