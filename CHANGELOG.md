@@ -1,7 +1,22 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 (2026-12-07)
 
+Plain update, no chain change on goosecoin-3. (This also carries the changes planned as 1.7.0; there is no separate 1.7.0.) New header-format-2 code in the rules applies only on the private test net goosecoin-3-xmrig.
+
+- Linux: the wallet runs the distro's BOINC as its own science client, and the GPU work dial works there too.
+- Sign in to Kessler@Home by pasting the account key, or ask once to use the account from your own installed BOINC; one Kessler user per wallet address.
+- Keep the wallet running in the tray when the window closes; Quit stops everything, science included.
+- Open a wallet with the 24 words after a forgotten password, change the password, save a copy of the sealed key file and open a wallet from one, and an optional idle lock (off by default).
+- An address book to save, name and pick addresses, and a QR code of your address on Receive.
+- The Pool tab shows the pool's mining, science and vault numbers and each miner's speed; the Science tab shows each science GPU's speed.
+- A bug button on every tab, and richer bug reports (what you were doing, your Discord name, a scrubbed log).
+- Mining pop-ups are off by default (a setting brings them back), and mining payouts show as one Activity line per block.
+- Science and Mine share the same top panels, with a big on/off button on each.
+- Plainer words and tab icons.
+- On Windows the wallet's pages now load from a new local address, so page settings go back to their defaults once after this update.
+- Smaller fixes: send warnings are shown, a stuck Sign out, science screens say when a stop did not reach BOINC, heat pauses survive a failed reading.
+- Release files: the README inside each download now names the real Goose3 release key fingerprint.
 - A node that has just started no longer calls itself synced, or starts mining, while a peer states a chain that is several blocks longer than its own (a fresh wallet could show "synced" at a stale height and mine on it). Node policy only, no chain change.
 - The wallet knows two seed nodes by name (the main seed and a second one on another host), so it still finds the chain if one is down. Wallet only, no chain change.
 - A restart into an update no longer turns BOINC's GPU back on when you had stopped it in BOINC Manager ("GPU never" or "Snooze GPU"); it gives back only what the wallet's own quit stopped. Wallet only, no chain change.
