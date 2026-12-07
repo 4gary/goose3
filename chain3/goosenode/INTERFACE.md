@@ -263,6 +263,14 @@ does not know which addresses are new to the chain), 0 to 1, or null for a miner
 The history is in the tables `pool_hours` (kept 8 days) and `pool_blocks` (newest 200) of the pool's file, made
 when missing; the Python reference does not read them.
 
+`pool.vault` (Rust node addition, issue 147) is `{height, time, set_aside}` for the last payout day the pool saw, or
+null before one. The vault pays nothing per block: on a payout day (tip height divisible by DAY_BLOCKS) the block
+moves coins from the vault into held tranches for science workers (03 §2.5, §4.9). The pool only watches the vault's
+balance across that block (it changes no rule) and works out `set_aside` (base units; 0 when no payout was made) as
+what the vault would hold from the block's vault share of the reward (03 §4.1), less what it holds; the rounding
+dust of the miners' division is ignored. A block the pool did not see one after the other, or a restart just before
+the day, leaves no note. The last note is kept in the pool's file (`meta`, key `vault_last`).
+
 **Rust node addition:** `GET /pool/team` (pool mode only, 404 otherwise; read-only; answers to web pages too)
 answers where Kessler@Home team 79 (GOOSECOIN) stands: `team` (79), `ready` (false until the pool has read the
 numbers; then the rest), `time`, `updated` (when the pool last read them), `rank` (by total credit, 1 is the

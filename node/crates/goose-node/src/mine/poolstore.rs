@@ -84,6 +84,15 @@ pub struct MinerTotals {
     pub last: u64,
 }
 
+/// What the vault set aside on the last payout day the pool saw (issue 147): the block's height and time, and the
+/// base units that moved from the vault into held tranches (0: no payout that day).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VaultNote {
+    pub height: u64,
+    pub time: u64,
+    pub set_aside: u64,
+}
+
 fn f(e: rusqlite::Error) -> Fault {
     Fault(format!("the pool's file: {e}"))
 }
@@ -142,6 +151,31 @@ impl PoolStore {
             .execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)", params![k, v])
             .map_err(f)?;
         Ok(())
+    }
+
+    /// The last payout day noted by the pool, one text `height:time:set_aside` in `meta` (own write, outside
+    /// `add_share`'s transaction). A value that does not parse reads as none.
+    pub fn put_vault_last(&self, n: &VaultNote) -> Result<(), Fault> {
+        self.put(
+            "vault_last",
+            format!("{}:{}:{}", n.height, n.time, n.set_aside).as_bytes(),
+        )
+    }
+
+    pub fn get_vault_last(&self) -> Result<Option<VaultNote>, Fault> {
+        let Some(v) = self.get("vault_last")? else {
+            return Ok(None);
+        };
+        let text = String::from_utf8(v).unwrap_or_default();
+        let mut it = text.split(':').map(|x| x.parse::<u64>());
+        Ok(match (it.next(), it.next(), it.next(), it.next()) {
+            (Some(Ok(height)), Some(Ok(time)), Some(Ok(set_aside)), None) => Some(VaultNote {
+                height,
+                time,
+                set_aside,
+            }),
+            _ => None,
+        })
     }
 
     fn blocks(&self) -> Result<u64, Fault> {
@@ -485,6 +519,36 @@ mod tests {
 
     fn block(height: u64) -> Option<BlockInfo> {
         Some(BlockInfo { height, reward: 1_000 })
+    }
+
+    #[test]
+    fn the_last_vault_note_survives_a_reopen_and_the_newest_replaces_it() {
+        let d = dir("vault-last");
+        let s = open(&d);
+        assert_eq!(s.get_vault_last().unwrap(), None);
+        let a = VaultNote {
+            height: 240,
+            time: 1_800_000_500,
+            set_aside: 12_345,
+        };
+        s.put_vault_last(&a).unwrap();
+        drop(s);
+        let s = open(&d);
+        assert_eq!(s.get_vault_last().unwrap(), Some(a));
+        let b = VaultNote {
+            height: 360,
+            time: 1_800_001_000,
+            set_aside: 0,
+        };
+        s.put_vault_last(&b).unwrap();
+        s.put("vault_last", b"junk").unwrap();
+        assert_eq!(
+            s.get_vault_last().unwrap(),
+            None,
+            "text that does not parse reads as none"
+        );
+        s.put_vault_last(&b).unwrap();
+        assert_eq!(s.get_vault_last().unwrap(), Some(b));
     }
 
     #[test]
