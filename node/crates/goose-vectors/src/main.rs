@@ -13,13 +13,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use goose_rules::block::{apply_block_ex, ParentIs};
-use goose_rules::codec::{self, body_root, check_content, frame_body, to_hex, Header, Tx, HEADER_LEN};
+use goose_rules::codec::{self, body_root, check_content, frame_body, to_hex, Header, Tx};
 use goose_rules::difficulty::{next_target_at, HeaderChain};
 use goose_rules::errors::{ApplyError, Code};
 use goose_rules::hash::{address_of, h as H, is_reserved, sha3};
 use goose_rules::offer::{self, OfferError};
 use goose_rules::params::Params;
-use goose_rules::pow::{meets_target, pow_hash_at, work_of_target};
+use goose_rules::pow::{meets_target_for, pow_hash_at, work_of_target};
 use goose_rules::state::{ext_root, held_hash, leaf_bytes, state_root_fresh, user_bytes, Account, State, User, View};
 use goose_rules::{crypto, records, statefile};
 use serde_json::{json, Map, Value};
@@ -133,7 +133,7 @@ fn op_simple(ctx: &mut Ctx, op: &str, i: &Value) -> Res {
                 None => u64::from_le_bytes(hb.get(2..10).ok_or("short header")?.try_into().unwrap()),
             };
             let hash = pow_hash_at(&p, &hb, height);
-            json!({"pow_hash": hx(&hash), "meets": meets_target(&hash, &b32(i, "target")?)})
+            json!({"pow_hash": hx(&hash), "meets": meets_target_for(&p, &hash, &b32(i, "target")?)})
         }
         "next_target" => {
             let p = ctx.params(s(i, "net")?)?;
@@ -160,9 +160,17 @@ fn op_simple(ctx: &mut Ctx, op: &str, i: &Value) -> Res {
         "net_bad" => json!({"ok": i.get("net").map(params_from_net).map(|r| r.is_ok()).unwrap_or(false)}),
         "header" => {
             let raw = bytes(i, "bytes")?;
-            match Header::decode(&raw) {
+            // spec/vectors-xmrig: `net` names a network whose format and NET_ID are used; `net_id` alone is format 1
+            let (fmt, net_id) = match i.get("net") {
+                Some(_) => {
+                    let p = ctx.params(s(i, "net")?)?;
+                    (p.header_format, p.net_id.clone())
+                }
+                None => (1, s(i, "net_id")?.to_string()),
+            };
+            match Header::decode_for(&raw, fmt) {
                 Err(_) => json!({"ok": false}),
-                Ok(h) => json!({"ok": true, "block_id": hx(&H(s(i, "net_id")?, "block", &raw)),
+                Ok(h) => json!({"ok": true, "block_id": hx(&H(&net_id, "block", &raw)),
                     "version": n(h.version), "height": n(h.height), "prev": hx(&h.prev), "time": n(h.time),
                     "target": hx(&h.target), "miner": hx(&h.miner), "body_root": hx(&h.body_root),
                     "state_root": hx(&h.state_root), "extranonce": n(h.extranonce), "nonce": n(h.nonce)}),
@@ -332,7 +340,8 @@ fn op_store(ctx: &mut Ctx, store: &mut Store, op: &str, i: &Value) -> Res {
             "invalid" => ParentIs::Invalid,
             _ => ParentIs::Known,
         };
-        let bid = (blk.len() >= HEADER_LEN).then(|| hx(&p.h("block", &blk[..HEADER_LEN])));
+        let n = p.header_len();
+        let bid = (blk.len() >= n).then(|| hx(&p.h("block", &blk[..n])));
         let mut expected = None;
         let mut out = match apply_block_ex(&p, &st, &hd, &blk, parent, false, Some(&mut expected)) {
             Ok(a) => {

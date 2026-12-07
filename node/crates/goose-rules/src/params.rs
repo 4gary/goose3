@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use crate::bigint::U512;
+use crate::codec::{HEADER_CLASSIC, HEADER_XMRIG};
 use crate::crypto;
 use crate::errors::{InvariantError, ParamError};
 use crate::hash::{address_of, h, is_reserved, sha3, Addr, Hash, BURN, KINDS};
@@ -50,7 +51,15 @@ pub type StateChange = fn(&State) -> State;
 /// is empty on every goosecoin-3 network.
 pub const STATE_CHANGES: &[(u64, StateChange)] = &[];
 
-pub const NETWORKS: [&str; 3] = ["goosecoin-3", "goosecoin-3-test", "goosecoin-3-rehearsal"];
+pub const NETWORKS: [&str; 4] = [
+    "goosecoin-3",
+    "goosecoin-3-test",
+    "goosecoin-3-rehearsal",
+    "goosecoin-3-xmrig",
+];
+
+/// goosecoin-3-xmrig's GENESIS_TIME (06 §1), built in like the rehearsal's: 2026-12-07 00:00:00 UTC.
+pub const XMRIG_GENESIS_TIME: u64 = 1_796_601_600;
 
 /// goosecoin-3's admin key (06 §1, set at launch), from [`crate::launch`].
 pub fn launch_admin_pk() -> Vec<u8> {
@@ -131,6 +140,9 @@ pub struct Values {
     pub snap_age_blocks: u64,
     pub spread_days: u64,
     pub pow_algo: u64,
+    /// 01 §5, 06 §1: 1 (the 194-byte header) or 2 (the 190-byte XMRig layout and little-endian work check).
+    /// Kept wide so that a value out of range is refused by a constraint. Hashed (06 §3) only when it is 2.
+    pub header_format: u64,
     /// Kept wide so that a value over 256 bits is refused by a constraint, not by a parser.
     pub start_target: U512,
     pub pow_limit: U512,
@@ -178,7 +190,7 @@ pub const HASHED_U64: [&str; 27] = [
 ];
 
 impl Values {
-    /// A number of 06 §1 by its name in the rulebook (the names of `HASHED_U64`, and `POW_ALGO`).
+    /// A number of 06 §1 by its name in the rulebook (the names of `HASHED_U64`, `POW_ALGO` and `HEADER_FORMAT`).
     pub fn get(&self, name: &str) -> Option<u64> {
         Some(match name {
             "COIN" => self.coin,
@@ -209,6 +221,7 @@ impl Values {
             "SNAP_AGE_BLOCKS" => self.snap_age_blocks,
             "SPREAD_DAYS" => self.spread_days,
             "POW_ALGO" => self.pow_algo,
+            "HEADER_FORMAT" => self.header_format,
             _ => return None,
         })
     }
@@ -243,6 +256,7 @@ impl Values {
             "SNAP_AGE_BLOCKS" => &mut self.snap_age_blocks,
             "SPREAD_DAYS" => &mut self.spread_days,
             "POW_ALGO" => &mut self.pow_algo,
+            "HEADER_FORMAT" => &mut self.header_format,
             _ => return false,
         };
         *slot = v;
@@ -267,6 +281,7 @@ impl Values {
         let max = U512::pow2(256).sub(&U512::from_u64(1));
         let test = net_id == "goosecoin-3-test";
         let launch = net_id == "goosecoin-3";
+        let xmrig = net_id == "goosecoin-3-xmrig";
         Ok(Values {
             net_id: net_id.to_string(),
             coin: 100_000_000,
@@ -297,6 +312,8 @@ impl Values {
             snap_age_blocks: 240,
             spread_days: 24,
             pow_algo: if test { POW_TEST } else { POW_RANDOMX },
+            // 06 §1 (g, 2026-12-07): only goosecoin-3-xmrig (and a test variant) has the 190-byte header
+            header_format: if xmrig { HEADER_XMRIG as u64 } else { HEADER_CLASSIC as u64 },
             // test: half the difficulty of 60-second blocks; otherwise about 2,000 hashes a second for 30 s
             start_target: if test {
                 max.divrem_u64(1 << 11).0
@@ -311,7 +328,13 @@ impl Values {
             } else {
                 public_dev_address().to_vec()
             },
-            genesis_time: if launch { crate::pinned::LAUNCH_GENESIS_TIME } else { 1_800_000_000 },
+            genesis_time: if launch {
+                crate::pinned::LAUNCH_GENESIS_TIME
+            } else if xmrig {
+                XMRIG_GENESIS_TIME
+            } else {
+                1_800_000_000
+            },
             genesis_height: 0,
             oracle_k: 2,
             oracle_keys: if launch {
@@ -375,6 +398,8 @@ pub struct Params {
     pub snap_age_blocks: u64,
     pub spread_days: u64,
     pub pow_algo: u64,
+    /// 01 §5: 1 or 2 (a checked [`Values::header_format`]).
+    pub header_format: u8,
     pub start_target: [u8; 32],
     pub pow_limit: [u8; 32],
     pub version_schedule: Vec<(u64, u64)>,
@@ -399,7 +424,7 @@ pub struct Params {
     pub ctx_keep: Vec<u8>,
     pub params_hash: Hash,
     pub values: Values,
-    genesis: Arc<OnceLock<(State, Hash, [u8; 194], Hash)>>,
+    genesis: Arc<OnceLock<(State, Hash, Vec<u8>, Hash)>>,
 }
 
 fn need(cond: bool, msg: &str) -> Result<(), ParamError> {
@@ -552,6 +577,18 @@ pub fn check_constraints(v: &Values, has_first_state: bool) -> Result<(), ParamE
         REORG_LIMIT < v.epoch_blocks,
         "REORG_LIMIT must be less than EPOCH_BLOCKS (07 §5)",
     )?;
+    // 06 §1: HEADER_FORMAT is 1 or 2; goosecoin-3 and goosecoin-3-rehearsal are format 1 and goosecoin-3-xmrig is
+    // format 2; a variant of goosecoin-3-test may have either.
+    need(
+        v.header_format == HEADER_CLASSIC as u64 || v.header_format == HEADER_XMRIG as u64,
+        "HEADER_FORMAT must be 1 or 2",
+    )?;
+    if v.net_id == "goosecoin-3" || v.net_id == "goosecoin-3-rehearsal" {
+        need(v.header_format == HEADER_CLASSIC as u64, "this network has HEADER_FORMAT 1")?;
+    }
+    if v.net_id == "goosecoin-3-xmrig" {
+        need(v.header_format == HEADER_XMRIG as u64, "goosecoin-3-xmrig has HEADER_FORMAT 2")?;
+    }
     if v.net_id == "goosecoin-3" {
         // A node refuses the public test keys on goosecoin-3, with no option to override: none of
         // the five public keys or their addresses may appear in any role.
@@ -616,6 +653,10 @@ impl Params {
         data.extend_from_slice(&pow_limit);
         data.extend_from_slice(&h(&v.net_id, "admin-key", &v.admin_pk));
         data.extend_from_slice(&v.dev_addr);
+        // 06 §3: HEADER_FORMAT is hashed only when it is not 1, so no format-1 network's hash changes
+        if v.header_format != HEADER_CLASSIC as u64 {
+            data.push(v.header_format as u8);
+        }
         // 08a §2: with more than one project, u8(rows) || per row (u8(id) || u32(team)) at the end
         if v.sci_projects.len() > 1 {
             data.push(v.sci_projects.len() as u8);
@@ -656,6 +697,7 @@ impl Params {
             snap_age_blocks: v.snap_age_blocks,
             spread_days: v.spread_days,
             pow_algo: v.pow_algo,
+            header_format: v.header_format as u8,
             start_target,
             pow_limit,
             version_schedule: v.version_schedule.clone(),
@@ -752,21 +794,26 @@ impl Params {
         }
     }
 
-    fn genesis(&self) -> &(State, Hash, [u8; 194], Hash) {
+    fn genesis(&self) -> &(State, Hash, Vec<u8>, Hash) {
         self.genesis.get_or_init(|| {
             let s = self
                 .genesis_state()
                 .expect("the first state breaks an invariant of 03 §5");
             let root = state_root(self, &s);
-            let mut hb = [0u8; 194];
-            let mut w = crate::codec::Writer(Vec::with_capacity(194));
-            w.u16(1)
-                .u64(self.genesis_height)
-                .bytes(&[0; 32])
-                .u64(self.genesis_time)
-                .bytes(&self.start_target);
-            w.bytes(&BURN).bytes(&self.params_hash).bytes(&root).u64(0).u64(0);
-            hb.copy_from_slice(&w.0);
+            // 06 §2: the first block's header, in the network's format (01 §5)
+            let first = crate::codec::Header {
+                version: 1,
+                height: self.genesis_height,
+                prev: [0; 32],
+                time: self.genesis_time,
+                target: self.start_target,
+                miner: BURN,
+                body_root: self.params_hash,
+                state_root: root,
+                extranonce: 0,
+                nonce: 0,
+            };
+            let hb = first.encode_for(self.header_format).expect("a nonce of 0 is encodable");
             let chain_id = self.h("block", &hb);
             (s, root, hb, chain_id)
         })
@@ -782,9 +829,19 @@ impl Params {
         self.genesis().1
     }
 
-    /// The 194 bytes of the first block.
-    pub fn genesis_header(&self) -> [u8; 194] {
-        self.genesis().2
+    /// The header bytes of the first block: 194 in format 1, 190 in format 2.
+    pub fn genesis_header(&self) -> Vec<u8> {
+        self.genesis().2.clone()
+    }
+
+    /// 01 §5: the length of this network's header (194 or 190).
+    pub fn header_len(&self) -> usize {
+        crate::codec::header_len(self.header_format)
+    }
+
+    /// 01 §5: (offset, size) of the nonce in this network's header.
+    pub fn nonce_span(&self) -> (usize, usize) {
+        crate::codec::nonce_span(self.header_format)
     }
 
     /// CHAIN_ID = block_id of the first block.

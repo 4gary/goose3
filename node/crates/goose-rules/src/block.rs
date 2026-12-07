@@ -6,13 +6,13 @@
 
 use std::collections::BTreeMap;
 
-use crate::codec::{self, Body, Header, Send, Tx, HEADER_LEN};
+use crate::codec::{self, Body, Header, Send, Tx};
 use crate::crypto;
 use crate::difficulty::HeaderChain;
 use crate::errors::{ApplyError, BlockError, Code};
 use crate::hash::{address_of, is_reserved, Addr, Hash, BURN, POOL, VAULT};
 use crate::params::Params;
-use crate::pow::{meets_target, pow_hash};
+use crate::pow::{meets_target_for, pow_hash};
 use crate::science;
 use crate::state::{state_root, tidy_account, tidy_user, State, View};
 
@@ -42,11 +42,12 @@ pub fn check_header(
 
 /// 02 §2.1 to §2.3, the checks that need no parent. Returns the header and its id.
 pub fn check_unparented(p: &Params, block: &[u8]) -> Result<(Header, Hash), BlockError> {
-    if block.len() < HEADER_LEN {
+    let n = p.header_len();
+    if block.len() < n {
         return Err(BlockError::with(Code::ESize, format!("{} bytes", block.len())));
     }
-    let hb = &block[..HEADER_LEN];
-    let hdr = Header::decode(hb).expect("194 bytes always decode");
+    let hb = &block[..n];
+    let hdr = Header::decode_for(hb, p.header_format).expect("a header's bytes always decode");
     if hdr.target == [0; 32] || hdr.target > p.pow_limit {
         return Err(BlockError::new(Code::ETarget));
     }
@@ -58,7 +59,7 @@ pub fn check_unparented(p: &Params, block: &[u8]) -> Result<(Header, Hash), Bloc
 
 /// 02 §3.1 alone, on a header that passed §2.
 pub fn check_pow(p: &Params, hdr: &Header, hb: &[u8]) -> Result<(), BlockError> {
-    if meets_target(&pow_hash(p, &hb[..HEADER_LEN]), &hdr.target) {
+    if meets_target_for(p, &pow_hash(p, &hb[..p.header_len()]), &hdr.target) {
         Ok(())
     } else {
         Err(BlockError::new(Code::EPow))
@@ -76,11 +77,12 @@ pub fn check_header_opts(
     ignore_version: bool,
 ) -> R<(Header, Hash)> {
     // 2.1
-    if block.len() < HEADER_LEN {
+    let n = p.header_len();
+    if block.len() < n {
         return Err(BlockError::with(Code::ESize, format!("{} bytes", block.len())).into());
     }
-    let hb = &block[..HEADER_LEN];
-    let hdr = Header::decode(hb).expect("194 bytes always decode");
+    let hb = &block[..n];
+    let hdr = Header::decode_for(hb, p.header_format).expect("a header's bytes always decode");
     // 2.2
     if hdr.target == [0; 32] || hdr.target > p.pow_limit {
         return err(Code::ETarget);
@@ -113,7 +115,7 @@ pub fn check_header_opts(
         return Err(BlockError::with(Code::ETarget, "target is not next_target(P)").into());
     }
     // 3.1
-    if check_work && !meets_target(&pow_hash(p, hb), &hdr.target) {
+    if check_work && !meets_target_for(p, &pow_hash(p, hb), &hdr.target) {
         return err(Code::EPow);
     }
     Ok((hdr, codec::block_id(p, hb)))
@@ -631,7 +633,7 @@ pub fn apply_block_ex(
     // 02 §2 and §3
     let (hdr, bid) = check_header(p, block, parent, parent_is == ParentIs::Invalid, !pow_checked)?;
     // 02 §4
-    let body = check_body(p, &hdr, &block[HEADER_LEN..])?;
+    let body = check_body(p, &hdr, &block[p.header_len()..])?;
     // 02 §5 (5.0 first)
     check_stateless(p, &body)?;
     if parent_is == ParentIs::Pending {
@@ -666,7 +668,11 @@ pub fn apply_block_ex(
 /// root (7.1). The body's bytes are written here from its lists, so a producer that changed them
 /// after taking the body root gets E_BODY_ROOT.
 pub fn template_state(p: &Params, state: &State, parent: &HeaderChain, hdr: &Header, body: &Body) -> R<State> {
-    check_header(p, &hdr.encode(), parent, false, false)?;
+    // 01 §5: a header that cannot be written in this network's format is not a template for it
+    let hb = hdr
+        .encode_for(p.header_format)
+        .map_err(|e| BlockError::with(Code::ESize, e.0))?;
+    check_header(p, &hb, parent, false, false)?;
     let fresh = Body::new(body.split.clone(), body.snapshots.clone(), body.txs.clone());
     let body = check_body(p, hdr, &fresh.encode())?;
     Ok(compute_next_state(p, state, hdr, &body, true)?.0)
@@ -674,11 +680,12 @@ pub fn template_state(p: &Params, state: &State, parent: &HeaderChain, hdr: &Hea
 
 /// Header and body of a block known to be well formed (no check of 02 is made).
 pub fn decode_block(p: &Params, block: &[u8]) -> Result<(Header, Body), crate::errors::CodecError> {
-    if block.len() < HEADER_LEN {
+    let n = p.header_len();
+    if block.len() < n {
         return Err(crate::errors::CodecError("shorter than a header"));
     }
-    let hdr = Header::decode(&block[..HEADER_LEN])?;
-    let body = codec::decode_body(p, hdr.version, &block[HEADER_LEN..])?;
+    let hdr = Header::decode_for(&block[..n], p.header_format)?;
+    let body = codec::decode_body(p, hdr.version, &block[n..])?;
     Ok((hdr, body))
 }
 

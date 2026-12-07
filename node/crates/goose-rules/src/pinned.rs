@@ -54,7 +54,7 @@ pub enum Pinned {
 pub const LAUNCH_GENESIS_TIME: u64 = 1796376600;
 
 /// One row for every name in [`crate::params::NETWORKS`], in the same order (a test keeps them in step).
-pub const PINNED: [(&str, Pinned); 3] = [
+pub const PINNED: [(&str, Pinned); 4] = [
     // Set at launch: g makes the launch keys and picks the first time, then 06 §2 publishes the
     // three constants and they go here. Until then the program refuses to start goosecoin-3.
     ("goosecoin-3",
@@ -78,6 +78,15 @@ pub const PINNED: [(&str, Pinned); 3] = [
             params_hash: "9abd55d36edb06df137042201bb0d296243a307029abe33aed20e35b57e1c498",
             first_state_root: "08502cd14bd95f6a7b1ccc76d7e18bc7a7a9f62f3e8b09d7eb86164141af402b",
             chain_id: "ec6848b87248d236d1925837850fc9305dfcf9175134bfdf7544a01a86946370",
+        }),
+    ),
+    // 06 §2 (issue 159): the XMRig-header network. Written by the Python reference, spec/vectors-xmrig/nets/xmrig.json.
+    (
+        "goosecoin-3-xmrig",
+        Pinned::Yes(Pin {
+            params_hash: "d113c8b3d51c6999cf19579e3183908c6a374834809423161194ed45cf920a6a",
+            first_state_root: "5dd0dbe4bb484a24d4ff68918b20a96d95e0b291fb34c171125e06e88eaa44ee",
+            chain_id: "d4e6a5f27a4e5735488a4516ec998b0c8d1aae3eee75f3c08eea83a69bc59149",
         }),
     ),
 ];
@@ -131,9 +140,10 @@ fn differs(net: &str, what: &str, got: &str, pinned: &str, whose: &str) -> Param
     ))
 }
 
-/// goosecoin-3 starts only with its built-in values: no test parameter, first time or first state.
+/// goosecoin-3 and goosecoin-3-xmrig (06 §1: "no state file and no start option that changes a value")
+/// start only with their built-in values: no test parameter, first time or first state.
 fn launch_takes_no_change(net: &str, deliberate: Deliberate) -> Result<(), ParamError> {
-    if net == "goosecoin-3" && deliberate != Deliberate::default() {
+    if (net == "goosecoin-3" || net == "goosecoin-3-xmrig") && deliberate != Deliberate::default() {
         return Err(ParamError(format!(
             "{net} starts only with its built-in values: a test parameter, a first time or a first \
              state changed on purpose is refused on it"
@@ -153,7 +163,7 @@ pub fn check_built_in(p: &Params, deliberate: Deliberate) -> Result<(), ParamErr
 
 /// The comparison of [`check_built_in`], with the built-in values and their pinned constants given.
 ///
-/// 1. goosecoin-3 takes no change made on purpose.
+/// 1. goosecoin-3 and goosecoin-3-xmrig take no change made on purpose.
 /// 2. `built_in` is rebuilt into a first block and all three constants must equal `pin`, whatever was
 ///    changed on purpose.
 /// 3. The first block of `p`, the parameters this start really runs with, is rebuilt and each constant
