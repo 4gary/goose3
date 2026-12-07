@@ -6,7 +6,7 @@
 //!   every balance (g's pick, 12-02), and mines for the pool with [`crate::light`].
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -47,6 +47,9 @@ pub const LINKS: [&str; 3] = [
 ];
 /// A pool sign-in lasts this long and is signed again an hour before it ends.
 pub const SIGNIN_HOURS: u64 = 6;
+/// With the idle lock on (optional, off by default), the wallet locks after this long without use. Locking
+/// stops mining, like the Lock button.
+pub const IDLE_LOCK_SECONDS: u64 = 15 * 60;
 
 /// A start on `net` when a plain start joins `default_net`: a program that joins goosecoin-3 by itself refuses
 /// every other network (the test and rehearsal networks) unless the person said `--dev-test-net`, so a released
@@ -124,6 +127,8 @@ pub struct Backend {
     restart_mining: AtomicBool,
     /// The science thread could not be started: the tick looks at science instead.
     science_in_tick: AtomicBool,
+    /// When the person last used the wallet (`app.touch`, or opening it): the idle lock counts from here.
+    last_touch: AtomicU64,
     /// The wallet's own updates: the public release log and the day's wait (crate::update).
     update: Arc<crate::update::Updater>,
     link: Arc<Mutex<Link>>,
@@ -627,6 +632,7 @@ impl Backend {
             science_resume: AtomicBool::new(science_again),
             restart_mining: AtomicBool::new(mining_again),
             science_in_tick: AtomicBool::new(false),
+            last_touch: AtomicU64::new(now()),
             update,
             link: Arc::new(Mutex::new(Link::default())),
             sending: Mutex::new(()),
@@ -652,6 +658,10 @@ impl Backend {
             "wallet.lock" => self.lock(),
             "wallet.backup" => self.backup(),
             "wallet.import" => self.import(args),
+            "app.touch" => {
+                self.touch();
+                Ok(json!({}))
+            }
             "wallet.words" => self.words(args),
             "wallet.balance" => self.balance(),
             "wallet.check_address" => self.check_address(args),
@@ -903,6 +913,7 @@ impl Backend {
         let start = {
             let mut i = lock(&self.inner);
             i.keys = Some(keys);
+            self.last_touch.store(now(), Ordering::SeqCst);
             i.last = None;
             i.signin_until = 0;
             i.settings.start_mining
@@ -1621,7 +1632,8 @@ impl Backend {
         let s = &i.settings;
         Ok(
             json!({"threads": s.threads, "max_threads": max_threads(), "proxy": s.proxy, "pool_url": s.pool_url,
-                  "start_mining": s.start_mining, "mining_toasts": s.mining_toasts, "own_node": s.own_node}),
+                  "start_mining": s.start_mining, "mining_toasts": s.mining_toasts, "idle_lock": s.idle_lock,
+                  "idle_lock_minutes": IDLE_LOCK_SECONDS / 60, "own_node": s.own_node}),
         )
     }
 
@@ -1645,6 +1657,7 @@ impl Backend {
         };
         let start_mining = flag("start_mining")?;
         let mining_toasts = flag("mining_toasts")?;
+        let idle_lock = flag("idle_lock")?;
         let own_node = flag("own_node")?;
         let threads = a
             .get("threads")
@@ -1683,6 +1696,12 @@ impl Backend {
         }
         if let Some(s) = mining_toasts {
             lock(&self.inner).settings.mining_toasts = s;
+        }
+        if let Some(l) = idle_lock {
+            lock(&self.inner).settings.idle_lock = l;
+            if l {
+                self.touch(); // the time counts from the switch, not from the last use before it
+            }
         }
         if let Some(t) = threads {
             let on = lock(&self.inner).mining_on;
@@ -2275,6 +2294,29 @@ impl Backend {
         }
     }
 
+    /// The person used the wallet just now: the idle lock counts from here.
+    fn touch(&self) {
+        self.last_touch.store(now(), Ordering::SeqCst);
+    }
+
+    /// The idle lock is on, the wallet has a password to lock with, and nobody used it for IDLE_LOCK_SECONDS.
+    /// A wallet with no password has nothing to lock: it stays as it is and mining carries on.
+    /// Never while a send is being made: the send reads the keys again after it asks the node for its quote.
+    fn idle_lock_due(&self) -> bool {
+        let Ok(_no_send) = self.sending.try_lock() else { return false };
+        lock(&self.inner).settings.idle_lock
+            && now().saturating_sub(self.last_touch.load(Ordering::SeqCst)) >= IDLE_LOCK_SECONDS
+            && std::fs::read_to_string(&self.file)
+                .ok()
+                .and_then(|t| keyfile::read_head(&t).ok())
+                .is_none_or(|h| h.protected)
+    }
+
+    /// Makes the last use `secs` ago. For tests.
+    pub fn set_idle_for(&self, secs: u64) {
+        self.last_touch.store(now().saturating_sub(secs), Ordering::SeqCst);
+    }
+
     /// Looks at science more often than `science::EVERY`. For tests.
     pub fn set_science_every(&self, t: std::time::Duration) {
         lock(&self.science).every = Some(t);
@@ -2298,6 +2340,12 @@ impl Backend {
             self.event("update", self.update.status());
         }
         let Ok(keys) = self.keys() else { return };
+        // the idle lock: as the Lock button does (mining stops; science is not touched), then the screens hear
+        if self.idle_lock_due() {
+            let _ = self.lock();
+            self.event("locked", json!({"why": "idle"}));
+            return;
+        }
         // the pool sign-in is signed again an hour before it ends
         let (on, until) = {
             let i = lock(&self.inner);
