@@ -108,7 +108,7 @@
 
   /* ---------- shell: the rail of tabs and the stage. Every tab starts with the same slim top, one row: its name,
      its one line beside it (shown only where it fits whole), and the chain pills. ---------- */
-  const TABS = [['wallet', 'Wallet'], ['mine', 'Mine'], ['pool', 'Pool'], ['science', 'Science'], ['explorer', 'Explorer'], ['settings', 'Settings']];
+  const TABS = [['wallet', 'Wallet'], ['mine', 'Mine'], ['science', 'Science'], ['pool', 'Pool'], ['explorer', 'Explorer'], ['settings', 'Settings']];
   const V = Object.create(null), WIRE = Object.create(null);   // no inherited names: a tab is only what is listed here
   const testnet = () => !!S.info && /test/.test(S.info.net || '');
   const pills = (more = '') => `<div class="status">${more}<span class="pill" id="pill-chain"><i></i><span data-b="chain">Block …</span></span><span class="pill hide-ph" id="pill-src" style="--d:var(--clay)" hidden><i></i><span data-b="peers"></span></span></div>`;
@@ -536,16 +536,16 @@
     <section class="card sx-gpu" id="mv-ctl" aria-label="Mining controls">
       <div class="sx-rule sx-sw"><p class="eyebrow">Mining</p><h3 data-b="mv-st">…</h3><button class="btn big go" id="mv-btn" data-act="mine-toggle" disabled>Start mining</button><p class="mut" data-b="mv-sts"></p></div>
       <div class="sx-rule"><p class="eyebrow">Start with the wallet</p><label class="sw-t"><input type="checkbox" id="mv-start" disabled><span>Start mining when the wallet opens</span></label><p class="mut" data-b="mv-starts"></p></div>
-      <div class="sx-rule span2"><p class="eyebrow">Where it mines</p><h3 data-b="mv-where">…</h3><span class="pill mv-url" data-b="mv-url" hidden></span><p class="mut"><span data-b="mv-wheres"></span> <button class="link" type="button" data-act="mv-pool-go">Goose pool card</button></p></div>
+      <div class="sx-rule span2"><p class="eyebrow">Where it mines</p><h3 data-b="mv-where">…</h3><span class="pill mv-url" data-b="mv-url" hidden></span><p class="mut"><span data-b="mv-wheres"></span> <button class="link" type="button" data-act="mv-pool-go">RandomX pool card</button></p></div>
     </section>
     <section class="card mv-net" aria-label="The chain">
-      <div class="mv-stats">${tile('Block height', 'n-h')}${tile('Newest block', 'n-new')}${tile('Block time', 'n-bt')}${tile('Your part of the goose pool', 'n-you')}</div>
+      <div class="mv-stats">${tile('Block height', 'n-h')}${tile('Newest block', 'n-new')}${tile('Block time', 'n-bt')}${tile('Your part of the RandomX pool', 'n-you')}</div>
       <div class="tape" id="mTape" aria-label="Newest blocks"></div>
     </section>
-    <section class="card mv-pool" aria-label="The goose pool">
-      <h2><span>Goose pool</span><span class="pill" data-b="p-name">…</span></h2>
+    <section class="card mv-pool" aria-label="The RandomX pool">
+      <h2><span>RandomX pool</span><span class="pill" data-b="p-name">…</span></h2>
       <div class="pa">
-        <p class="eyebrow">Goose pool address</p>
+        <p class="eyebrow">RandomX pool address</p>
         <div class="lk-code"><span class="mono-wrap" data-b="pa-cur"></span><button type="button" class="btn sm" data-act="pa-copy" id="pa-copy">Copy</button></div>
         <form class="pa-form" data-form="pa" id="pa-form"><input class="field mono" id="pa-in" placeholder="https://pool.example.org" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Goose pool address"><button class="btn">Save</button></form>
         <label class="sw-t" id="pa-solo-l"><input type="checkbox" id="pa-solo"><span>Mine solo</span></label>
@@ -633,9 +633,9 @@
     catch (e) { PA.bad = true; PA.msg = e.message || 'The wallet could not change it.'; pullSettings(); }
     PA.busy = false; mineAddr(); }
   FORMS.pa = () => { const v = $('#pa-in').value.trim(); if (!v) { PA.bad = true; PA.msg = 'Type a goose pool address, or switch on Mine solo.'; mineAddr(); return; }
-    paSet(v, () => 'Saved. Mining uses this goose pool.'); };
+    paSet(v, () => 'Saved. Mining uses this RandomX pool.'); };
   CH['pa-solo'] = t => { if (t.checked) paSet('', () => 'Saved. This wallet mines solo.');
-    else { const v = $('#pa-in').value.trim() || PA.last || ''; if (!v) { t.checked = true; PA.bad = true; PA.msg = 'Type a goose pool address first.'; mineAddr(); return; } paSet(v, () => 'Saved. Mining uses this goose pool.'); } };
+    else { const v = $('#pa-in').value.trim() || PA.last || ''; if (!v) { t.checked = true; PA.bad = true; PA.msg = 'Type a RandomX pool address first.'; mineAddr(); return; } paSet(v, () => 'Saved. Mining uses this RandomX pool.'); } };
   IN['pa-in'] = () => { PA.dirty = true; PA.msg = ''; PA.bad = false; };
   ACT['pa-copy'] = t => { const u = S.settings && S.settings.pool_url; if (u) copyText(u, t); };
   // GOOSE text of a whole number of base units from the pool (cut at 4 decimals, never rounded up)
@@ -647,7 +647,7 @@
     const p = S.pstats, m = S.mining, me = p && Array.isArray(p.list) ? p.list.find(r => r.you) : null, box = $('#mPool'); if (!box) return;
     const pct = f => Math.round(Math.min(1, Math.max(0, Number(f) || 0)) * 100) + '%';
     const st = (k, v, d) => `<div class="mt"><p class="eyebrow">${k}</p><div class="mt-v">${v}</div><p class="mt-d">${d}</p></div>`;
-    put('p-name', m && m.mode === 'alone' ? 'not used: mining alone' : (m && m.pool) || 'the goose pool');
+    put('p-name', m && m.mode === 'alone' ? 'not used: mining alone' : (m && m.pool) || 'the RandomX pool');
     const [hv, hu] = hashParts(p ? p.hashrate : 0);
     const html = !p ? `<p class="mut">${esc(S.pErr || 'Asking the goose pool…')}</p>`
       : st('Miners now', num(p.miners), `${num(p.miners_all_time)} ever`) + st('Pool speed', `${esc(hv)} <small>${hu}</small>`, S.pErr ? 'its last numbers' : 'all miners together')
@@ -665,11 +665,11 @@
     mineAddr(); mineFeed();
     swap($('#mRate'), live ? `${esc(v)}<small>${u}</small>` : `<span class="word${m && m.on ? '' : ' nil'}">${!m ? '–' : m.on ? 'Waiting' : 'Stopped'}</span>`);
     put('m-rl', !m ? 'Asking the miner…' : live ? `${m.threads} of ${m.max_threads} CPU threads · last 10 minutes` : !m.on ? 'Mining is off. Start mining turns it on.'
-      : m.state === 'pool not answering' ? 'The goose pool is not answering. Mining keeps trying.' : m.state === 'waiting for the chain' ? 'Waiting for the chain to catch up. Mining starts by itself.' : cap(m.state) + '.');
+      : m.state === 'pool not answering' ? 'The RandomX pool is not answering. Mining keeps trying.' : m.state === 'waiting for the chain' ? 'Waiting for the chain to catch up. Mining starts by itself.' : cap(m.state) + '.');
     spark($('#mRateSpark'), MINE.rates, 'var(--clay)');
     const alone = !!m && m.mode === 'alone';
     mineCtl(m, live, alone);
-    put('m-sh', !m ? '…' : alone ? '–' : num(m.shares)); put('m-sh-d', !m ? '' : alone ? 'mining alone: no shares' : 'accepted by the goose pool');
+    put('m-sh', !m ? '…' : alone ? '–' : num(m.shares)); put('m-sh-d', !m ? '' : alone ? 'mining alone: no shares' : 'accepted by the RandomX pool');
     put('m-bl', !m ? '…' : num(m.blocks)); put('m-bl-d', alone ? 'found alone, this session' : 'alone only: the pool finds its own');
     put('m-earn', g4(SES.earned)); put('m-earn-d', SES.paid === 1 ? '1 payout reached you' : `${SES.paid} payouts reached you`);
     put('m-day', g4(minedSince(dayStart()))); put('m-day-d', 'GOOSE since midnight');
@@ -687,10 +687,10 @@
   // the hero's caption and the controls band: the big Start / Stop (mining.set, as the bar's switch), start with the wallet, where it mines
   function mineCtl(m, live, alone) {
     const hero = $('#mv-hero'); if (!hero) return;
-    const wait = !!m && m.on && !live, why = !m ? '' : m.state === 'pool not answering' ? 'The goose pool is not answering. Mining keeps trying.' : m.state === 'waiting for the chain' ? 'Waiting for the chain to catch up. Mining starts by itself.' : cap(m.state || 'starting') + '.';
+    const wait = !!m && m.on && !live, why = !m ? '' : m.state === 'pool not answering' ? 'The RandomX pool is not answering. Mining keeps trying.' : m.state === 'waiting for the chain' ? 'Waiting for the chain to catch up. Mining starts by itself.' : cap(m.state || 'starting') + '.';
     hero.classList.toggle('running', live); hero.classList.toggle('warn', wait);
-    put('mv-head', !m ? 'Asking the miner' : live ? (alone ? 'Mining alone' : 'Mining for the goose pool') : m.on ? 'Mining, not hashing yet' : 'Mining is off');
-    put('mv-lede', !m ? '' : live ? `Your CPU is hashing ${alone ? 'alone for the next block' : 'for the goose pool'}, and the goose is raiding the campus.` : m.on ? why : 'Press Start mining and the goose starts running laps.');
+    put('mv-head', !m ? 'Asking the miner' : live ? (alone ? 'Mining alone' : 'Mining for the RandomX pool') : m.on ? 'Mining, not hashing yet' : 'Mining is off');
+    put('mv-lede', !m ? '' : live ? `Your CPU is hashing ${alone ? 'alone for the next block' : 'for the RandomX pool'}, and the goose is raiding the campus.` : m.on ? why : 'Press Start mining and the goose starts running laps.');
     const b = $('#mv-btn'); b.disabled = !m || S.mBusy; b.textContent = m && m.on ? 'Stop mining' : 'Start mining'; b.classList.toggle('ink', !!m && m.on); b.classList.toggle('go', !m || !m.on);
     put('mv-st', !m ? '…' : live ? 'On, mining now' : m.on ? 'On, waiting' : 'Off');
     put('mv-sts', !m ? 'Asking the miner…' : m.on ? `${m.threads} of ${m.max_threads} CPU threads. The bar below has the same switch.` : 'The bar below has the same switch.');
@@ -1576,7 +1576,7 @@
     else if (m.state === 'pool not answering') A1.push(['bad', 'The goose pool is not answering right now']);
     else if (m.on && m.state === 'waiting for the chain') A1.push(['wait', 'Mining waits for the chain']);
     else if (m.mode === 'alone') A1.push(m.on ? ['ok', 'Mining alone on your own node'] : ['info', 'Mining is off. When it runs, it mines alone on your own node.']);
-    else A1.push(m.on ? ['ok', 'Mining with the goose pool'] : ['info', 'Mining is off. When it runs, it mines with the goose pool.']);
+    else A1.push(m.on ? ['ok', 'Mining with the RandomX pool'] : ['info', 'Mining is off. When it runs, it mines with the RandomX pool.']);
     if (!s) A1.push(['wait', 'Checking Kessler@Home']);
     else {
       const team = `the GOOSECOIN team (team ${int(s.team)})`;
