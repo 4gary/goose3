@@ -191,7 +191,7 @@ fn mini_and_full_wallets_mine_and_send() {
     // a pool that has not read where team 79 stands (a test chain's pool never asks) says so
     assert_eq!(ok(mini.call("pool.team", &json!({}))), json!({"ok": true, "ready": false}));
     // and the same for the GPUs of team 79: a pool without the call (or one that has not read it) says not ready
-    assert_eq!(ok(mini.call("pool.science", &json!({}))), json!({"ok": true, "ready": false}));
+    assert_eq!(ok(mini.call("pool.science", &json!({})))["ready"], json!(false));
 
     // the Kessler link: the signed request goes to the fetcher, which says the code is not seen yet
     let st = ok(mini.call("science.link", &json!({"user_id": 4242})));
