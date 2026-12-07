@@ -9,6 +9,7 @@ on:
       - "node/Cargo.lock"
       - "node/**/Cargo.toml"
       - "node/deny.toml"
+      - "node/.cargo/**"
       - ".github/workflows/node-supply-chain.yml"
   push:
     branches: [main]
