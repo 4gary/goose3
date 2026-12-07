@@ -367,3 +367,57 @@ fn signing_out_when_the_client_cannot_start_ends_in_words_with_science_off() {
     b.close();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_installed_boincs_account_is_used_only_when_asked_and_leaves_no_secret_behind() {
+    let dir = std::env::temp_dir().join(format!("goose-account-installed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let f = Fake::new("installed", Kind::Good, 31991);
+    let site = site(true);
+    let b = wallet(&dir, &f, site.clone(), 31991);
+
+    // no installed BOINC with the account: nothing is offered, and asking changes nothing
+    let theirs = dir.join("installed-boinc");
+    b.set_installed_dirs(vec![theirs.clone()]);
+    let s = b.call("science.status", &json!({}));
+    assert_eq!(s["installed_account"], false, "{s}");
+    let r = b.call("science.use_installed_account", &json!({}));
+    assert_eq!(r["ok"], false, "{r}");
+
+    // a file that is not an account file is offered (it opens) but refused in words when used
+    std::fs::create_dir_all(&theirs).unwrap();
+    let file = theirs.join("account_kesslerathome.org.xml");
+    std::fs::write(&file, "<account>nothing here</account>").unwrap();
+    assert_eq!(b.call("science.status", &json!({}))["installed_account"], true);
+    let r = b.call("science.use_installed_account", &json!({}));
+    assert_eq!(r["ok"], true, "{r}");
+    let s = finish(&b);
+    assert_eq!(s["account"], "failed", "{s}");
+    assert_eq!(s["setup_note"], "the Kessler@Home account in your BOINC could not be read");
+    assert!(!f.read("cmd.log").contains("project_attach"));
+
+    // a real one: the wallet's own client is given the key, the team is joined; nothing else of BOINC's is touched
+    std::fs::write(&file, format!("<account>\n<master_url>https://kesslerathome.org/</master_url>\n<authenticator>{KEY}</authenticator>\n</account>\n")).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let r = b.call("science.use_installed_account", &json!({}));
+    assert_eq!(r["ok"], true, "{r}");
+    let s = finish(&b);
+    assert_eq!((s["account"].as_str(), s["team_state"].as_str()), (Some("signed in"), Some("joined")), "{s}");
+    assert_eq!(s["gpu"], "off", "using the account does not turn science on");
+    assert_eq!(s["installed_account"], false, "signed in: no more asking: {s}");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "their BOINC's file is only read");
+    assert!(f.read("cmd.log").contains("project_attach"));
+
+    // the key is where BOINC keeps it, in no answer and in no file the wallet wrote
+    let mut files = vec![];
+    files_under(&dir, &mut files);
+    for p in files.iter().filter(|p| !p.starts_with(&theirs) && p.file_name().is_none_or(|n| n != "account_kesslerathome.org.xml")) {
+        let text = String::from_utf8_lossy(&std::fs::read(p).unwrap()).to_string();
+        assert!(!text.contains(KEY), "{} holds the key", p.display());
+    }
+    for v in [&s, &r, &b.call("settings.get", &json!({}))] {
+        assert!(!v.to_string().contains(KEY));
+    }
+    assert!(!f.read("client.log").contains(KEY));
+    let _ = std::fs::remove_dir_all(&dir);
+}

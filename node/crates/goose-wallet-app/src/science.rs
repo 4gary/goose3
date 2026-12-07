@@ -187,6 +187,22 @@ fn boinc_dir(dirs: &[PathBuf]) -> Option<PathBuf> {
     dirs.iter().find(|d| d.join("client_state.xml").exists()).cloned()
 }
 
+/// The Kessler@Home account file of a BOINC installed on this PC, if one is there and this account may open it
+/// (the file is only opened, not read: its key is read later, and only after the person said yes). A BOINC
+/// service on Linux usually keeps it where only its own account can read it: then there is none here.
+pub fn installed_account_file(other_dirs: Option<&[PathBuf]>) -> Option<PathBuf> {
+    match other_dirs {
+        Some(d) => installed_account_file_in(d),
+        None => installed_account_file_in(&boinc_dirs()),
+    }
+}
+
+fn installed_account_file_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter()
+        .map(|d| d.join(format!("account_{}.xml", crate::kessler::HOST)))
+        .find(|f| std::fs::File::open(f).is_ok_and(|h| h.metadata().is_ok_and(|m| m.is_file())))
+}
+
 /// `boinccmd` by its full path only (a bare name would also find a program of that name in the wallet's
 /// folder).
 fn boinccmd_exe() -> Option<PathBuf> {
@@ -918,6 +934,8 @@ pub struct Watch {
     pub port: Option<u16>,
     /// Another `boinccmd` than the installed one. For tests only (a stand-in).
     pub boinccmd: Option<PathBuf>,
+    /// Other data folders than BOINC's own, to look for an installed BOINC's Kessler account file in. For tests only.
+    pub installed_dirs: Option<Vec<PathBuf>>,
     /// The client that comes with the wallet, when this build has one (`Bundle::find`, or a stand-in in tests).
     pub bundle: Option<Bundle>,
     /// How long the bundled client may stay silent before it is ended (None: `START_WAIT`; tests set less).
