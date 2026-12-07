@@ -264,6 +264,14 @@ file (`/stats/team.gz`) itself, on a thread of its own and at most once an hour 
 chain asks nobody and answers `ready` false. Wallets and web pages read this call and never ask the statistics
 site themselves. Only numbers are taken from the file. It changes no rule of the chain.
 
+**Rust node addition:** `GET /pool/science` (pool mode only, 404 otherwise; read-only; answers to web pages too)
+answers how fast each worker (host) of team 79 does science: `{ok, team, ready, updated, workers, count}`, with
+`ready` false until the pool has read the numbers (then nothing else), `updated` the unix time of the read,
+`count` all team hosts and `workers` the fastest 100, each `{id (host id), user (user id), gpu (first card model,
+cleaned, or null), credit (whole), credit_hour (recent average per hour, 1 decimal), last_seen (or null)}`, by
+`credit_hour` descending. The pool reads `/stats/user.gz` and `/stats/host.gz` like the team file (same hourly
+cache and retry, a test chain asks nobody); no name of a user or host is kept. It changes no rule of the chain.
+
 ## 5. The node's own controls (`/local/`), 07 §8
 
 Answered only to requests that (a) come from the same machine, (b) carry the header

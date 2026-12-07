@@ -7,6 +7,7 @@ pub mod pool;
 pub mod poolstore;
 pub mod rx;
 pub mod solo;
+pub mod science;
 pub mod team;
 
 pub use member::PoolMember;

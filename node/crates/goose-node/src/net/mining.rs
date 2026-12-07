@@ -713,6 +713,24 @@ pub fn pool_team(n: &Arc<Node>) -> (u16, Value) {
     (200, n.team.answer(now))
 }
 
+/// `GET /pool/science` (Rust node addition, read-only): per-worker science speed of team 79 (mine/science.rs),
+/// read and kept like `pool_team`.
+pub fn pool_science(n: &Arc<Node>) -> (u16, Value) {
+    let now = n.clock.now();
+    if let Some(source) = n.science.due(now) {
+        let me = n.clone();
+        let read = move || {
+            let at = me.clock.now();
+            let got = std::panic::catch_unwind(|| crate::mine::science::read(&source, at, &me.lim)).unwrap_or(None);
+            me.science.done(me.clock.now(), got);
+        };
+        if std::thread::Builder::new().name("science-stats".into()).spawn(read).is_err() {
+            n.science.done(now, None);
+        }
+    }
+    (200, n.science.answer())
+}
+
 pub fn pool_hello(n: &Arc<Node>, a: &Map<String, Value>, peer: &str) -> W<(u16, Value)> {
     let h = read_hello(a)?;
     let peer = peer_key(peer);
