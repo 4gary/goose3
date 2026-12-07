@@ -10,7 +10,7 @@
    "locked" or "no_wallet"; gooseMock.refuse() refuses the oldest send on its way; gooseMock.opened lists opened links.
    Settings has "Run my own node": settings.set {own_node} takes about 2.5 s here, flips app.info's edition, and a node
    that was just switched on is "catching up" for 9 s. &nodefail=1 makes that switch fail with words.
-   &temp=<degrees>|none (the GPU's temperature; none = unknown) &boinc=down (BOINC is not running, so no task runs).
+   &temp=<degrees>|none (the GPU's temperature; none = unknown) &boinc=down (BOINC is not running, so no task runs) or deaf (the installed BOINC runs but does not take the wallet's stop).
    The Kessler@Home link: &link=none|waiting|linked|move|switch (switch = user 4242 pays this wallet and user 777 is asked
    for instead) &fetchers=0 (no fetchers on this network, so a link waits for ever). science.link {user_id} goes to
    "waiting for the code"; after 5 s the fetchers answer "code not seen yet" and after 20 s the chain shows the link.
@@ -134,13 +134,17 @@
   const settings = () => ({ threads: st.mining.threads, max_threads: st.mining.max_threads, proxy: st.settings.proxy, pool_url: mini() ? POOL_URL : st.settings.pool_url, start_mining: st.settings.start_mining, mining_toasts: !!st.settings.mining_toasts, idle_lock: !!st.settings.idle_lock, idle_lock_minutes: 15, own_node: !mini() });
   function science() {
     const s = st.sci; if (s.gpu === 'paused' && s.paused_until && s.paused_until <= now()) { s.gpu = 'off'; s.paused_until = null; }   // a pause that runs out reads "off" (UI-CONTRACT.md): science never starts again by itself
-    const down = O.client === 'none' || O.boinc === 'down', boinc = O.client === 'none' ? 'BOINC was not found on this PC' : down ? 'BOINC is not running' : 'connected';
+    // ?boinc=deaf: the installed BOINC runs but does not answer the wallet, so a stop cannot be made
+    const deaf = O.client === 'installed' && O.boinc === 'deaf';
+    const down = O.client === 'none' || O.boinc === 'down' || deaf, boinc = O.client === 'none' ? 'BOINC was not found on this PC' : deaf ? 'BOINC would not let this account control it' : down ? 'BOINC is not running' : 'connected';
+    const stop_unsure = deaf && s.gpu !== 'on';
     const battery = s.gpu === 'on' && s.pause_on_battery && s.on_battery, resting = down || s.gpu !== 'on' || battery;
     const temp_c = O.temp === 'none' ? null : /^[0-9]+$/.test(O.temp || '') ? +O.temp : resting ? 41 : 66 + Math.floor(Date.now() / 5000) % 5;
     const hot = s.gpu === 'on' && temp_c != null && temp_c > s.temp_limit_c, running = !resting && !hot;
-    const why = s.gpu === 'off' ? 'You switched it off.' : s.gpu === 'paused' ? 'You paused it.' : down ? 'BOINC is not running, so no science task can start. Open BOINC and it picks up again.' : battery ? 'The laptop is on battery, so the lab is resting.' : hot ? `The GPU is at ${temp_c} degrees, over your limit of ${s.temp_limit_c}. Science waits until it cools.` : '';
+    const why = stop_unsure ? `The wallet could not stop BOINC's GPU work: ${boinc}. BOINC may still be using the GPU: stop it in BOINC Manager.`
+      : s.gpu === 'off' ? 'You switched it off.' : s.gpu === 'paused' ? 'You paused it.' : deaf ? `GPU science runs through BOINC, and the wallet cannot reach it: ${boinc}.` : down ? 'BOINC is not running, so no science task can start. Open BOINC and it picks up again.' : battery ? 'The laptop is on battery, so the lab is resting.' : hot ? `The GPU is at ${temp_c} degrees, over your limit of ${s.temp_limit_c}. Science waits until it cools.` : '';
     const [link, user, code, link_note] = linkWords();
-    return { gpu: s.gpu, paused_until: s.paused_until, pause_on_battery: s.pause_on_battery, temp_limit_c: s.temp_limit_c, gpu_pct: s.gpu_pct, gpu_pct_live: true, on_battery: s.on_battery, temp_c, boinc, running, progress: running ? Math.round(((Date.now() / 60000) % 1) * 1000) / 1000 : null, linked: link === 'linked' || link === 'move waiting', user, link, code, link_note, allow_move_to: s.allow || null, team: 79, note: why || link_note,
+    return { gpu: s.gpu, paused_until: s.paused_until, pause_on_battery: s.pause_on_battery, temp_limit_c: s.temp_limit_c, gpu_pct: s.gpu_pct, gpu_pct_live: true, on_battery: s.on_battery, temp_c, boinc, stop_unsure, running, progress: running ? Math.round(((Date.now() / 60000) % 1) * 1000) / 1000 : null, linked: link === 'linked' || link === 'move waiting', user, link, code, link_note, allow_move_to: s.allow || null, team: 79, note: why || link_note,
       client: O.client, account: O.client === 'bundled' ? s.acct : 'none', account_name: O.client === 'bundled' ? s.acctName : null, team_state: O.client === 'bundled' && s.acct === 'signed in' ? s.team : 'unknown', setup_note: s.setup };
   }
   /* The link, in the wallet's own words (the same sentences as the backend's link_words). */

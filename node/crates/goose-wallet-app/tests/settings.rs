@@ -1255,3 +1255,65 @@ fn the_idle_lock_leaves_a_wallet_with_no_password_alone() {
     b.close();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Science is off, but the BOINC on this PC runs and will not take the wallet's stop: the screen must not say science
+/// is stopped as if it were. Once BOINC answers, the stop is made and the alarm ends; a BOINC that goes silent after
+/// it took the lasting stop is no alarm.
+#[cfg(unix)]
+#[test]
+fn a_stop_boinc_did_not_take_is_not_shown_as_stopped() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("goose-app-deaf-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let boinc = fake_boinc("deaf");
+    let deaf = boinc.dir.join("deaf-boinccmd");
+    std::fs::write(&deaf, "#!/bin/sh\necho 'Operation failed: authentication error' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&deaf, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let b = mini(&dir);
+    b.set_science_boinccmd(deaf.clone());
+    b.set_science_every(std::time::Duration::from_millis(1));
+    b.science_tick();
+    let s = b.call("science.status", &json!({}));
+    assert_eq!(s["gpu"], "off", "{s}");
+    assert_eq!(s["stop_unsure"], true, "{s}");
+    let note = s["note"].as_str().unwrap();
+    assert!(note.contains("could not stop BOINC") && note.contains("BOINC Manager"), "{note}");
+    assert!(!note.contains("GPU science is off"), "{note}");
+    // BOINC answers: the stop is made and the screen no longer doubts it
+    b.set_science_boinccmd(boinc.exe.clone());
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.science_tick();
+    let s = b.call("science.status", &json!({}));
+    assert_eq!(s["stop_unsure"], false, "{s}");
+    assert_eq!(boinc.perm(), "never");
+    assert!(boinc.sets().iter().all(|c| c != "auto"), "{:?}", boinc.sets());
+    // BOINC took the lasting stop; going silent afterwards does not undo it, so no alarm
+    b.set_science_boinccmd(deaf);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.science_tick();
+    let s = b.call("science.status", &json!({}));
+    assert_ne!(s["boinc"], "connected", "{s}");
+    assert_eq!(s["stop_unsure"], false, "{s}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A battery spell during a heat pause does not end it; with no reading after it, the pause goes on, and turning
+/// science off ends it.
+#[cfg(unix)]
+#[test]
+fn a_battery_spell_does_not_end_a_heat_pause() {
+    use goose_wallet_app::science::Want;
+    if goose_wallet_app::science::gpu_temp_c().is_some() {
+        return; // a PC whose GPU temperature can be read: this case needs one that cannot be
+    }
+    let boinc = fake_boinc("hotbat");
+    let mut w = watch_on(&boinc);
+    let mut held = false;
+    w.hot = true; // a heat pause under way
+    assert_eq!(look_on(&mut w, &mut held, true, true), Want::Battery);
+    assert_eq!(look_on(&mut w, &mut held, true, false), Want::Hot);
+    // turning science off ends it; on again, it runs
+    assert_eq!(look_on(&mut w, &mut held, false, false), Want::Off);
+    assert_eq!(look_on(&mut w, &mut held, true, false), Want::Run);
+    let _ = std::fs::remove_dir_all(&boinc.dir);
+}
