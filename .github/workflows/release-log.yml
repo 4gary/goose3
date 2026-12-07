@@ -31,6 +31,7 @@ jobs:
     if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.line == '')
     # the system the Linux program is built on (goosecoin-wallet-release.yml), so its libraries load
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     permissions:
       contents: read
       attestations: read
@@ -139,6 +140,7 @@ jobs:
       (needs.check.result == 'success' ||
        (needs.check.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.line != ''))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     # one append at a time, never two racing for the same line number (only this job: a queued append

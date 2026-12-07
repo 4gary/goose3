@@ -46,6 +46,7 @@ jobs:
   build:
     name: ${{ matrix.os }} (${{ matrix.copy }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120   # a hung build fails in 2 hours, not GitHub's 6
     strategy:
       fail-fast: false
       matrix:
@@ -169,6 +170,7 @@ jobs:
     name: Same bytes both times
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -199,6 +201,7 @@ jobs:
     needs: compare
     if: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'goosecoin-wallet-') }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
       id-token: write       # build records (attestations): GitHub signs "this run built these exact files"
