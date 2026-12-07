@@ -246,7 +246,7 @@ wallet has no network listener for any of this.
   temperature), team 79's place from `pool.team`, the science vault for this wallet, and one controls card (on / off,
   pause, on battery, heat limit). While the account is not linked, one line says this work may not be paid. Numbers the
   wallet does not have yet are marked COMING. The link card stays under Science projects.
-- The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
+- The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve (an older pool, or a number it has not read yet) shows as a dash with a plain line under it, never as COMING: a dash means "not known".
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.
 - Never show a full secret anywhere but the words screen; never put a password or the words in a URL,
