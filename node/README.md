@@ -92,7 +92,7 @@ without `--proxy 127.0.0.1` every visitor looks like one address, and the node s
 
 ## Public services
 
-goosecoin-3's seed node is https://seed.goose3.plzgib.info and its goose pool https://pool.goose3.plzgib.info (the
+goosecoin-3's seed nodes are https://seed.goose3.plzgib.info and https://seed2.goose3.plzgib.info (on another host; both are built into the wallet) and its goose pool https://pool.goose3.plzgib.info (the
 wallet's default pool); the three fetchers are https://fetcher-a.goose3.plzgib.info, `fetcher-b` and `fetcher-c`.
 They are started with `deploy/start.sh` and `../fetchers/deploy/start.py`.
 
