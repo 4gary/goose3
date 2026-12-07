@@ -807,6 +807,10 @@
           </li>
         </ol>
       </section>
+      <section class="card sx-gl" aria-labelledby="sx-gl-h">
+        <p class="eyebrow">Science workers</p><h3 id="sx-gl-h">GPUs on team 79</h3>
+        <div id="sx-gl"></div>
+      </section>
     </div>`;
   };
   // the setup card's title, score, steps and busy line, on Settings (the Science tab has a strip of dots). Returns whether anything is left to do.
@@ -860,6 +864,7 @@
     put('sx-tline', `Orbital debris simulation · the GOOSECOIN team (team ${s.team})${p != null ? ' · ' + pct + '% done' : ''}`);
     $('#sx-tbar').style.width = p != null ? pct + '%' : '0';
     lkPaint();
+    gpuList();
   }
   let sciSeq = 0;
   function setSci(s) { sciSeq++; S.sci = tidyScience(s); rbPaint(); }
@@ -902,7 +907,27 @@
     el.style.left = '50%'; el.style.top = 64 + box.children.length * 40 + 'px'; box.appendChild(el); setTimeout(() => el.remove(), 3200);
   }
   // team 79's place, as the goose pool read it (pool.team): once every 5 minutes while the Science tab is open
-  async function pullTeam() { try { S.team = await call('pool.team'); S.teamErr = false; } catch (e) { S.teamErr = true; } S.teamAt = Date.now(); sciUpd(); }
+  async function pullTeam() {
+    const [t, g] = await Promise.allSettled([call('pool.team'), call('pool.science')]);   // neither waits for the other
+    if (t.status === 'fulfilled') { S.team = t.value; S.teamErr = false; } else S.teamErr = true;
+    if (g.status === 'fulfilled') { S.gpus = g.value; S.gpusErr = false; } else { S.gpus = null; S.gpusErr = true; }
+    S.teamAt = Date.now(); sciUpd();
+  }
+  // "GPUs on team 79" (pool.science): the top 8 by credit an hour, all of them (100 at most) after "See all"
+  const GPU_ROWS = 8;
+  ACT['sx-gl-all'] = () => { SX.glAll = !SX.glAll; sciUpd(); };
+  function gpuList() {
+    const box = $('#sx-gl'), g = S.gpus && S.gpus.ready ? S.gpus : null; if (!box) return;
+    const w = g ? g.workers || [] : [];
+    if (!w.length) {
+      const p = S.gpus, txt = S.gpusErr ? 'The goose pool is not answering.' : !p ? 'The goose pool has not read the numbers yet.' : g ? `No GPUs on team ${S.sci ? S.sci.team : 79} yet.` : p.missing ? 'This goose pool does not list them.' : 'The goose pool has not read the numbers yet.';
+      swap(box, `<p class="mut">${txt}</p>`); return;
+    }
+    const day = Math.floor(Date.now() / 86400000), seen = t => { if (t == null) return '–'; const d = day - Math.floor(int(t) / 86400); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' d ago'; };
+    const all = !!SX.glAll, rows = w.slice(0, all ? w.length : GPU_ROWS), n = Math.max(int(g.count), w.length);
+    swap(box, `<div class="sx-gl-h" aria-hidden="true"><span>Credit an hour</span><span>GPU</span><span>Seen</span></div><ol class="sx-gl-l">${rows.map(r => `<li><b>${r.credit_hour == null ? '–' : r.credit_hour >= 100 ? num(r.credit_hour) : (Math.round(r.credit_hour * 10) / 10).toFixed(1)}<span class="vh"> credit an hour</span></b><span class="sx-gl-g">${r.gpu ? esc(r.gpu) : '–'}</span><span class="sx-gl-s">${seen(r.last_seen)}</span></li>`).join('')}</ol>`
+      + (w.length > GPU_ROWS ? `<button class="link sx-gl-more" type="button" data-act="sx-gl-all" aria-expanded="${all}">${all ? 'Show the top ' + GPU_ROWS : 'See all ' + num(n)}</button>` : ''));
+  }
   // "Finish setup": the setup steps live in Settings
   ACT['sx-finish'] = () => { SX.goSetup = true; location.hash = 'settings'; };
   WIRE.science = () => {

@@ -214,6 +214,9 @@ struct Inner {
 pub const ON_ITS_WAY_MAX: usize = 16;
 /// `pool.stats` lists this many miners at most (and always this wallet's own line).
 pub const POOL_LIST_MAX: usize = 200;
+/// `pool.science` hands on this many GPUs at most, each model name at most `POOL_GPU_CHARS` characters.
+pub const POOL_SCIENCE_MAX: usize = 100;
+pub const POOL_GPU_CHARS: usize = 64;
 /// `pool.team` hands on this many of the newest daily samples.
 pub const POOL_DAYS_MAX: usize = 60;
 /// `pool.stats` hands on this many hourly rows (newest last) and this many recent pool blocks (newest first).
@@ -291,6 +294,67 @@ fn pool_extras(p: &Value, mine: Option<&str>) -> Value {
         "luck_24h": luck.is_object().then(|| json!({"blocks": count(&luck["blocks"]), "expected": amount(&luck["expected"]).unwrap_or(0.0)})),
         "recent_blocks": pool_blocks(&p["recent_blocks"], mine),
         "paid_today": paid.is_object().then(|| json!({"blocks": count(&paid["blocks"]), "miners": count(&paid["miners"])}))})
+}
+
+/// The body of a ready `GET /pool/science`: at most `POOL_SCIENCE_MAX` GPUs, the fastest first, objects only.
+fn pool_science_page(o: &Value) -> Value {
+    let mut ws: Vec<Value> = o["workers"].as_array().map(|a| a.iter().filter(|w| w.is_object()).map(pool_worker).collect()).unwrap_or_default();
+    ws.sort_by(|a, b| b["credit_hour"].as_f64().unwrap_or(0.0).total_cmp(&a["credit_hour"].as_f64().unwrap_or(0.0)));
+    ws.truncate(POOL_SCIENCE_MAX);
+    json!({"ready": true, "team": crate::kessler::TEAM, "time": count(&o["time"]), "updated": count(&o["updated"]),
+        "count": count(&o["count"]).max(ws.len() as u64), "workers": ws})
+}
+
+/// One science GPU of the pool's list: numbers and a bounded model name, nothing else the pool says.
+fn pool_worker(w: &Value) -> Value {
+    // a model name is plain text from a short allowlist (the same as the pool's), cut short; anything else reads null
+    let gpu: String = w["gpu"].as_str().unwrap_or("").chars().take(POOL_GPU_CHARS).collect();
+    let gpu = gpu.trim();
+    let gpu = if gpu.chars().all(|c| c.is_ascii_alphanumeric() || " ._()+-/".contains(c)) { gpu } else { "" };
+    let speed = w["credit_hour"].as_f64().filter(|x| x.is_finite() && *x >= 0.0).map_or(0.0, |x| (x.min(1e12) * 10.0).round() / 10.0);
+    json!({"gpu": (!gpu.is_empty()).then_some(gpu), "credit": count(&w["credit"]), "credit_hour": speed,
+        "last_seen": w["last_seen"].as_u64().map(|_| count(&w["last_seen"]))})
+}
+
+#[cfg(test)]
+mod pool_science_tests {
+    use super::{pool_science_page, pool_worker, POOL_GPU_CHARS, POOL_SCIENCE_MAX};
+    use serde_json::json;
+
+    #[test]
+    fn a_science_gpu_is_numbers_and_a_short_name() {
+        let w = pool_worker(&json!({"gpu": "NVIDIA GeForce RTX 4070", "credit": 5120, "credit_hour": 812.349, "last_seen": 1796000000, "id": 7, "name": "x"}));
+        assert_eq!(w, json!({"gpu": "NVIDIA GeForce RTX 4070", "credit": 5120, "credit_hour": 812.3, "last_seen": 1796000000}));
+        let long = pool_worker(&json!({"gpu": format!("A B{}", "x".repeat(500)), "credit": -1, "credit_hour": -3, "last_seen": null}));
+        assert_eq!(long["gpu"].as_str().unwrap().chars().count(), POOL_GPU_CHARS);
+        assert!(long["gpu"].as_str().unwrap().starts_with("A Bx"));
+        assert_eq!((long["credit"].clone(), long["credit_hour"].clone(), long["last_seen"].clone()), (json!(0), json!(0.0), json!(null)));
+        for bad in [json!({"gpu": null}), json!({"gpu": "  "}), json!({"gpu": 5})] {
+            assert!(pool_worker(&bad)["gpu"].is_null(), "{bad}");
+        }
+        // only A-Za-z0-9 and " ._()+-/" pass: a bidi override, a zero-width space, accents, a newline read null
+        for bad in ["RTX\u{202e}4070", "RTX\u{200b}4070", "Radeon RX 7900 XTX\u{e9}", "caf\u{e9}", "A\nB", "<b>x</b>"] {
+            assert!(pool_worker(&json!({"gpu": bad}))["gpu"].is_null(), "{bad:?}");
+        }
+        assert_eq!(pool_worker(&json!({"gpu": "AMD Radeon RX 7900 XTX (gfx1100)/x+y_z-1.0"}))["gpu"], "AMD Radeon RX 7900 XTX (gfx1100)/x+y_z-1.0");
+    }
+
+    #[test]
+    fn a_ready_science_page_is_cut_sorted_and_bounded() {
+        let mut ws: Vec<_> = (0..150).map(|i| json!({"gpu": format!("G{i}"), "credit_hour": i})).collect();
+        ws.insert(3, json!("junk"));
+        ws.push(json!(null));
+        let p = pool_science_page(&json!({"ready": true, "time": 1796000100, "updated": 1796000200, "count": 7, "workers": ws}));
+        let list = p["workers"].as_array().unwrap();
+        assert_eq!(list.len(), POOL_SCIENCE_MAX);
+        assert_eq!((list[0]["gpu"].clone(), list[99]["gpu"].clone()), (json!("G149"), json!("G50")));
+        assert_eq!((p["ready"].clone(), p["time"].clone(), p["updated"].clone()), (json!(true), json!(1796000100u64), json!(1796000200u64)));
+        assert_eq!(p["count"], json!(100), "count is never less than the list");
+        let big = pool_science_page(&json!({"ready": true, "count": 4000, "workers": [{"credit_hour": 1}]}));
+        assert_eq!((big["count"].clone(), big["workers"].as_array().unwrap().len()), (json!(4000), 1));
+        let none = pool_science_page(&json!({"ready": true, "workers": "nope"}));
+        assert_eq!((none["workers"].clone(), none["count"].clone()), (json!([]), json!(0)));
+    }
 }
 
 #[cfg(test)]
@@ -666,6 +730,7 @@ impl Backend {
             "chain.tx" => self.chain_tx(args),
             "pool.stats" => self.pool_stats(),
             "pool.team" => self.pool_team(),
+            "pool.science" => self.pool_science(),
             "report.send" => self.report_send(args),
             "settings.get" => self.settings_get(),
             "settings.set" => self.settings_set(args),
@@ -1512,6 +1577,18 @@ impl Backend {
             "gap_ahead": o["gap_ahead"].as_u64().map(|_| count(&o["gap_ahead"])), "created": o["created"].as_u64().map(|_| count(&o["created"])),
             "updated": count(&o["updated"]),
             "first": day(&o["first"]), "history": history}))
+    }
+
+    /// `pool.science`: the pool's `GET /pool/science` (the GPUs on team 79 and their speed), numbers and a bounded
+    /// GPU model text only. A pool that has no such call yet, or has not read the numbers, reads `ready` false.
+    fn pool_science(&self) -> R {
+        let Some(o) = self.pool_page("/pool/science")? else {
+            return Ok(json!({"ready": false, "missing": true}));   // an older pool without the call
+        };
+        if o["ready"] != json!(true) {
+            return Ok(json!({"ready": false}));
+        }
+        Ok(pool_science_page(&o))
     }
 
     /// `report.send`: a bug report to this wallet's own goose pool (`POST /pool/report`, issue #107). The body holds
