@@ -3,8 +3,9 @@
 How to build and run the wallet on Linux, with GPU science through the distribution's BOINC client. There is no
 Linux download yet: you build it from this repository.
 
-Tried on Ubuntu 24.04, Debian, Fedora 42, Arch Linux and openSUSE Tumbleweed, all under WSL2 with an NVIDIA
-card. A PC with Linux installed directly has not been tried.
+Tested so far on Fedora 42 under WSL2 with an NVIDIA card. Ubuntu 24.04, Debian, Arch Linux and openSUSE
+Tumbleweed (also under WSL2) are being tested now, and this page is updated with their results. A PC with Linux
+installed directly has not been tried.
 
 ## 1. Packages
 
