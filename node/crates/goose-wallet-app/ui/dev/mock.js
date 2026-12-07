@@ -123,7 +123,7 @@
     const blocks = Array.from({ length: 8 }, (_, i) => ({ height: st.height - i * 9, time: now() - 600 - i * 3100, address: mix[i === 2 ? 0 : (i % mix.length)], you: i === 2, effort: [0.62, 1.4, 0.8, 2.35, 1.0, 0.31, 1.15, 0.9][i], reward: 220000000 }));
     return { reward: 220000000, miners_part: 43560000, hours, luck_24h: { blocks: 4, expected: 3.6 }, recent_blocks: blocks, paid_today: { blocks: 2, miners: 87120000 }, vault: { height: st.height - 9, time: now() - 4100, set_aside: 53400000 } };
   }
-  const POOL = 'the goose pool', POOL_URL = 'https://pool.goosecoin.test'; st.settings.pool_url = O.mode === 'alone' ? '' : POOL_URL;
+  const POOL = 'the RandomX pool', POOL_URL = 'https://pool.goosecoin.test'; st.settings.pool_url = O.mode === 'alone' ? '' : POOL_URL;
 
   const subs = {};
   const emit = (ev, data) => (subs[ev] || []).forEach(fn => { try { fn(JSON.parse(JSON.stringify(data))); } catch (e) { console.error(e); } });

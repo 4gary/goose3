@@ -255,6 +255,7 @@ wallet has no network listener for any of this.
   then a team 79 row from `pool.team` (place, place by recent credit, team credit a day, credit to the next place).
   While the account is not linked, one line says this work may not be paid. Numbers the wallet does not have yet are
   marked COMING. The link card stays under Science projects.
+- Tab order in the side rail: Wallet, Mine, Science, Pool, Explorer, Settings. Science's icon is a graphics card (the GPU), Pool's a CPU chip. The CPU mining side is labeled "RandomX" (the Pool tab's "MINING · RANDOMX", the Mine tab's "RandomX pool" card), never "goose pool", which on screen means the GPU science side. Only display words changed: the pool address, `pool_url` and the commands are the same. If the work algorithm changes, change these labels with it.
 - The Pool tab itself only shows: it never switches science or mining (the bar under it does). What the pool does not serve yet is marked COMING.
   Its goose has no teeth (his mouth opens to 0.28 at most).
 - Copying (an address) uses `navigator.clipboard`, falling back to `document.execCommand("copy")`.

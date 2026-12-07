@@ -21,7 +21,7 @@ const GOOSE_POOL = (() => {
     return x.head('Pool', 'The whole goose pool: mining and science, side by side.', '<a class="pill plink" href="#mine">This PC: Mine</a>') + `<div class="poolview">
       <div class="psc"><canvas id="poolCanvas" role="img" aria-label="The goose floats in a striped ring in a swimming pool. Coins rain into the water when the goose pool finds a block, and a radar dish pings when this PC finishes a science task."></canvas>
         <div class="pst l" id="pMine"></div><div class="pst r" id="pSci"></div><div class="ptoast" id="pToast" role="status"></div></div>
-      <div class="two"><div class="pcol"><h2 class="wfh">Mining <small>goose pool</small></h2>
+      <div class="two"><div class="pcol"><h2 class="wfh">Mining <small>RandomX</small></h2>
         <div class="card strip h1" id="pStrip"></div>
         <div class="card c h2"><div class="k"><span>POOL SPEED, 24 H</span><span class="tap" id="pSpeedD"></span></div><div class="fig wide" id="pSpeed"></div></div>
         <div class="card c h3"><div class="k">EVERY BLOCK IS SPLIT LIKE THIS</div><div class="psplit">${SPLIT.map(s => `<div style="flex:${s[1]};background:${s[2]}">${s[1] > 0.15 ? Math.round(s[1] * 100) + '%' : ''}</div>`).join('')}</div>
@@ -42,12 +42,12 @@ const GOOSE_POOL = (() => {
     const x = P.x, s = P.stats, t = P.team, G = P.gpus && P.gpus.ready && Array.isArray(P.gpus.workers) ? P.gpus : null, sci = x.S.sci, $ = x.$, set = (id, html) => { const e = $(id); if (e && e.dataset.h !== html) { e.dataset.h = html; e.innerHTML = html; } };
     if (!$('#pStrip')) return;
     const hp = s ? x.hashParts(s.hashrate) : ['–', ''], m = me(), cut = s ? x.cut(s) : null, mine = x.S.mining || {}, myHp = x.hashParts(mine.on ? mine.hashrate : 0);
-    set('#pMine', `<span class="k">MINING · GOOSE POOL</span><span class="pbig">${hp[0]}<small>${hp[1]}</small></span>` + (s ? `<span class="pt">${x.num(s.miners)} miner${s.miners === 1 ? '' : 's'} · ${x.num(s.blocks.day)} block${s.blocks.day === 1 ? '' : 's'} today</span><span class="ps">${P.err ? 'The goose pool is not answering: these are its last numbers.' : x.num(s.window_shares) + ' shares in the pay window'}</span>`
+    set('#pMine', `<span class="k">MINING · RANDOMX</span><span class="pbig">${hp[0]}<small>${hp[1]}</small></span>` + (s ? `<span class="pt">${x.num(s.miners)} miner${s.miners === 1 ? '' : 's'} · ${x.num(s.blocks.day)} block${s.blocks.day === 1 ? '' : 's'} today</span><span class="ps">${P.err ? 'The goose pool is not answering: these are its last numbers.' : x.num(s.window_shares) + ' shares in the pay window'}</span>`
       : `<span class="pt">${P.err ? 'The goose pool is not answering. Trying again.' : 'Asking the goose pool…'}</span>`));
     const run = !!sci && sci.running, prog = run && sci.progress != null ? sci.progress : null;
     set('#pSci', `<span class="k">SCIENCE · KESSLER TEAM 79</span>` + (t && t.ready ? `<span class="pbig">#${x.num(t.rank)}<small>of ${x.num(t.teams)} teams</small></span><span class="pt">${big(t.recent_credit)} credit a day, lately</span>` : `<span class="pbig ghost">#–</span><span class="pt">The pool has not read the team's place yet</span>`)
       + (prog != null ? `<span class="pm g"><i style="width:${pct(prog)}"></i></span>` : '') + `<span class="ps">${run ? 'your GPU: task ' + (prog != null ? pct(prog) + ' done' : 'running') : 'your GPU: no science task now'}</span>`);
-    set('#pStrip', !s ? st('GOOSE POOL', '–', P.err ? 'not answering' : 'asking…') : st('MINERS ONLINE', x.num(s.miners), `${x.num(s.sessions)} connection${s.sessions === 1 ? '' : 's'}`) + st('BLOCKS TODAY', x.num(s.blocks.day), `${x.num(s.blocks_found)} all time`) + st('LUCK, 24 H', luck(s), 'found against expected')
+    set('#pStrip', !s ? st('RANDOMX POOL', '–', P.err ? 'not answering' : 'asking…') : st('MINERS ONLINE', x.num(s.miners), `${x.num(s.sessions)} connection${s.sessions === 1 ? '' : 's'}`) + st('BLOCKS TODAY', x.num(s.blocks.day), `${x.num(s.blocks_found)} all time`) + st('LUCK, 24 H', luck(s), 'found against expected')
       + st('PAY WINDOW', x.num(s.window_shares), 'newest shares') + st('YOU', `${myHp[0]}<small>${myHp[1]}</small>`, m && s.shares.day ? (m.shares.day / s.shares.day * 100).toFixed(1) + '% of today\'s shares' : 'no shares today', 'me')
       + st('NEXT CUT', cut != null ? cut : '–', 'GOOSE, your part of a block', 'me') + st('YOUR UPTIME', m ? pct(m.uptime.day) : '–', m ? pct(m.uptime.week) + ' over 7 days' : 'today', 'me') + paid(s));
     const rows = s ? s.list.filter(r => r.shares.day > 0).sort((a, b) => b.shares.day - a.shares.day).slice(0, 40) : [];
