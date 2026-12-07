@@ -176,7 +176,7 @@
   const tidyMining = m => Object.assign({}, m, { on: !!m.on, threads: int(m.threads), max_threads: Math.max(1, int(m.max_threads)), hashrate: Number(m.hashrate) || 0, shares: int(m.shares), blocks: int(m.blocks), state: String(m.state || '') });
   const tidySettings = s => Object.assign({}, s, { threads: int(s.threads), max_threads: Math.max(1, int(s.max_threads)), proxy: String(s.proxy || ''), start_mining: !!s.start_mining, mining_toasts: !!s.mining_toasts, idle_lock: !!s.idle_lock, idle_lock_minutes: Math.max(1, int(s.idle_lock_minutes) || 15), own_node: !!s.own_node });
   const tidyScience = s => Object.assign({}, s, { temp_limit_c: int(s.temp_limit_c) || 80, gpu_pct: Math.max(30, Math.min(100, int(s.gpu_pct) || 100)), team: s.team == null ? 79 : int(s.team), paused_until: s.paused_until == null ? null : int(s.paused_until),
-    temp_c: s.temp_c == null || !Number.isFinite(Number(s.temp_c)) ? null : Math.round(Number(s.temp_c)), boinc: String(s.boinc == null ? 'connected' : s.boinc).slice(0, 90),
+    temp_c: s.temp_c == null || !Number.isFinite(Number(s.temp_c)) ? null : Math.round(Number(s.temp_c)), boinc: String(s.boinc == null ? 'connected' : s.boinc).slice(0, 90), stop_unsure: s.stop_unsure === true,
     link: LINKS.includes(s.link) ? s.link : s.linked ? 'linked' : 'none', user: s.user == null || s.user === '' ? null : String(s.user).slice(0, 20),
     code: typeof s.code === 'string' && s.code ? s.code.slice(0, 80) : null, allow_move_to: typeof s.allow_move_to === 'string' && s.allow_move_to ? s.allow_move_to.slice(0, 90) : null, link_note: String(s.link_note == null ? '' : s.link_note).slice(0, 900), note: String(s.note == null ? '' : s.note).slice(0, 900),
     // progress: how far the running task is, 0 to 1, or null when the wallet does not know. client: whose BOINC it is.
@@ -337,7 +337,7 @@
     put('min-s', m && m.on ? `${m.threads} of ${m.max_threads} threads` : '');
     $('#w-sdot').className = { run: 'm', idle: 'm', paused: 'y' }[st] || '';
     put('sci-t', !s ? 'Asking the science client…' : { run: 'Science running', idle: 'Science is on', paused: 'Science is paused', off: 'Science is off' }[st]);
-    put('sci-s', !s || st === 'off' ? '' : st === 'paused' ? sciUntil(s) : s.boinc !== 'connected' ? cap(s.boinc) : p != null ? `task ${Math.round(p * 100)}%` : st === 'run' ? '' : 'no task right now');
+    put('sci-s', !s ? '' : st === 'off' ? unsure(s, '') : st === 'paused' ? (s.stop_unsure ? s.note : sciUntil(s)) : s.boinc !== 'connected' ? cap(s.boinc) : p != null ? `task ${Math.round(p * 100)}%` : st === 'run' ? '' : 'no task right now');
     put('t-min', !m ? '…' : mining ? 'Running' : m.on ? 'Waiting' : 'Stopped'); $('#w-min').classList.toggle('zero', !mining);
   }
   function paintWallet() {
@@ -717,6 +717,10 @@
   const lkUser = s => S.moved != null && !(s && s.link === 'move waiting') ? S.moved : s ? s.user : null;
   // why GPU science rests, in the wallet's words. What the link has to say is on the link card.
   const sciSub = s => s && s.note && s.note !== s.link_note ? s.note : '';
+  // a battery or heat hold (paused with no end time) goes on by itself: its note, not "it stays off"; and off or paused
+  // while the BOINC on this PC did not take the wallet's stop: say so
+  const sciHeld = s => !!s && s.gpu === 'paused' && !s.paused_until;
+  const unsure = (s, words) => s && s.note && (s.stop_unsure || sciHeld(s)) ? s.note : words;
   const CHECK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.4 5 8.8l4.6-5.6"/></svg>';
   const teamWords = s => `The GOOSECOIN team (team ${s.team})`;
   /* The setup steps. ok: true done, false to do, null nothing to do here. btn: [label, data-act, more attributes].
@@ -837,7 +841,7 @@
     put('sx-pn', p != null ? pct : { run: 'Running', idle: 'Waiting', paused: 'Paused', off: 'Off' }[st]); put('sx-pu', p != null ? '% done' : '');
     $('#sx-eat').style.width = p != null ? pct + '%' : '0'; $('#sx-eatbar').setAttribute('aria-valuenow', p != null ? String(Math.round(p * 100)) : '0');
     put('sx-lede', st === 'run' ? 'Your GPU is simulating collision cascades of orbital debris in low Earth orbit (Kessler syndrome) for Kessler@Home.'
-      : st === 'idle' ? (sciSub(s) || 'Kessler sends new work when it has some.') : st === 'paused' ? 'When the time is up, science stays off until you turn it on.' : 'It stays off until you turn it on. Nothing starts it but you.');
+      : st === 'idle' ? (sciSub(s) || 'Kessler sends new work when it has some.') : st === 'paused' ? unsure(s, 'When the time is up, science stays off until you turn it on.') : unsure(s, 'It stays off until you turn it on. Nothing starts it but you.'));
     put('sx-temp', s.temp_c != null ? s.temp_c + ' °C' : '–'); put('sx-temp-d', `pauses above ${s.temp_limit_c} °C` + (s.on_battery == null ? '' : s.on_battery ? ' · on battery' : ' · plugged in'));
     const th = s.tasks_hour, td = s.tasks_day;
     swap($('[data-b="sx-rate"]'), th == null ? '–' : String(th)); put('sx-rate-d', th == null ? 'not read yet' : `in the last hour · ${td} in the last 24 h, from the tasks BOINC still lists`);
@@ -848,12 +852,12 @@
     put('drip', S.bal ? fmt(bal.dripping_goose) : '–'); put('drip-d', 'GOOSE, a little more every block');
     // the switch, the pause, battery and heat
     put('sciv', { run: 'On, running now', idle: 'On, no task right now', paused: ('Paused ' + sciUntil(s)).trim(), off: 'Off' }[st]);
-    put('scis', { run: 'A science task is on the GPU.', idle: down ? dot(cap(s.boinc)) : 'No science task is on the GPU now.', paused: 'After the pause it stays off until you turn it on.', off: 'Nothing starts it but you.' }[st]);
+    put('scis', { run: 'A science task is on the GPU.', idle: down ? dot(cap(s.boinc)) : 'No science task is on the GPU now.', paused: unsure(s, 'After the pause it stays off until you turn it on.'), off: unsure(s, 'Nothing starts it but you.') }[st]);
     const b = $('#sci-btn'); if (!b.dataset.ready) { b.dataset.ready = '1'; b.disabled = false; }   // the switch wakes up with the first answer
     b.textContent = st === 'off' ? 'Turn science on' : 'Turn science off'; b.classList.toggle('ink', st !== 'off'); b.classList.toggle('go', st === 'off');
     const pz = $('#sci-pause'), key = st === 'paused' ? 'p' : st === 'off' ? 'o' : 'n';
     if (pz.dataset.k !== key) { pz.dataset.k = key; pz.innerHTML = key === 'p' ? '<button class="btn sm go" data-act="sci-pause" data-h="0">Resume now</button>' : [['1', '1 h'], ['4', '4 h'], ['t', 'Until tomorrow']].map(([h, t]) => `<button class="btn sm" data-act="sci-pause" data-h="${h}"${key === 'o' ? ' disabled' : ''}>${t}</button>`).join(''); }
-    put('pauses', st === 'paused' ? 'When the time is up, science stays off until you turn it on.' : st === 'off' ? 'Science is off. Nothing to pause.' : 'After a pause, science stays off until you turn it on.');
+    put('pauses', st === 'paused' ? (sciHeld(s) ? '' : 'When the time is up, science stays off until you turn it on.') : st === 'off' ? 'Science is off. Nothing to pause.' : 'After a pause, science stays off until you turn it on.');
     $('#sci-bat').checked = !!s.pause_on_battery; put('bats', s.on_battery == null ? 'Power state unknown.' : s.on_battery ? 'On battery now.' : 'Plugged in now.');
     const tr = $('#sci-temp'); if (document.activeElement !== tr) tr.value = s.temp_limit_c; const tv = +tr.value; tr.style.setProperty('--p', ((tv - 60) / 35 * 100) + '%'); put('tempk', tv + ' °C');
     const hot = s.temp_c != null && s.temp_c > tv;
@@ -1450,8 +1454,10 @@
   function gpuText(v) {
     const s = S.sci; if (!s) return 'Asking the wallet…';
     if (s.client === 'none') return 'No BOINC was found on this PC, so there is no GPU science to hold back.';
-    const now = s.temp_c != null ? ` The card is at ${s.temp_c} °C now.` : '';
+    // where the temperature cannot be read the limit cannot work: say so
+    const now = s.temp_c != null ? ` The card is at ${s.temp_c} °C now.` : sciHeld(s) ? ' The wallet cannot read this card\'s temperature now.' : ' The wallet cannot read this card\'s temperature now, so the limit cannot hold science back.';
     return s.gpu === 'on' ? `GPU science holds above ${v} °C and goes on by itself once the card has cooled.${now}`
+      : sciHeld(s) ? `GPU science holds above ${v} °C. It is on hold now and goes on by itself when the hold ends.${now}`
       : `GPU science would hold above ${v} °C. It is ${s.gpu === 'paused' ? 'paused' : 'off'} now, and it stays off until you turn it on.${now}`;
   }
   function workText(v) {
@@ -1517,7 +1523,7 @@
       else if (s.link === 'waiting for the code') A1.push(['wait', 'Linking your Kessler@Home account to this wallet']);
       else if (s.link === 'move waiting') A1.push(['wait', 'A move of your Kessler@Home account is waiting']);
       else if (s.client !== 'none') A1.push(['info', 'No Kessler@Home account pays this wallet yet']);
-      if (s.client !== 'none') B1.push(s.gpu === 'on' ? ['ok', 'GPU science is on'] : ['info', `GPU science is ${s.gpu === 'paused' ? 'paused' + (s.paused_until ? ' until ' + esc(clock(s.paused_until)) : '') : 'off'}. It stays off until you turn it on.`]);
+      if (s.client !== 'none') B1.push(s.gpu === 'on' ? ['ok', 'GPU science is on'] : s.stop_unsure ? ['bad', esc(s.note)] : sciHeld(s) ? ['info', esc(s.note)] : ['info', `GPU science is ${s.gpu === 'paused' ? 'paused' + (s.paused_until ? ' until ' + esc(clock(s.paused_until)) : '') : 'off'}. It stays off until you turn it on.`]);
       if (s.temp_c != null) B1.push(s.temp_c > s.temp_limit_c ? ['bad', `The GPU is at ${s.temp_c} °C, over its limit of ${s.temp_limit_c} °C`] : ['ok', `The GPU is at ${s.temp_c} °C`]);
       if (s.on_battery) B1.push(['info', s.pause_on_battery ? 'On battery, so GPU science holds' : 'This PC is on battery']);
     }

@@ -880,8 +880,8 @@ impl Want {
 }
 
 #[allow(clippy::too_many_arguments)]
-/// The rule, with no side effects (tested on its own). `was_hot` keeps a pause for heat until the GPU
-/// is COOL_C under the limit.
+/// The rule, with no side effects (tested on its own). `was_hot` keeps a pause for heat until a reading
+/// shows the GPU COOL_C under the limit; a reading that fails does not end it.
 pub fn want(
     gpu_on: bool,
     paused_until: u64,
@@ -901,10 +901,11 @@ pub fn want(
     if pause_on_battery && on_battery == Some(true) {
         return Want::Battery;
     }
-    if let Some(t) = temp_c {
-        if t >= limit_c || (was_hot && t + COOL_C > limit_c) {
-            return Want::Hot;
-        }
+    match temp_c {
+        Some(t) if t >= limit_c || (was_hot && t + COOL_C > limit_c) => return Want::Hot,
+        // a heat pause ends only on a reading that shows the GPU cooled: a failed reading keeps it
+        None if was_hot => return Want::Hot,
+        _ => {}
     }
     Want::Run
 }
@@ -1175,7 +1176,8 @@ impl Watch {
         self.last = Some(Instant::now());
         self.temp_c = gpu_temp_c();
         let w = want(gpu_on, paused_until, now, pause_on_battery, on_battery, self.temp_c, limit_c, self.hot);
-        self.hot = w == Want::Hot;
+        // a battery spell does not end a heat pause: only a reading that shows the card cooled does
+        self.hot = w == Want::Hot || (self.hot && w == Want::Battery);
         self.last_want = Some(w);
         if w == Want::Off {
             self.resume_pending = false; // turned off again before BOINC answered
@@ -1491,7 +1493,9 @@ mod tests {
         assert_eq!(w(true, 0, true, None, Some(79), false), Want::Run);
         assert_eq!(w(true, 0, true, None, Some(77), true), Want::Hot); // not cool enough yet
         assert_eq!(w(true, 0, true, None, Some(75), true), Want::Run);
-        assert_eq!(w(true, 0, true, None, None, true), Want::Run); // no reading: not held for heat
+        assert_eq!(w(true, 0, true, None, None, false), Want::Run); // no reading: no heat pause starts
+        assert_eq!(w(true, 0, true, None, None, true), Want::Hot); // a failed reading does not end one
+        assert_eq!(w(false, 0, true, None, None, true), Want::Off);
     }
 
     // What BOINC 7.24's own `boinccmd --get_cc_status` printed on a real client (captured 2026-12-02).
