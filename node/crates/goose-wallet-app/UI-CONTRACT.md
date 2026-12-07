@@ -37,6 +37,7 @@ be unlocked first), "no_wallet" (there is none yet), or null.
 |---|---|---|
 | `app.info` | | `edition` ("mini": light mode, no node; "full": the wallet's own node. One app: it changes when `own_node` is switched, so read it again after a switch), `version`, `net` ("goosecoin-3" by default; "goosecoin-3-test" in a build without the launch pin), `wallet` ("none", "locked" or "open"), `protected` (bool, the key file has a password), `passphrase` (bool), `address` (or null when there is no wallet), `links` (`{kessler_team, source, explorer}`: the only links `app.open_link` opens) |
 | `app.open_link` | `url` | opens one of `app.info`'s `links` in the person's own browser |
+| `app.touch` | | the person is using the wallet now (the screens send it on their clicks and keys, at most twice a minute, while `idle_lock` is on). Nothing else |
 
 ### The wallet
 
@@ -96,12 +97,12 @@ answers an error in words. Only numbers reach the screens. Days are UTC days; "w
 | `pool.stats` | | the pool's `GET /pool/stats`: `time`, `hashrate` (hashes a second), `miners` (addresses with shares in the pay window), `sessions`, `miners_all_time`, `window_shares`, `blocks_found`, `shares` and `blocks` as `{day, week, all}`, and `list`: up to 200 miners (this wallet's own line is always among them when the pool lists it), each `{address (goose1...), you (bool: this wallet), shares, blocks (both {day, week, all}), uptime ({day, week}, each 0 to 1), last_share (time, 0 for none), hashrate (hashes a second, the pool's estimate over the last 10 minutes; null when an older pool does not send it), cut (the part of `miners_part`, 0 to 1, this miner would get if a block were found now, an estimate; null when not sent)}`. Numbers only, each null (or an empty list) when an older pool does not send it: `reward` and `miners_part` (base units of the next block, and of it what all miners together get), `hours` (up to 25 rows, newest last, each `{t (the hour's start, seconds), seconds (3600, less for the current hour), work (hashes), blocks, expected (blocks expected)}`), `luck_24h` (`{blocks, expected}`), `recent_blocks` (up to 10, newest first, each `{height, time, address (goose1...), you, effort (1 is the expected work, under 1 is lucky; null when not sent), reward}`) and `paid_today` (`{blocks, miners}`: base units paid to miners from this UTC day's pool blocks) |
 | `pool.team` | | the pool's `GET /pool/team`, where Kessler@Home team 79 stands: `ready` (false while the pool has not read the numbers, or has no such call; then nothing else), `team` (79), `rank` (by total credit, 1 is the most), `rank_recent` (by recent average credit), `teams` (how many there are), `credit`, `recent_credit`, `gap_ahead` (credit the team one place up has more, or null), `created` (when the team was made, or null), `updated` (when the pool read them), `first` (the pool's first daily sample, or null) and `history` (its newest daily samples, 60 at most, oldest first), each `{day (UTC day number), rank, teams, credit}`. The pool reads the project's public statistics itself, about once an hour: the wallet never asks the statistics site for this |
 
-### Settings (mining intensity, the proxy, mining at start, and the wallet's own node)
+### Settings (mining intensity, the proxy, mining at start, the idle lock, and the wallet's own node)
 
 | name | args | answer |
 |---|---|---|
-| `settings.get` | | `threads`, `max_threads`, `proxy` (string, "" for none), `pool_url` (the goose pool's address; "" means mining solo. The light mode's pool must be https, or this computer), `start_mining` (bool), `mining_toasts` (bool, default false: a toast for each mining, goose pool or science vault payout), `own_node` (bool, default false) |
-| `settings.set` | any of `threads`, `proxy`, `start_mining` (off for a new wallet, until the person turns it on), `mining_toasts` (bool), `own_node`, `pool_url` (own node only; light mode is refused in words. Https, or this computer, as `https://host[:port]` only: a path or user name is refused; "" mines solo; running mining moves over at once. A refused or failed change leaves the address as it was. Turning `own_node` off while solo is refused in words) | what `settings.get` gives. A proxy is `socks5://host:port` or `http://host:port`. `own_node` switches the running wallet between light mode and its own node (a few seconds; the wallet stays open; mining moves over); it can fail with words, and then nothing changed. The own node's first peer is the goose pool's node unless the app was given peers. |
+| `settings.get` | | `threads`, `max_threads`, `proxy` (string, "" for none), `pool_url` (the goose pool's address; "" means mining solo. The light mode's pool must be https, or this computer), `start_mining` (bool), `mining_toasts` (bool, default false: a toast for each mining, goose pool or science vault payout), `idle_lock` (bool, default false), `idle_lock_minutes` (read only, 15), `own_node` (bool, default false) |
+| `settings.set` | any of `threads`, `proxy`, `start_mining` (off for a new wallet, until the person turns it on), `mining_toasts` (bool), `idle_lock` (bool: with it on, 15 minutes without use lock the wallet as `wallet.lock` does, so mining stops, and send the `locked` event; the time counts from the switch and from `app.touch`; a send never asks for the password again while the wallet is open. A wallet with no password has nothing to lock: it is never locked this way, and the screens show the switch there only while it is on, so it can be turned off. Science is never touched), `own_node`, `pool_url` (own node only; light mode is refused in words. Https, or this computer, as `https://host[:port]` only: a path or user name is refused; "" mines solo; running mining moves over at once. A refused or failed change leaves the address as it was. Turning `own_node` off while solo is refused in words) | what `settings.get` gives. A proxy is `socks5://host:port` or `http://host:port`. `own_node` switches the running wallet between light mode and its own node (a few seconds; the wallet stays open; mining moves over); it can fail with words, and then nothing changed. The own node's first peer is the goose pool's node unless the app was given peers. |
 
 ### Science (Kessler@Home, team 79)
 
@@ -116,10 +117,17 @@ client's control port (127.0.0.1:31428), with a password it makes fresh for ever
 writes into the client's own folder before starting it; it drives a BOINC already on the PC only through
 BOINC's own command-line tool (`boinccmd`, which finds that BOINC's password itself). Which BOINC (`client`):
 
-- **"bundled"**: the BOINC client that comes with the wallet (Windows; `boinc.exe` and `boinccmd.exe`
-  sit in the `boinc` folder beside the wallet, and the wallet checks them against their known hashes
-  before it runs them). It has its own data folder and its own port, and never touches a BOINC the
-  person installed. The wallet starts it only while science is on (or paused) or while the person signs
+- **"bundled"**: the BOINC client the wallet runs as its own. Windows: it comes with the wallet (`boinc.exe`
+  and `boinccmd.exe` sit in the `boinc` folder beside the wallet, and the wallet checks them against their
+  known hashes before it runs them). Linux: the distribution's own client (`/usr/bin/boinc`, else
+  `/usr/bin/boinc_client`), run only if it is a regular file owned by root that
+  nobody else can write, started through `setpriv --pdeathsig KILL` so that it ends when the wallet does,
+  even if the wallet is killed (without a `setpriv` that has `--pdeathsig`, util-linux 2.33 or newer, there is no
+  own client: "installed" below; a client or `setpriv` that is there but not trusted stays "bundled" and is refused
+  with words, never replaced by the installed BOINC). Its science apps end with it when the wallet closes or science is switched off;
+  after a `kill -9` of the wallet itself they stop when BOINC's heartbeat finds the client gone (about 30 seconds). It has its own
+  data folder (Linux: `$XDG_DATA_HOME/GOOSECOIN-3/science`, else `~/.local/share/GOOSECOIN-3/science`) and
+  its own port, and never touches a BOINC the person installed (nor the BOINC service, nor `/var/lib/boinc`). The wallet starts it only while science is on (or paused) or while the person signs
   in or out, with its GPU following the rule below, and stops it when
   science is turned off and when the wallet quits. A client that does not answer the wallet is ended
   (at once when science is off or the wallet quits, after a minute otherwise), `boinc` then says why in
@@ -131,8 +139,8 @@ BOINC's own command-line tool (`boinccmd`, which finds that BOINC's password its
   CPU mode to "auto"; a CPU task that arrives later is ended at the next look. The CPU mode is not "never"
   while science runs, because in BOINC that holds the GPU's tasks too. Each task ended counts at Kessler as a
   failed one: when Kessler keeps sending them (3 or more), or one cannot be ended, `note` says so.
-- **"installed"**: a BOINC already on this PC (Linux for now, or a build of the wallet without the
-  bundle). The wallet drives it as above and never installs, starts, signs in or stops it.
+- **"installed"**: a BOINC already on this PC (Linux where the distribution's BOINC client or `setpriv` is
+  missing, or a build of the wallet without the bundle). The wallet drives it as above and never installs, starts, signs in or stops it.
 - **"none"**: no BOINC was found. `boinc` says so in plain words.
 
 A stop is "never" in BOINC and stays until the person turns science on or resumes it in the wallet: off,
@@ -200,6 +208,7 @@ screen shows `note` plainly and offers nothing to click.
 | `science_move` | `{user}` once when the chain shows someone asking to move this wallet's Kessler account to another wallet: the wallet cancels it by itself every 5 minutes; the screen tells the person to change their Kessler password |
 | `refused` | `{id, code}` when a send on its way is now refused by the chain (it will not land; its GOOSE stays) |
 | `update` | what `update.check` gives, when it changes |
+| `locked` | `{why: "idle"}` when the idle lock locked the wallet: the screens go back to the unlock screen |
 
 ## Rules for the screens
 
