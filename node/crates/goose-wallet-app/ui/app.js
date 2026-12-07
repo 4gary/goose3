@@ -118,13 +118,16 @@
   const link = k => { const l = S.info && S.info.links; return l && typeof l[k] === 'string' && l[k] ? l[k] : null; };
   const linkBtn = (k, label, cls = 'btn sm') => link(k) ? `<button class="${cls}" data-act="link" data-link="${k}" title="Opens in your browser">${label}</button>` : '';
 
+  // the bug button (issue #200): on every tab, in a corner. On a wide window it sits at the foot of the rail; on a
+  // phone it floats in the top right corner, beside the tab's name. Both open the same report sheet, which names this tab.
+  const bugBtn = w => `<button class="bug-${w}" type="button" data-act="report" data-from="tab" title="Report a bug" aria-label="Report a bug"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${A.ICON.bug}</svg></button>`;
   function shell() {
     document.body.classList.add('in-app');
     const nav = TABS.map(([t, n]) => `<a class="nav" href="#${t}" data-tab="${t}"><svg viewBox="0 0 24 24" aria-hidden="true">${A.ICON[t]}</svg><span>${n}</span></a>`).join('');
     root.innerHTML = `<div class="app"><nav class="rail" id="rail" aria-label="Tabs"><div class="mark">${A.mark(46)}</div>${nav}
-      <div class="rail-foot">${testnet() ? '<span class="rtag">TESTNET</span>' : ''}<span class="rtag" data-b="edition">${edLabel()}</span></div></nav>
+      <div class="rail-foot">${bugBtn('rail')}${testnet() ? '<span class="rtag">TESTNET</span>' : ''}<span class="rtag" data-b="edition">${edLabel()}</span></div></nav>
       <main class="stage" id="stage"></main></div>
-      <nav class="tabbar" id="tabbar" aria-label="Tabs">${nav}</nav>`;
+      <nav class="tabbar" id="tabbar" aria-label="Tabs">${nav}</nav>${bugBtn('fab')}`;
   }
   function show() {
     if (S.mode !== 'app') return;
@@ -1745,8 +1748,10 @@
   /* Report a bug (report.send): what went wrong, and if the person likes, what they were doing and a Discord name for a
      reply. The wallet adds its version, system, edition, the tab they came from, uptime, mining and science state and,
      unless unticked, its recent log scrubbed of addresses, keys, paths and IPs. "See what gets sent" shows it all. */
-  ACT.report = () => openSheet('Report a bug', `<form data-form="report" novalidate>
-    <label class="lab" for="r-text">What went wrong?</label><textarea class="field" id="r-text" rows="4" ${FIELD_OFF}></textarea>
+  // from the bug button of a tab, the report names that tab; from the Settings card, the tab the person came from
+  ACT.report = t => { REPORT.tab = t && t.dataset && t.dataset.from === 'tab' ? S.tab : (S.prevTab || S.tab); const on = (TABS.find(x => x[0] === REPORT.tab) || [])[1];
+    openSheet('Report a bug', `<form data-form="report" novalidate>
+    <label class="lab" for="r-text">What went wrong?${on ? ` <span class="mut">(on the ${on} tab)</span>` : ''}</label><textarea class="field" id="r-text" rows="4" ${FIELD_OFF}></textarea>
     <p class="mut" id="r-n">0 / 1000</p>
     <label class="lab" for="r-doing">What were you doing? <span class="mut">(optional)</span></label><textarea class="field" id="r-doing" rows="2" ${FIELD_OFF}></textarea>
     <label class="lab" for="r-contact">Your Discord name, for a reply <span class="mut">(optional)</span></label><input class="field" id="r-contact" maxlength="40" ${FIELD_OFF}>
@@ -1754,10 +1759,10 @@
     <details id="r-prev-box"><summary>See what gets sent</summary><pre class="proofbox" id="r-prev" style="height:180px">…</pre></details>
     <p class="mut">Sent to your goose pool and read by the team. Do not paste keys, passwords or secret words.</p>
     <p class="err" id="r-err" role="alert">${REPORT.solo() ? 'Reports go through your goose pool.' : ''}</p>
-    <div style="display:flex;gap:10px"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn go big" id="r-go" style="flex:1" disabled>Send</button></div></form>`);
+    <div style="display:flex;gap:10px"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn go big" id="r-go" style="flex:1" disabled>Send</button></div></form>`); };
   // lengths count characters (code points) of the trimmed text, as the desk does; a long paste is never cut, Send waits
   const REPORT = { solo: () => !!S.mining && S.mining.mode === 'alone', n: v => [...v.trim()].length,
-    args: () => ({ text: $('#r-text').value, doing: $('#r-doing').value, contact: $('#r-contact').value, tab: S.prevTab || S.tab, log: $('#r-log').checked }),
+    args: () => ({ text: $('#r-text').value, doing: $('#r-doing').value, contact: $('#r-contact').value, tab: REPORT.tab || S.prevTab || S.tab, log: $('#r-log').checked }),
     prev: async () => { const box = $('#r-prev-box'), pre = $('#r-prev'); if (!box || !box.open) return;
       try { const r = await call('report.send', Object.assign(REPORT.args(), { preview: true })); if (pre.isConnected) pre.textContent = r.preview; }
       catch (e) { if (pre.isConnected) pre.textContent = 'No preview yet: ' + dot(e && e.message); } } };
