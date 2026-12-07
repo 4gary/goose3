@@ -277,15 +277,18 @@ fn pool_blocks(v: &Value, mine: Option<&str>) -> Vec<Value> {
     v.as_array().map(|a| a.iter().filter_map(one).take(POOL_BLOCKS_MAX).collect()).unwrap_or_default()
 }
 
-/// What the pool says about the next block, its luck and what it paid today, as numbers only; every part is
-/// null (or empty) when an older pool does not send it.
+/// What the pool says about the next block, its luck, what it paid today and what its last payout day set aside
+/// for the science vault, as numbers only; every part is null (or empty) when an older pool does not send it.
 fn pool_extras(p: &Value, mine: Option<&str>) -> Value {
     let luck = &p["luck_24h"];
     let paid = &p["paid_today"];
+    let vault = &p["vault"];
+    let vault = vault.is_object().then(|| Some(json!({"height": whole(&vault["height"])?, "time": whole(&vault["time"])?, "set_aside": whole(&vault["set_aside"])?}))).flatten();
     json!({"reward": whole(&p["reward"]), "miners_part": whole(&p["miners_part"]), "hours": pool_hours(&p["hours"]),
         "luck_24h": luck.is_object().then(|| json!({"blocks": count(&luck["blocks"]), "expected": amount(&luck["expected"]).unwrap_or(0.0)})),
         "recent_blocks": pool_blocks(&p["recent_blocks"], mine),
-        "paid_today": paid.is_object().then(|| json!({"blocks": count(&paid["blocks"]), "miners": count(&paid["miners"])}))})
+        "paid_today": paid.is_object().then(|| json!({"blocks": count(&paid["blocks"]), "miners": count(&paid["miners"])})),
+        "vault": vault})
 }
 
 #[cfg(test)]
@@ -322,7 +325,8 @@ mod pool_miner_tests {
         let hours: Vec<_> = (0..30).map(|i| json!({"t": 1_700_000_000u64 + i * 3600, "seconds": 3600, "work": 5.0e6, "blocks": 1, "expected": 0.5})).collect();
         let blocks: Vec<_> = (1..=12).map(|h| json!({"height": h, "time": 1_700_000_000u64, "addr": a, "effort": 0.8, "reward": 220_000_000u64})).collect();
         let o = json!({"reward": 220_000_000u64, "miners_part": 43_560_000u64, "hours": hours, "luck_24h": {"blocks": 3, "expected": 2.5},
-            "recent_blocks": blocks, "paid_today": {"blocks": 2, "miners": 87_120_000u64}});
+            "recent_blocks": blocks, "paid_today": {"blocks": 2, "miners": 87_120_000u64},
+            "vault": {"height": 48_120, "time": 1_700_000_000u64, "set_aside": 53_400_000u64}});
         let me = goose_wallet::addr::encode(&goose_rules::codec::from_hex(&a).unwrap().try_into().unwrap());
         let r = super::pool_extras(&o, Some(me.as_str()));
         assert_eq!((r["reward"].clone(), r["miners_part"].clone()), (json!(220_000_000u64), json!(43_560_000u64)));
@@ -334,26 +338,32 @@ mod pool_miner_tests {
         assert_eq!(r["recent_blocks"][0]["you"], json!(true));
         assert!(r["recent_blocks"][0]["address"].as_str().unwrap().starts_with("goose1"));
         assert_eq!(r["paid_today"], json!({"blocks": 2, "miners": 87_120_000u64}));
+        assert_eq!(r["vault"], json!({"height": 48_120, "time": 1_700_000_000u64, "set_aside": 53_400_000u64}));
+        let none = super::pool_extras(&json!({"vault": {"height": 5, "time": 6, "set_aside": 0}}), None);
+        assert_eq!(none["vault"]["set_aside"], json!(0), "nothing set aside is a real 0, not missing");
     }
 
     #[test]
     fn an_older_pool_gives_nulls_and_empty_lists() {
         let r = super::pool_extras(&json!({"hashrate": 5}), None);
-        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null());
+        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null() && r["vault"].is_null());
         assert_eq!((r["hours"].clone(), r["recent_blocks"].clone()), (json!([]), json!([])));
     }
 
     #[test]
     fn hostile_history_is_dropped_never_passed_on() {
         let a = addr();
-        let o = json!({"reward": "lots", "miners_part": -5, "luck_24h": "<b>luck</b>", "paid_today": [1],
+        let o = json!({"reward": "lots", "miners_part": -5, "luck_24h": "<b>luck</b>", "paid_today": [1], "vault": {"height": "x", "time": 5, "set_aside": 1},
             "hours": [{"t": "now", "seconds": 3600, "work": 1.0}, {"t": 5, "seconds": 0, "work": 1.0}, {"t": 5, "seconds": 99999, "work": 1.0},
                       {"t": 5, "seconds": 60, "work": -1.0}, {"t": 5, "seconds": 60, "work": 1.0e300}, "x", null,
                       {"t": 5, "seconds": 60, "work": 7.0, "blocks": "many", "expected": "<i>"}],
             "recent_blocks": [{"height": 1, "addr": "<script>", "effort": 1.0}, {"height": 0, "addr": a}, {"addr": a}, 7,
                               {"height": 9, "time": "x", "addr": a, "effort": -3, "reward": 1.5}]});
         let r = super::pool_extras(&o, None);
-        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null());
+        assert!(r["reward"].is_null() && r["miners_part"].is_null() && r["luck_24h"].is_null() && r["paid_today"].is_null() && r["vault"].is_null());
+        for bad in [json!("<b>v</b>"), json!([1]), json!({"height": 1, "time": 2, "set_aside": -4}), json!({"height": 1, "time": 2, "set_aside": "<i>"}), json!({"height": 1, "time": 2})] {
+            assert!(super::pool_extras(&json!({"vault": bad}), None)["vault"].is_null());
+        }
         assert_eq!(r["hours"], json!([{"t": 5, "seconds": 60, "work": 7.0, "blocks": 0, "expected": 0.0}]));
         assert_eq!(r["recent_blocks"].as_array().unwrap().len(), 1);
         let b = &r["recent_blocks"][0];
