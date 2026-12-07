@@ -33,12 +33,15 @@ use wry::{NewWindowResponse, WebViewBuilder};
 
 use crate::backend::{Backend, Config, Edition};
 
+/// On Windows, WebView2 serves the app's own pages under http://goose.<host> (wry's work-around for custom schemes).
+/// The host is `localhost`, a name reserved for this machine that can never be a site on the internet (RFC 6761;
+/// `.app` is a real top-level domain whose names browsers force to https).
 #[cfg(windows)]
-const ORIGIN: &str = "http://goose.app";
+const ORIGIN: &str = "http://goose.localhost";
 #[cfg(not(windows))]
 const ORIGIN: &str = "goose://app";
 
-/// A page of the app itself: the origin exactly, then a path (`http://goose.app.example` is not one).
+/// A page of the app itself: the origin exactly, then a path (`http://goose.localhost.example` is not one).
 fn own_page(url: &str) -> bool {
     url.strip_prefix(ORIGIN)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -473,5 +476,20 @@ mod pool_default_tests {
         let mut again = mk(&dir);
         test_net_defaults(&mut again);
         assert_eq!(again.pool_url, None);
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_apps_own_origin_is_its_page() {
+        assert!(own_page(ORIGIN));
+        assert!(own_page(&format!("{ORIGIN}/index.html")));
+        assert!(!own_page(&format!("{ORIGIN}.example/index.html")));
+        assert!(!own_page(&format!("{ORIGIN}:8080/index.html")));
+        assert!(!own_page("https://goose.app/index.html"));
+        assert!(!own_page("http://goose.app/index.html"));
     }
 }
