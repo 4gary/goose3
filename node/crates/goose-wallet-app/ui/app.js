@@ -317,11 +317,13 @@
   // Mining brings up to three payouts for one block (the block reward, the goose pool, the science vault). They are one
   // line a block with the total; its breakdown opens under it. A send, or a receipt from another wallet (its id opens the
   // Explorer), is always its own line.
-  const isPayout = a => a.height != null && (a.kind === 'mined' || a.kind === 'pool' || a.kind === 'vault' || (a.kind === 'received' && !actGo(a) && !a.other));
+  const isReward = a => a.height != null && (a.kind === 'mined' || a.kind === 'pool' || a.kind === 'vault');
+  // a receipt whose sender the wallet could not read joins a block's line only when a payout shares its block
+  const isPayout = (a, heights) => isReward(a) || (a.height != null && a.kind === 'received' && !actGo(a) && !a.other && heights.has(int(a.height)));
   function actEntries(list) {
-    const out = [], at = new Map();
+    const out = [], at = new Map(), heights = new Set(list.filter(isReward).map(a => int(a.height)));
     for (const a of list) {
-      if (!isPayout(a)) { out.push({ a }); continue; }
+      if (!isPayout(a, heights)) { out.push({ a }); continue; }
       const h = int(a.height); let g = at.get(h);
       if (!g) { g = { h, items: [], base: 0n, time: a.time, a: a }; at.set(h, g); out.push(g); }
       g.items.push(a); g.base += toBase(a.amount_goose); if (int(a.time) > int(g.time)) g.time = a.time;
@@ -887,7 +889,7 @@
         <div class="sx-rule sx-sw"><p class="eyebrow">GPU science</p><h3 data-b="sciv">…</h3><button class="btn big" id="sci-btn" data-act="sci-toggle" disabled>…</button><p class="mut" data-b="scis"></p></div>
         <div class="sx-rule"><p class="eyebrow">Pause it for</p><div class="btns" id="sci-pause"></div><p class="mut" data-b="pauses"></p></div>
         <div class="sx-rule"><p class="eyebrow">When on battery</p><label class="sw-t"><input type="checkbox" id="sci-bat" aria-label="Pause science when on battery"><span>Pause science</span></label><p class="mut" data-b="bats"></p></div>
-        <div class="sx-rule"><p class="eyebrow">Heat limit <b data-b="tempk"></b></p><input type="range" id="sci-temp" min="60" max="95" step="1" value="${s.temp_limit_c || 80}" aria-label="GPU temperature limit in degrees Celsius" style="--c:var(--mint-d)"><p class="mut" data-b="temps">Pauses above this.</p></div>
+        <div class="sx-rule"><p class="eyebrow">Heat limit <b data-b="tempk"></b></p><input type="range" id="sci-temp" min="60" max="95" step="1" value="${s.temp_limit_c || 80}" aria-label="GPU temperature limit in degrees Celsius" style="--c:var(--mint-d)"><p class="mut" data-b="temps">Pauses at this.</p></div>
       </section>
       <section class="card mv-net sx-team" aria-label="Team ${s.team == null ? 79 : s.team}">
         <p class="eyebrow">Team ${s.team == null ? 79 : s.team}</p>
@@ -938,7 +940,7 @@
     $('#sx-eat').style.width = p != null ? pct + '%' : '0'; $('#sx-eatbar').setAttribute('aria-valuenow', p != null ? String(Math.round(p * 100)) : '0');
     put('sx-lede', st === 'run' ? 'Your GPU is simulating collision cascades of orbital debris in low Earth orbit (Kessler syndrome) for Kessler@Home.'
       : st === 'idle' ? (sciSub(s) || 'Kessler sends new work when it has some.') : st === 'paused' ? unsure(s, 'When the time is up, science stays off until you turn it on.') : unsure(s, 'It stays off until you turn it on. Nothing starts it but you.'));
-    put('sx-temp', s.temp_c != null ? s.temp_c + ' °C' : '–'); put('sx-temp-d', `pauses above ${s.temp_limit_c} °C` + (s.on_battery == null ? '' : s.on_battery ? ' · on battery' : ' · plugged in'));
+    put('sx-temp', s.temp_c != null ? s.temp_c + ' °C' : '–'); put('sx-temp-d', (s.temp_c == null ? `limit ${s.temp_limit_c} °C, temperature not readable` : `pauses at ${s.temp_limit_c} °C`) + (s.on_battery == null ? '' : s.on_battery ? ' · on battery' : ' · plugged in'));
     const th = s.tasks_hour, td = s.tasks_day;
     swap($('[data-b="sx-rate"]'), th == null ? '–' : String(th)); put('sx-rate-d', th == null ? 'not read yet' : `in the last hour · ${td} in the last 24 h, from the tasks BOINC still lists`);
     const t = S.team && S.team.ready ? S.team : null;
@@ -964,8 +966,8 @@
     put('pauses', st === 'paused' ? (sciHeld(s) ? '' : 'When the time is up, science stays off until you turn it on. Resume now starts it again.') : st === 'off' ? 'Science is off. Nothing to pause.' : 'After a pause, science stays off until you turn it on.');
     $('#sci-bat').checked = !!s.pause_on_battery; put('bats', s.on_battery == null ? 'Power state unknown.' : s.on_battery ? 'On battery now.' : 'Plugged in now.');
     const tr = $('#sci-temp'); if (document.activeElement !== tr) tr.value = s.temp_limit_c; const tv = +tr.value; tr.style.setProperty('--p', ((tv - 60) / 35 * 100) + '%'); put('tempk', tv + ' °C');
-    const hot = s.temp_c != null && s.temp_c > tv;
-    put('temps', s.temp_c == null ? 'Science pauses above this.' : hot ? `GPU at ${s.temp_c} °C, over the limit.` : `GPU at ${s.temp_c} °C now. Science pauses above the limit.`); $$('[data-b="temps"]').forEach(e => e.classList.toggle('bad', hot));
+    const hot = s.temp_c != null && s.temp_c >= tv;
+    put('temps', s.temp_c == null ? (sciHeld(s) ? 'The wallet cannot read this GPU\'s temperature now, so a heat pause stays until it can.' : 'The wallet cannot read this GPU\'s temperature, so the limit cannot pause science.') : hot ? `GPU at ${s.temp_c} °C, at the limit or over it.` : `GPU at ${s.temp_c} °C now. Science pauses at the limit.`); $$('[data-b="temps"]').forEach(e => e.classList.toggle('bad', hot));
     // the project row
     const row = $('#sx-kessler'); row.classList.toggle('run', st === 'run');
     put('sx-tstate', { run: 'running', idle: 'waiting', paused: 'paused', off: 'off' }[st]);
@@ -1602,9 +1604,9 @@
     if (s.client === 'none') return 'No BOINC was found on this PC, so there is no GPU science to hold back.';
     // where the temperature cannot be read the limit cannot work: say so
     const now = s.temp_c != null ? ` The card is at ${s.temp_c} °C now.` : sciHeld(s) ? ' The wallet cannot read this card\'s temperature now.' : ' The wallet cannot read this card\'s temperature now, so the limit cannot hold science back.';
-    return s.gpu === 'on' ? `GPU science holds above ${v} °C and goes on by itself once the card has cooled.${now}`
-      : sciHeld(s) ? `GPU science holds above ${v} °C. It is on hold now and goes on by itself when the hold ends.${now}`
-      : `GPU science would hold above ${v} °C. It is ${s.gpu === 'paused' ? 'paused' : 'off'} now, and it stays off until you turn it on.${now}`;
+    return s.gpu === 'on' ? `GPU science holds at ${v} °C and goes on by itself once the card has cooled.${now}`
+      : sciHeld(s) ? `GPU science holds at ${v} °C. It is on hold now and goes on by itself when the hold ends.${now}`
+      : `GPU science would hold at ${v} °C. It is ${s.gpu === 'paused' ? 'paused' : 'off'} now, and it stays off until you turn it on.${now}`;
   }
   function workText(v) {
     const s = S.sci; if (!s) return 'Asking the wallet…';
@@ -2166,7 +2168,7 @@
     root.insertAdjacentHTML('beforebegin', '<div class="upbar" id="upbar" role="status" hidden></div>');
     if (G && G.on) G.on('update', setUpdate);   // updates also come while the wallet is locked: they never touch the keys
     // the first close to the tray: the window stays a few seconds, and the wallet says it is still running
-    if (G && G.on) G.on('tray', () => toast('Still running in the tray', 'Mining and science carry on. To stop everything, choose Quit from the goose icon’s menu.', 5000, 'calm', 'tray'));
+    if (G && G.on) G.on('tray', () => { const st = S.settings || {}; toast('Still running in the tray', (st.idle_lock && S.info && S.info.protected ? `Science carries on. Mining stops when the wallet locks after ${st.idle_lock_minutes} minutes. ` : 'Mining and science carry on. ') + 'To stop everything, choose Quit from the goose icon’s menu.', 5000, 'calm', 'tray'); });
     if (!G || !G.call) { root.innerHTML = `<div class="gate"><div class="gate-wrap"><div class="gate-art">${A.gateArt()}</div><main class="gate-in"><h1>The wallet is not here.</h1><p class="why">These screens only work inside the Goose3 wallet app. To try them in a browser, open ui/dev/index.html.</p></main></div></div>`; return; }
     try { S.info = await call('app.info'); route(); }
     catch (e) { root.innerHTML = `<div class="gate"><div class="gate-wrap"><div class="gate-art">${A.gateArt()}</div><main class="gate-in"><h1>The wallet did not answer.</h1><p class="why">${esc(dot(e.message))}</p><div><button class="btn go" data-act="reload">Try again</button></div></main></div></div>`; }
