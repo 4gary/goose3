@@ -1143,6 +1143,23 @@ fn a_new_password_needs_ten_characters_but_an_older_short_one_still_opens() {
     assert!(e.contains("at least 10"), "{e}");
     b.close();
     let _ = std::fs::remove_dir_all(&dir);
+
+    // a key file sealed earlier with a short password still unlocks, shows its words and can move to a long password
+    let old = std::env::temp_dir().join(format!("goose-app-pwold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&old);
+    std::fs::create_dir_all(&old).unwrap();
+    let keys = goose_wallet::keys::Keys::from_secret(&[5u8; 32]);
+    let text = goose_wallet::keyfile::seal(&keys, "goosecoin-3-test", Some(b"short")).unwrap();
+    goose_wallet::keyfile::write_new(&old.join("wallet.key"), &text).unwrap();
+    let c = mini(&old);
+    assert_eq!(c.call("wallet.unlock", &json!({"password": "short"}))["ok"], Value::Bool(true));
+    assert_eq!(c.call("wallet.words", &json!({"password": "short"}))["ok"], Value::Bool(true));
+    assert_eq!(
+        c.call("wallet.password", &json!({"password": "short", "new_password": "a much longer one"}))["ok"],
+        Value::Bool(true)
+    );
+    c.close();
+    let _ = std::fs::remove_dir_all(&old);
 }
 
 #[test]

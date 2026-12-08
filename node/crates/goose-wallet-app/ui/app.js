@@ -1797,7 +1797,7 @@
   ACT['pw-change'] = () => { const p = S.info.protected; openSheet(p ? 'Change password' : 'Add a password', `<form data-form="pw-change"><p>${p ? 'The new password seals the key file on this PC. Your address, your GOOSE and your 24 words stay the same.' : 'A password seals the key file on this PC, so nobody using it can send your GOOSE or read your words.'}</p>
     ${p ? '<label class="lab" for="pw-cur">Current password</label><input class="field" type="password" id="pw-cur" autocomplete="current-password">' : ''}
     <label class="lab" for="pw-new">New password</label><input class="field" type="password" id="pw-new" autocomplete="new-password">
-    <p class="hint">At least 10 characters.</p><label class="lab" for="pw-new2">New password, again</label><input class="field" type="password" id="pw-new2" autocomplete="new-password">
+    <p class="hint">At least ${PW_MIN} characters.</p><label class="lab" for="pw-new2">New password, again</label><input class="field" type="password" id="pw-new2" autocomplete="new-password">
     <p class="err" id="pw-err" role="alert"></p><button class="btn go big">${p ? 'Change password' : 'Add the password'}</button></form>`, () => { const b = $('#sheet-body'); if (b) b.innerHTML = ''; }); };
   FORMS['pw-change'] = async f => { const cur = $('#pw-cur'), a = $('#pw-new').value, b = $('#pw-new2').value, e = $('#pw-err'), btn = f.querySelector('button');
     if (!a) { e.textContent = 'Type a new password.'; return; }
@@ -1966,7 +1966,7 @@
         <label class="lab" for="g-kpw">Its password</label><input class="field" type="password" id="g-kpw" autocomplete="current-password">
         <p class="err" id="g-err" role="alert"></p>
         <div class="acts"><button type="button" class="link" data-act="g-back">Back</button><button class="btn go big" id="g-go">Open my wallet</button></div></form>`,
-      pass: () => `${tag}<h1>Lock it with a password</h1><p class="why">The password seals the key file on this PC. You type it each time you open the wallet. Use at least 10 characters.</p>
+      pass: () => `${tag}<h1>Lock it with a password</h1><p class="why">The password seals the key file on this PC. You type it each time you open the wallet. Use at least ${PW_MIN} characters.</p>
         <form class="card key gcard" data-form="g-pass">
         <div class="pair"><div><label class="lab" for="g-pw">Password</label><input class="field" type="password" id="g-pw" autocomplete="new-password"></div><div><label class="lab" for="g-pw2">Password, again</label><input class="field" type="password" id="g-pw2" autocomplete="new-password"></div></div>
         <details class="adv"><summary>Advanced</summary><div class="adv-in">
@@ -1979,7 +1979,7 @@
         <div><button type="button" class="link" data-act="g-skip">Go on without a password</button></div>
         <div class="warn" id="g-skip-box" hidden><b>No password: anyone who can read this file can spend from it.</b><p>That is fine for a few test coins. It is not fine for anything you would miss.</p><div><button type="button" class="btn sm" data-act="g-skip-yes">I understand, use no password</button></div></div>
         ${steps(restore ? 2 : 1, restore ? 2 : 3)}</form>`,
-      fpass: () => `${tag}<h1>Choose a new password</h1><p class="why">It seals the key file on this PC again. Your address and your GOOSE stay the same. Use at least 10 characters.</p>
+      fpass: () => `${tag}<h1>Choose a new password</h1><p class="why">It seals the key file on this PC again. Your address and your GOOSE stay the same. Use at least ${PW_MIN} characters.</p>
         <form class="card key gcard" data-form="g-fpass">
         <div class="pair"><div><label class="lab" for="g-pw">New password</label><input class="field" type="password" id="g-pw" autocomplete="new-password"></div><div><label class="lab" for="g-pw2">New password, again</label><input class="field" type="password" id="g-pw2" autocomplete="new-password"></div></div>
         ${i.passphrase ? '<label class="lab" for="g-pp">This wallet’s passphrase</label><input class="field" type="password" id="g-pp" autocomplete="off"><p class="hint">The words open this wallet only with it.</p>' : ''}
