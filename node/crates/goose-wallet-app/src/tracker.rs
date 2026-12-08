@@ -546,7 +546,7 @@ impl Schedule {
         }
     }
 
-    /// Sends refused over their number ("number used elsewhere", or a gap) that are still within
+    /// Sends refused over their number ("number used elsewhere", or a gap) or for lack of funds that are still within
     /// [`RECHECK_BLOCKS`] of the highest tip this run saw when it first asked (a few at a look, the newest
     /// first): the node is asked where they are, so one that lands after all is corrected. Nothing is asked,
     /// and no window starts, while the node's tip (`tip`, None when it does not say) is below `floor`, the
