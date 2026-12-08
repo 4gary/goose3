@@ -938,7 +938,7 @@
     $('#sx-eat').style.width = p != null ? pct + '%' : '0'; $('#sx-eatbar').setAttribute('aria-valuenow', p != null ? String(Math.round(p * 100)) : '0');
     put('sx-lede', st === 'run' ? 'Your GPU is simulating collision cascades of orbital debris in low Earth orbit (Kessler syndrome) for Kessler@Home.'
       : st === 'idle' ? (sciSub(s) || 'Kessler sends new work when it has some.') : st === 'paused' ? unsure(s, 'When the time is up, science stays off until you turn it on.') : unsure(s, 'It stays off until you turn it on. Nothing starts it but you.'));
-    put('sx-temp', s.temp_c != null ? s.temp_c + ' °C' : '–'); put('sx-temp-d', `pauses at ${s.temp_limit_c} °C` + (s.on_battery == null ? '' : s.on_battery ? ' · on battery' : ' · plugged in'));
+    put('sx-temp', s.temp_c != null ? s.temp_c + ' °C' : '–'); put('sx-temp-d', (s.temp_c == null ? `limit ${s.temp_limit_c} °C, temperature not readable` : `pauses at ${s.temp_limit_c} °C`) + (s.on_battery == null ? '' : s.on_battery ? ' · on battery' : ' · plugged in'));
     const th = s.tasks_hour, td = s.tasks_day;
     swap($('[data-b="sx-rate"]'), th == null ? '–' : String(th)); put('sx-rate-d', th == null ? 'not read yet' : `in the last hour · ${td} in the last 24 h, from the tasks BOINC still lists`);
     const t = S.team && S.team.ready ? S.team : null;
