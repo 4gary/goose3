@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.1 (2026-12-08)
+
+Plain update, no chain change.
+
+- Quitting the wallet always leaves GPU science stopped, even after a slow quit, and the Science tab says plainly that the heat limit pauses science at the limit and cannot when the GPU temperature cannot be read.
+- The tray toast is true (it mentions the lock only when the wallet has a password), block payouts show no stray receipt, and the password sheet shows its error in red.
+- The command-line wallet refuses a password shorter than 10 characters, and a send the node refused for funds is followed if it lands later.
+- If an update will not start or is withdrawn, the wallet puts the old program back.
+- Mainnet wallets wait a day before installing an update.
+- The fetchers drop slow clients, cap connections per address and read compressed data in linear time; the pool hands out no mining work before the genesis time; the report desk takes reports only from a signed-in pool session.
+
 ## 1.8.0 (2026-12-07)
 
 Plain update, no chain change on goosecoin-3. (This also carries the changes planned as 1.7.0; there is no separate 1.7.0.) New header-format-2 code in the rules applies only on the private test net goosecoin-3-xmrig.

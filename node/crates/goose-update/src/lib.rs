@@ -92,7 +92,7 @@ pub mod official {
     /// `release_log.py verify` prints them. Empty: none (no release yet). Each release's version PR sets it
     /// (node/docs/RELEASES.md): a key move in those lines is already trusted by this build, so a fresh install
     /// does not wait a week for an old move, and a log shorter than this, or with other lines, is refused.
-    pub const CHECKPOINT: &str = "6 b5a4cc714f3b4958ccd76473e4468f6798f91797b84c2ce2e78c119f20a18aec";
+    pub const CHECKPOINT: &str = "7 375480f390db602718ef521d8155c8f39d162f31a506bb7af820bdbd8ed03fb4";
 
     pub fn root_key() -> Option<super::Key> {
         super::unhex(ROOT_KEY_HEX)
