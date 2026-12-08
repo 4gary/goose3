@@ -227,12 +227,15 @@
     ['E_TX_KEY', 'the node did not accept its signature'], ['E_TX_SIG', 'the node did not accept its signature']]);
   const why = code => WHY.get(code) || String(code).slice(0, 40);
   const refusedCode = st => (/^refused \(([^)]*)\)/.exec(String(st || '')) || [])[1];
-  // a send on its way that the chain now refuses: it will not land and its GOOSE stays. Calm words, no honk.
+  // a send on its way that the chain now refuses. Its GOOSE stays in the wallet, but it is not dead unless its number
+  // is used by another send: the signed send is valid again whenever the account reaches its number and holds enough.
+  const MAY_LAND = 'It could still land until your next send uses its number.';
+  const canLand = code => code !== 'nonce_used_elsewhere';
   function onRefused(r, item) {
     if (!r || S.refused.has(r.id)) return; S.refused.add(r.id); S.pend.delete(r.id);
     const a = item || S.items.find(x => x.id === r.id);
-    const t = liveToast('refused'), n = t ? t.n + 1 : 1;
-    toast(n === 1 ? 'A send was refused' : n + ' sends were refused', n > 1 ? 'They will not land. The GOOSE stays in your wallet.' : (a ? fmt(a.amount_goose) + ' GOOSE will not land. ' : 'It will not land. ') + 'The GOOSE stays in your wallet.' + (r.code ? ' Reason: ' + why(r.code) + '.' : ''), 10000, 'calm', 'refused', { n });
+    const t = liveToast('refused'), n = t ? t.n + 1 : 1, may = canLand(r.code) || n > 1;
+    toast(n === 1 ? 'A send was refused' : n + ' sends were refused', (n > 1 ? 'They did not land. ' : (a ? fmt(a.amount_goose) + ' GOOSE did not land. ' : 'It did not land. ')) + 'The GOOSE stays in your wallet. ' + (may ? MAY_LAND : 'Another send used its number, so it never will.') + (n === 1 && r.code ? ' Reason: ' + why(r.code) + '.' : ''), 10000, 'calm', 'refused', { n });
     if (!item) pullWallet();
   }
   function onBlock(b) {
@@ -262,7 +265,7 @@
   const actLabel = a => a.kind === 'sent' ? 'Sent to ' + shortA(a.other) : a.kind === 'received' ? (a.other ? 'From ' + shortA(a.other) : 'Received') : a.kind === 'closed' ? 'Received while the wallet was closed' : a.kind === 'mined' ? 'Mined a block' : a.kind === 'pool' ? 'Goose pool payout' : a.kind === 'vault' ? 'Science vault release' : String(a.kind);
   // these three give markup-safe text: every word that came from the wallet, the node or a pool goes through esc()
   const actAmt = a => esc((a.kind === 'sent' ? '−' : '+') + fmt(a.amount_goose));
-  const actStatus = a => { const st = String(a.status || ''); return st === 'on its way' ? '<span class="chip y">on its way</span>' : /^refused/.test(st) ? `<span class="chip c">refused</span>${refusedCode(st) ? ' ' + esc(why(refusedCode(st))) : ''}` : esc(st.replace(/\d+/, d => grp(d))); };
+  const actStatus = a => { const st = String(a.status || ''); return st === 'on its way' ? '<span class="chip y">on its way</span>' : /^refused/.test(st) ? `<span class="chip c">refused</span>${refusedCode(st) ? ' ' + esc(why(refusedCode(st))) + (canLand(refusedCode(st)) ? '. ' + MAY_LAND : '') : ''}` : esc(st.replace(/\d+/, d => grp(d))); };
   const actAgo = a => esc(ago(a.time));
   // where a line leads in the Explorer: a send or receipt to its send page; nothing for the rest (a mined line's height is when the wallet noticed the reward, not the block it found)
   const actGo = a => /^refused/.test(String(a.status || '')) ? null : (a.kind === 'sent' || a.kind === 'received') && /^[0-9a-f]{64}$/i.test(String(a.id || '')) ? 'explorer/tx/' + a.id : null;
