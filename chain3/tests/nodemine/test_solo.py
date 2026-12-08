@@ -11,7 +11,7 @@ from helpers import fast
 def run(solo, core, now, until, secs=60):   # a ceiling, not a wait: it returns the moment `until` holds
     end = time.time() + secs
     while not until() and time.time() < end:
-        solo.tick(now)
+        solo.tick(max(now, core.tip.time))              # 07 §3: the clock is never before the tip's time here
         time.sleep(0.01)
     return until()
 
@@ -34,7 +34,7 @@ def test_it_mines_blocks_on_the_tip_and_asks_again_at_once_when_the_tip_changes(
     m.clear_job()                                           # nothing runs on the old tip meanwhile
     core.offer_block("x", ob, NOW)
     assert core.tip.height == h + 1
-    solo.tick(NOW)
+    solo.tick(max(NOW, core.tip.time))
     assert solo.tip_id == core.tip.id
     m.stop()
     core.close()

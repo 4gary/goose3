@@ -43,6 +43,7 @@ def run(tmp_path, blocks, speeds, name="run", progress=None):
             credit[i] += s / total
         i = max(range(len(speeds)), key=lambda k: credit[k])
         credit[i] -= 1.0
+        t = max(t, float(env.core.tip.time))                 # 07 §3: no work before the clock reaches the tip's time
         res = share_of(env, members[i], int(t))
         assert res["ok"], res
         shares[i] += 1

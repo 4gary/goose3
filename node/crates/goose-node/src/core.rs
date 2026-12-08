@@ -568,6 +568,14 @@ impl Core {
         !self.catching_up() && self.version_state() != Some("blocking")
     }
 
+    /// 07 §3 (node policy, not a chain rule): the clock has not reached the tip's time yet, so a block
+    /// built now would carry a time later than the clock (tip.time + 1) and work on it is wasted or not
+    /// yet valid. At height 0 the tip is the genesis block, so this is the genesis time. A block
+    /// producer hands out no work while this is true; [`Core::template`] itself is not changed.
+    pub fn not_yet(&self, now: u64) -> bool {
+        now < self.tip.time
+    }
+
     /// 07 §5 "Versions": None, "listed" or "blocking".
     pub fn version_state(&self) -> Option<&'static str> {
         let tip = &self.tip;
