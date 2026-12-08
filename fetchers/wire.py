@@ -41,8 +41,8 @@ BODY_DEADLINE = 20                       # seconds for a whole body
 # one slow client shut everyone out: see per_address_cap(). Loopback is never counted (tests, a local proxy).
 MAX_PER_ADDRESS = 32                     # more than one fetcher's worker count, so peers on one host are not shut out
 MAX_GZ_MEMBERS = 16                      # Kessler's user.gz has one gzip member
-TABLES_DEADLINE = 10                     # seconds for a whole download of tables.xml (as fetcher C)
-USER_GZ_DEADLINE = 60                    # seconds for a whole download of user.gz (as fetcher C)
+TABLES_DEADLINE = 10                     # seconds for a whole tables.xml download; checked between reads, so a stalled read can add up to a socket timeout
+USER_GZ_DEADLINE = 60                    # the same for user.gz (fetcher C cuts off exactly; A and B can overshoot by one socket timeout)
 
 ORACLE_ROUTES = ("/oracle/proposal", "/oracle/answer", "/oracle/signature", "/oracle/snapshot",
                  "/oracle/records")
