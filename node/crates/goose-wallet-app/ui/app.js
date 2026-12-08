@@ -1774,7 +1774,7 @@
     args: () => ({ text: $('#r-text').value, doing: $('#r-doing').value, contact: $('#r-contact').value, tab: REPORT.tab || S.prevTab || S.tab, log: $('#r-log').checked }),
     // a warning (never a block) when what was typed looks like a key, a password or secret words
     warn: () => { clearTimeout(REPORT.wt); REPORT.wt = setTimeout(async () => { const w = $('#r-warn'); if (!w) return;
-      try { const r = await call('report.send', Object.assign(REPORT.args(), { preview: true })); if (w.isConnected) w.textContent = r && r.warn ? 'This looks like it holds a key, a password or secret words. Take them out before you send.' : ''; } catch (e) { /* the preview says why */ } }, 400); },
+      try { const r = await call('report.send', Object.assign(REPORT.args(), { preview: true })); if (w.isConnected) w.textContent = r && r.warn ? 'This looks like it holds a key, a password or secret words. Take them out before you send.' : ''; } catch (e) { if (w.isConnected) w.textContent = ''; } }, 400); },
     prev: async () => { const box = $('#r-prev-box'), pre = $('#r-prev'); if (!box || !box.open) return;
       try { const r = await call('report.send', Object.assign(REPORT.args(), { preview: true })); if (pre.isConnected) pre.textContent = r.preview; }
       catch (e) { if (pre.isConnected) pre.textContent = 'No preview yet: ' + dot(e && e.message); } } };

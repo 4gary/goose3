@@ -97,9 +97,9 @@ impl Desk {
         self.url.is_some()
     }
 
-    /// Takes one report from `peer` (the signed-in address) at time `now`, or says why not (429). `proven`: its
+    /// Takes one report from the signed-in address and the IP it comes from (`keys`: each may send `PER_PEER` an hour) at time `now`, or says why not (429). `proven`: its
     /// session has handed in an accepted share.
-    fn admit(&self, peer: &str, proven: bool, now: Instant) -> W<()> {
+    fn admit(&self, keys: [&str; 2], proven: bool, now: Instant) -> W<()> {
         let mut c = self.counts.lock().unwrap();
         let old = |t: &Instant| now.saturating_duration_since(*t) >= HOUR;
         while c.all.front().is_some_and(|(t, _)| old(t)) {
@@ -111,7 +111,7 @@ impl Desk {
             }
             !q.is_empty()
         });
-        let mine = c.peers.get(peer).map_or(0, |q| q.len());
+        let mine = keys.iter().map(|k| c.peers.get(*k).map_or(0, |q| q.len())).max().unwrap_or(0);
         let fresh = c.all.iter().filter(|(_, f)| *f).count();
         if c.all.len() >= PER_POOL || mine >= PER_PEER || (!proven && fresh >= PER_POOL_NEW) {
             return Err(Refused::new(
@@ -121,13 +121,15 @@ impl Desk {
             ));
         }
         c.all.push_back((now, !proven));
-        c.peers.entry(peer.to_string()).or_default().push_back(now);
+        for k in keys {
+            c.peers.entry(k.to_string()).or_default().push_back(now);
+        }
         Ok(())
     }
 
     /// Checks the report, takes it into the limits and sends it on a background thread. `more` is what a
     /// newer wallet adds (None from an older one).
-    pub fn report(&self, text: &str, app: &str, os: &str, more: Option<&Value>, peer: &str, proven: bool) -> W<()> {
+    pub fn report(&self, text: &str, app: &str, os: &str, more: Option<&Value>, who: (&str, &str), proven: bool) -> W<()> {
         let Some(url) = self.url.clone() else {
             return Err(Refused::new("not_ready", "the report desk is closed", 503));
         };
@@ -136,7 +138,8 @@ impl Desk {
             None => More::default(),
         };
         let msg = message(&text_ok(text)?, &field_ok(app, "app")?, &field_ok(os, "os")?, &more);
-        self.admit(peer, proven, Instant::now())?;
+        // the signed-in address and the IP it comes from each have their own 3 an hour: new keys are free
+        self.admit([who.0, who.1], proven, Instant::now())?;
         let send = self.send.clone();
         std::thread::spawn(move || {
             if !send(&url, &msg) {
@@ -303,7 +306,7 @@ fn scrub_words(line: &str) -> String {
     let idx: Vec<usize> = parts
         .iter()
         .enumerate()
-        .filter(|(_, (w, _))| *w)
+        .filter(|(_, (w, s))| *w && !s.trim_end_matches(['.', ')']).bytes().all(|b| b.is_ascii_digit()))
         .map(|(i, _)| i)
         .collect();
     let mut i = 0;
@@ -518,12 +521,12 @@ mod tests {
         let t0 = Instant::now();
         for p in 0..PER_POOL / PER_PEER {
             for _ in 0..PER_PEER {
-                d.admit(&format!("peer{p}"), true, t0).unwrap();
+                d.admit([&format!("peer{p}"), &format!("ip{p}")], true, t0).unwrap();
             }
-            assert_eq!(d.admit(&format!("peer{p}"), true, t0).unwrap_err().status, 429);
+            assert_eq!(d.admit([&format!("peer{p}"), &format!("ip{p}")], true, t0).unwrap_err().status, 429);
         }
-        assert_eq!(d.admit("another", true, t0).unwrap_err().status, 429); // the pool is full
-        d.admit("another", true, t0 + HOUR).unwrap(); // an hour later all is forgotten
+        assert_eq!(d.admit(["another", "ip-527"], true, t0).unwrap_err().status, 429); // the pool is full
+        d.admit(["another", "ip-528"], true, t0 + HOUR).unwrap(); // an hour later all is forgotten
     }
 
     #[test]
@@ -532,14 +535,14 @@ mod tests {
         let t0 = Instant::now();
         // many new sessions fill only their part of the hour ...
         for p in 0..PER_POOL_NEW {
-            d.admit(&format!("new{p}"), false, t0).unwrap();
+            d.admit([&format!("new{p}"), &format!("ip{p}")], false, t0).unwrap();
         }
-        assert_eq!(d.admit("new-late", false, t0).unwrap_err().status, 429);
+        assert_eq!(d.admit(["new-late", "ip-539"], false, t0).unwrap_err().status, 429);
         // ... and a member that has done work still gets in, until the whole hour is full
         for p in 0..PER_POOL - PER_POOL_NEW {
-            d.admit(&format!("worker{p}"), true, t0).unwrap();
+            d.admit([&format!("worker{p}"), &format!("ip{p}")], true, t0).unwrap();
         }
-        assert_eq!(d.admit("worker-late", true, t0).unwrap_err().status, 429);
+        assert_eq!(d.admit(["worker-late", "ip-544"], true, t0).unwrap_err().status, 429);
     }
 
     fn desc(m: &Value) -> &str {
@@ -641,6 +644,7 @@ mod tests {
             ("at /Users/bob/x and D:\\Stuff", "bob"),
             ("peer fe80::1%eth0 left", "fe80"),
             ("1.abandon 2.ability 3.able 4.about 5.above 6.absent 7.absorb 8.abstract 9.absurd 10.abuse 11.access 12.accident", "abandon"),
+            ("1. abandon 2. ability 3. able 4. about 5. above 6. absent 7. absorb 8. abstract 9. absurd 10. abuse 11. access 12. accident", "abandon"),
             ("Abandon Ability Able About Above Absent Absorb Abstract Absurd Abuse Access Accident", "Abandon"),
         ] {
             let s = scrub(t);

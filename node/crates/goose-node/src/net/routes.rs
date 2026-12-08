@@ -634,7 +634,7 @@ fn pool_report(n: &Arc<Node>, req: &Request) -> Ans {
         s("app")?,
         s("os")?,
         a.get("more"),
-        &who,
+        (&who, &mining::peer_key(&req.addr)),
         proven,
     )?;
     Ok((200, json!({"ok": true})))

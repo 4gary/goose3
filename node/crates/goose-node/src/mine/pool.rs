@@ -737,12 +737,17 @@ impl Pool {
         h
     }
 
-    /// Who a live session belongs to, and whether it has handed in an accepted share: what the report
-    /// desk asks of a sender (a report needs a session; one that has done work counts for more).
+    /// Who a live session belongs to, and whether that address has handed in an accepted share in any of its
+    /// live sessions: what the report desk asks of a sender (a report needs a session; one that has done work
+    /// counts for more).
     pub fn who_is(&mut self, session: &str, now: u64) -> Option<(Addr, bool)> {
         let sid = self.live(session, now)?;
-        let s = self.sessions.get(&sid)?;
-        Some((s.addr, s.shares > 0))
+        let addr = self.sessions.get(&sid)?.addr;
+        let proven = self
+            .by_addr
+            .get(&addr)
+            .is_some_and(|ids| ids.iter().any(|i| self.sessions.get(i).is_some_and(|s| s.shares > 0)));
+        Some((addr, proven))
     }
 
     // ------------------------------------------------------------------ work (PW)
