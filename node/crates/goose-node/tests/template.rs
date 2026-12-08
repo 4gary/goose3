@@ -496,7 +496,7 @@ fn no_template_while_the_node_is_catching_up() {
 }
 
 #[test]
-fn no_work_before_the_clock_reaches_the_parents_time_and_none_at_height_zero_before_genesis() {
+fn no_work_at_height_zero_before_genesis_but_work_goes_on_when_a_later_tip_is_ahead_of_the_clock() {
     // 07 §3, node policy: a producer asks `not_yet`; the template itself is as before (see the header test)
     let mut c = rig("not-yet", 1, &[]);
     assert_eq!((c.tip.height, c.tip.time), (0, GENESIS));
@@ -507,7 +507,8 @@ fn no_work_before_the_clock_reaches_the_parents_time_and_none_at_height_zero_bef
     take_back(&mut c, &first);
     let t = c.tip.time;
     assert_eq!(c.tip.height, 1);
-    assert!(c.not_yet(t - 1) && !c.not_yet(t) && !c.not_yet(t + 1));
+    // above height 0 a tip ahead of the clock (within FUTURE_LIMIT) holds no one back
+    assert!(!c.not_yet(t - 1) && !c.not_yet(t) && !c.not_yet(t + 1));
     // the clock before the tip's time still gives the same template as it always did: not a chain rule
     let h = Header::decode(&[make(&mut c, t - 1).header.unwrap(), vec![0u8; 8]].concat()).unwrap();
     assert_eq!(h.time, t + 1);
