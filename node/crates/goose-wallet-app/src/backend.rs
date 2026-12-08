@@ -3415,6 +3415,8 @@ impl Backend {
     fn shut(&self) -> bool {
         // first, so that a tick that comes after this line cannot give the GPU back
         self.closed.store(true, Ordering::SeqCst);
+        // a quit of its own accord: this start of an updated program was fine (goose_update::Launch)
+        self.update.quit_ok();
         // a look at BOINC in progress gives up at once, so the stop below does not wait behind it
         self.science_abort.store(true, Ordering::SeqCst);
         self.account.cancel.store(true, Ordering::SeqCst);
