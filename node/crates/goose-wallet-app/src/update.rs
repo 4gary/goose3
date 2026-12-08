@@ -205,6 +205,12 @@ impl Updater {
         } else {
             "This build does not update itself: a new version is a download from the project's release page."
         };
+        // off the test network a day's wait and an hourly look, whoever made these Sources (issue 193)
+        let mut src = src;
+        if !src.local_test && !official::is_test_network() {
+            src.auto_install_seconds = src.auto_install_seconds.max(goose_update::MAINNET_MIN_AUTO_INSTALL_SECONDS);
+            src.check_seconds = src.check_seconds.min(goose_update::MAINNET_MAX_CHECK_SECONDS);
+        }
         let check_seconds = src.check_seconds;
         Arc::new(Updater {
             dir,
