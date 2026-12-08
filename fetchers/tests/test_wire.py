@@ -202,7 +202,9 @@ def test_connections_per_address_are_capped():
             else:                                              # still open, waiting for a request
                 with pytest.raises(socket.timeout):
                     b.recv(1)
-        time.sleep(2.0)                                        # the head deadline drops the rest
+        deadline = time.monotonic() + 8                        # the head deadline drops the rest
+        while srv._per and time.monotonic() < deadline:
+            time.sleep(0.1)
         assert srv._per == {}
     finally:
         for a, b in pairs:
@@ -255,6 +257,9 @@ def _cases(post, seen):
     assert st in (413, None)
     # a large /oracle/* body is refused before it is read unless X-Goose-From names a peer
     assert post(path, b"{}", {"X-Goose-From": "9"}, length=wire.MAX_SUBMIT_BODY + 1)[0] in (413, None)
+    # a peer's body over that size gets past the size check (it fails on its content, 400 or 403, not on its size)
+    big = b" " * (wire.MAX_SUBMIT_BODY + 100)
+    assert post(path, big, {"X-Goose-From": "1"})[0] in (400, 403)
 
 
 def _serve(handler):

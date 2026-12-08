@@ -13,6 +13,7 @@ checks a snapshot: the bytes of 08 sections 9 and 10 stay each program's own cod
 """
 import hashlib
 import io
+import socket
 import ipaddress
 import json
 import logging
@@ -36,7 +37,7 @@ BODY_DEADLINE = 20                       # seconds for a whole body
 # Connections at once from one address (an IPv6 /64 counts as one). 0 turns the cap off. Behind the
 # hosting platform's proxy every connection comes from the proxy's address, so a cap there would let
 # one slow client shut everyone out: see per_address_cap(). Loopback is never counted (tests, a local proxy).
-MAX_PER_ADDRESS = 8
+MAX_PER_ADDRESS = 32                     # more than one fetcher's worker count, so peers on one host are not shut out
 
 ORACLE_ROUTES = ("/oracle/proposal", "/oracle/answer", "/oracle/signature", "/oracle/snapshot",
                  "/oracle/records")
@@ -164,7 +165,7 @@ class _DeadlineIO(io.RawIOBase):
     def readinto(self, b):
         left = self.h.deadline - time.monotonic()
         if left <= 0:
-            raise TimeoutError("request deadline passed")
+            raise socket.timeout("request deadline passed")
         sock = self.h.connection
         sock.settimeout(left)
         try:
