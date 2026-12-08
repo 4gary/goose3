@@ -422,7 +422,7 @@ def _redirect(h):
     h.end_headers()
 
 
-def _drip(h):
+def _drip_body(h):
     h.send_response(200)
     h.send_header("Content-Length", "40")
     h.end_headers()
@@ -453,7 +453,7 @@ def test_a_and_b_do_not_follow_redirects():
 def test_a_and_b_have_a_whole_download_deadline():
     from fetchers.a import fetcher as AF
     from fetchers.b import net as BN
-    srv, url = _kessler(_drip)
+    srv, url = _kessler(_drip_body)
     try:
         t = time.monotonic()
         with pytest.raises(TimeoutError):
