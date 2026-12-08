@@ -406,3 +406,27 @@ fn a_release_withdrawn_before_the_restart_is_put_back() {
     assert_eq!(l.refused, [goose_update::Version(1, 0, 1)]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A look (`--check`) is no start of the program: any number of them never put the old program back.
+#[test]
+fn a_look_counts_no_starts() {
+    let signer = Signer::new(b"app rollback test key 3");
+    let dir = fresh_dir("look");
+    let exe = dir.join("goosecoin-wallet");
+    std::fs::write(&exe, b"program 1.0.1").unwrap();
+    std::fs::write(dir.join("goosecoin-wallet.prev"), b"program 1.0.0").unwrap();
+    let mut l = goose_update::Launch::default();
+    l.installed(goose_update::Version(1, 0, 1));
+    std::fs::write(dir.join("launch.json"), l.to_bytes()).unwrap();
+    let src = test_sources("http://127.0.0.1:1", &signer);
+    for _ in 0..10 {
+        let u = Updater::with_launch(dir.clone(), src.clone(), Some(exe.clone()), "1.0.1", true, false);
+        assert!(!u.restart_wanted());
+    }
+    assert_eq!(std::fs::read(&exe).unwrap(), b"program 1.0.1");
+    assert_eq!(
+        goose_update::Launch::from_bytes(&std::fs::read(dir.join("launch.json")).unwrap()).starts,
+        0
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

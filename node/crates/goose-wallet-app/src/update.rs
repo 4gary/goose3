@@ -205,6 +205,18 @@ pub fn get(url: &str, max: usize, local_test: bool) -> Result<Vec<u8>, String> {
 
 impl Updater {
     pub fn new(dir: PathBuf, src: Sources, exe: Option<PathBuf>, current: &str, on: bool) -> Arc<Updater> {
+        Self::with_launch(dir, src, exe, current, on, true)
+    }
+
+    /// [`Updater::new`]; `count_start` false for a look (`--check`), which is no start of the program.
+    pub fn with_launch(
+        dir: PathBuf,
+        src: Sources,
+        exe: Option<PathBuf>,
+        current: &str,
+        on: bool,
+        count_start: bool,
+    ) -> Arc<Updater> {
         let current = Version::parse(current).unwrap_or(Version(0, 0, 0));
         // a build without a real version number (0.0.0) never updates itself, nor does one built without
         // GOOSE_UPDATES=on (a plain `cargo build`)
@@ -216,7 +228,7 @@ impl Updater {
                 goose_update::clean_old(e);
                 // an installed version that never ran well, start after start: the old program goes back
                 let mut l = read_launch(&dir);
-                if l.start(current) {
+                if count_start && l.start(current) {
                     match goose_update::put_back(e) {
                         Ok(()) => {
                             l.refuse(current);
@@ -226,7 +238,9 @@ impl Updater {
                         Err(why) => note = format!("Version {current} would not run well and the previous version could not be put back ({why}). Download the wallet from the release page."),
                     }
                 }
-                let _ = goose_update::save(&dir.join(LAUNCH_FILE), &l.to_bytes());
+                if count_start {
+                    let _ = goose_update::save(&dir.join(LAUNCH_FILE), &l.to_bytes());
+                }
             }
         }
         let note = if on {

@@ -752,12 +752,13 @@ impl Backend {
         }
         crate::proxy::set(&settings.proxy)?;
         let engine = start_engine(&cfg, &p, edition, &settings.pool_url)?;
-        let update = crate::update::Updater::new(
+        let update = crate::update::Updater::with_launch(
             cfg.data.clone(),
             crate::update::Sources::official(),
             std::env::current_exe().ok(),
             VERSION,
             crate::update::enabled(),
+            save, // a look (--check) is no start of the program: it counts nothing
         );
         let watch = crate::science::Watch::with_bundle(crate::bundle::Bundle::find());
         // a restart into an update: mining and science carry on as they were. Science resumes only if the
@@ -3411,12 +3412,15 @@ impl Backend {
         self.shut();
     }
 
+    /// The person quit on purpose (not a crash or an error exit): this start of an updated program was fine.
+    pub fn quit_ok(&self) {
+        self.update.quit_ok();
+    }
+
     /// [`Backend::close`]; true when its stop is what stopped science (`science::Watch::stop`).
     fn shut(&self) -> bool {
         // first, so that a tick that comes after this line cannot give the GPU back
         self.closed.store(true, Ordering::SeqCst);
-        // a quit of its own accord: this start of an updated program was fine (goose_update::Launch)
-        self.update.quit_ok();
         // a look at BOINC in progress gives up at once, so the stop below does not wait behind it
         self.science_abort.store(true, Ordering::SeqCst);
         self.account.cancel.store(true, Ordering::SeqCst);
