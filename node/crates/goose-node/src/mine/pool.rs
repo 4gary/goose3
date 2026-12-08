@@ -737,6 +737,14 @@ impl Pool {
         h
     }
 
+    /// Who a live session belongs to, and whether it has handed in an accepted share: what the report
+    /// desk asks of a sender (a report needs a session; one that has done work counts for more).
+    pub fn who_is(&mut self, session: &str, now: u64) -> Option<(Addr, bool)> {
+        let sid = self.live(session, now)?;
+        let s = self.sessions.get(&sid)?;
+        Some((s.addr, s.shares > 0))
+    }
+
     // ------------------------------------------------------------------ work (PW)
     pub fn work(&mut self, core: &mut Core, session: &str, now: u64, heard: bool) -> PR<Work> {
         self.heard = heard;
