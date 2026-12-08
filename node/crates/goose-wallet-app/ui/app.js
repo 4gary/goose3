@@ -887,7 +887,7 @@
         <div class="sx-rule sx-sw"><p class="eyebrow">GPU science</p><h3 data-b="sciv">…</h3><button class="btn big" id="sci-btn" data-act="sci-toggle" disabled>…</button><p class="mut" data-b="scis"></p></div>
         <div class="sx-rule"><p class="eyebrow">Pause it for</p><div class="btns" id="sci-pause"></div><p class="mut" data-b="pauses"></p></div>
         <div class="sx-rule"><p class="eyebrow">When on battery</p><label class="sw-t"><input type="checkbox" id="sci-bat" aria-label="Pause science when on battery"><span>Pause science</span></label><p class="mut" data-b="bats"></p></div>
-        <div class="sx-rule"><p class="eyebrow">Heat limit <b data-b="tempk"></b></p><input type="range" id="sci-temp" min="60" max="95" step="1" value="${s.temp_limit_c || 80}" aria-label="GPU temperature limit in degrees Celsius" style="--c:var(--mint-d)"><p class="mut" data-b="temps">Pauses above this.</p></div>
+        <div class="sx-rule"><p class="eyebrow">Heat limit <b data-b="tempk"></b></p><input type="range" id="sci-temp" min="60" max="95" step="1" value="${s.temp_limit_c || 80}" aria-label="GPU temperature limit in degrees Celsius" style="--c:var(--mint-d)"><p class="mut" data-b="temps">Pauses at this.</p></div>
       </section>
       <section class="card mv-net sx-team" aria-label="Team ${s.team == null ? 79 : s.team}">
         <p class="eyebrow">Team ${s.team == null ? 79 : s.team}</p>
@@ -965,7 +965,7 @@
     $('#sci-bat').checked = !!s.pause_on_battery; put('bats', s.on_battery == null ? 'Power state unknown.' : s.on_battery ? 'On battery now.' : 'Plugged in now.');
     const tr = $('#sci-temp'); if (document.activeElement !== tr) tr.value = s.temp_limit_c; const tv = +tr.value; tr.style.setProperty('--p', ((tv - 60) / 35 * 100) + '%'); put('tempk', tv + ' °C');
     const hot = s.temp_c != null && s.temp_c >= tv;
-    put('temps', s.temp_c == null ? 'The wallet cannot read this GPU\'s temperature, so the limit cannot pause science.' : hot ? `GPU at ${s.temp_c} °C, at the limit or over it.` : `GPU at ${s.temp_c} °C now. Science pauses at the limit.`); $$('[data-b="temps"]').forEach(e => e.classList.toggle('bad', hot));
+    put('temps', s.temp_c == null ? (sciHeld(s) ? 'The wallet cannot read this GPU\'s temperature now, so a heat pause stays until it can.' : 'The wallet cannot read this GPU\'s temperature, so the limit cannot pause science.') : hot ? `GPU at ${s.temp_c} °C, at the limit or over it.` : `GPU at ${s.temp_c} °C now. Science pauses at the limit.`); $$('[data-b="temps"]').forEach(e => e.classList.toggle('bad', hot));
     // the project row
     const row = $('#sx-kessler'); row.classList.toggle('run', st === 'run');
     put('sx-tstate', { run: 'running', idle: 'waiting', paused: 'paused', off: 'off' }[st]);
