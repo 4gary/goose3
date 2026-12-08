@@ -4,12 +4,12 @@
 
 Plain update, no chain change.
 
-- Quitting the wallet always leaves GPU science stopped, even after a slow quit, and the Science tab says plainly that the heat limit pauses science at the limit and cannot when the GPU temperature cannot be read.
+- Quitting the wallet leaves GPU science stopped, even after a slow quit (if your installed BOINC does not answer, the wallet says so), and the Science tab says plainly that the heat limit pauses science at the limit and cannot when the GPU temperature cannot be read.
 - The tray toast is true (it mentions the lock only when the wallet has a password), block payouts show no stray receipt, and the password sheet shows its error in red.
-- The command-line wallet refuses a password shorter than 10 characters, and a send the node refused for funds is followed if it lands later.
+- The command-line wallet refuses a password shorter than 10 characters, and a send the node refused for funds, or refused and then accepted later, is followed to its final state.
 - If an update will not start or is withdrawn, the wallet puts the old program back.
 - Mainnet wallets wait a day before installing an update.
-- The fetchers drop slow clients, cap connections per address and read compressed data in linear time; the pool hands out no mining work before the genesis time; the report desk takes reports only from a signed-in pool session.
+- The fetchers drop slow clients, cap connections per address, follow no redirects, set a download deadline and read compressed data in linear time; the pool hands out no mining work before the genesis time; the report desk takes reports only from a signed-in pool session and warns when typed text looks like a secret. Wallets still on 1.8.0 can no longer send bug reports once the node is updated; update the wallet to send them.
 
 ## 1.8.0 (2026-12-07)
 
