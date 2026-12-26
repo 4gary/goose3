@@ -1,11 +1,13 @@
 # Goose3
 
+Old test network. Use [plzgib/goosecoin](https://github.com/plzgib/goosecoin) for the live coin.
+
 Goose3 is a small proof-of-work coin with a light, private wallet. It is mined on ordinary CPUs (RandomX, the same
 work for every miner) and also pays for GPU science done for Kessler@Home. Sends are signed with ML-DSA-44
 (post-quantum signatures). The wallet is one small app: light mode by default, with a "Run my own node" switch.
 
-**Status: Goose3 is live as a test network.** Its first block time was 2026-12-04 09:30:00 UTC (pinned in
-`node/crates/goose-rules/src/pinned.rs`) and wallet 1.0.0 is released and signed. It is still a test network: its coins
+**Status: Goose3 was a test network.** Its first block time was 2026-12-04 09:30:00 UTC (pinned in
+`node/crates/goose-rules/src/pinned.rs`). The last release is wallet 1.8.1 (December 8, 2026). Its coins
 have no value, and nothing here is a mainnet.
 
 ## What is here
@@ -37,7 +39,7 @@ pinned source in `node/vendor` (git submodules, checked against `node/vendor/PIN
 `--mine ADDRESS --threads N` mines to an address; `goosenode --help` lists every option. goosecoin-3 starts only in
 a build that has its first time pinned (spec 06 §2); for local testing without it, use `--net goosecoin-3-test`.
 
-Public services of goosecoin-3:
+Public services of goosecoin-3 (these addresses did not answer on December 26, 2026):
 
 | Service | Address |
 |---|---|
@@ -49,8 +51,8 @@ Public services of goosecoin-3:
 
     node/target/release/goosecoin-wallet
 
-Wallet 1.0.0 is the first signed release: see [Releases](https://github.com/4gary/goose3/releases). Every release is in
-a public, signed, append-only log and a wallet waits 20 minutes before it installs one, so testers have it within the hour (mainnet will wait a day) ([node/docs/RELEASES.md](node/docs/RELEASES.md)).
+The last signed release is wallet 1.8.1 (December 8, 2026): see [Releases](https://github.com/4gary/goose3/releases). Every release is in
+a public, signed, append-only log and a wallet waits 20 minutes before it installs one, so testers have it within the hour (mainnet waits a day) ([node/docs/RELEASES.md](node/docs/RELEASES.md)).
 
 ## The wallet's promises
 
